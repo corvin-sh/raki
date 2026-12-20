@@ -1,0 +1,6 @@
+schema: raki.proposal.v1
+proposal: prop-0ea5f79a800591d541db4b7465cf058d
+applied-on: 2026-12-11
+old-spec-version: 712d0038c8bcba5c
+new-spec-version: 64e622f2e992f92a
+new-spec-sha256: d7e80b73473eeef4570e6a82d5e45310796c41e8936444137d046a62dc107dd7

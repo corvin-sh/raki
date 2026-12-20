@@ -1,0 +1,12 @@
+
+source plugin_hook_fails_closed_readme = markdown("plugin/README.md") lines 35..39
+
+policy plugin_hook_fails_closed
+  owner cli_crew
+  priority P1
+  source plugin_hook_fails_closed_readme
+{
+  forall e : raki.PluginRawEditCall
+  where e.edit_path == unresolvable
+  must e.hook_exit_band == blocking
+}

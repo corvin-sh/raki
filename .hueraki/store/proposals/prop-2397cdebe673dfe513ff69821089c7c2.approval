@@ -1,0 +1,8 @@
+schema: raki.proposal.v1
+proposal: prop-2397cdebe673dfe513ff69821089c7c2
+approved-by: solve-crew@hueraki.dev
+approved-on: 2026-12-11
+via: pipe
+spec-version: b10f2fb1bb6a38d2
+token-sha256: 4fc9c5da5afba1ade58645360495b7852343c84c3b2b737b2b4f8313bf13fba8
+priority-raised: claim_quote_hash_absent_salt_never_tampered P0

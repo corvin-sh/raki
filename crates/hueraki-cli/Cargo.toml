@@ -1,0 +1,29 @@
+[package]
+name = "hueraki-cli"
+version = "0.4.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "raki, the HueRaki command-line tool for checking requirement specifications, finding conflicts and tracing lineage."
+
+[dependencies]
+hueraki-core = { path = "../hueraki-core" }
+hueraki-extract = { path = "../hueraki-extract" }
+hueraki-ingest = { path = "../hueraki-ingest" }
+hueraki-lineage = { path = "../hueraki-lineage" }
+hueraki-oracles = { path = "../hueraki-oracles" }
+hueraki-solver = { path = "../hueraki-solver" }
+hueraki-spec = { path = "../hueraki-spec" }
+hueraki-store = { path = "../hueraki-store" }
+
+[[bin]]
+name = "raki"
+path = "src/main.rs"
+
+[lints]
+workspace = true

@@ -1,0 +1,40 @@
+[workspace]
+members = [
+    "crates/hueraki-cli",
+    "crates/hueraki-core",
+    "crates/hueraki-extract",
+    "crates/hueraki-ingest",
+    "crates/hueraki-lineage",
+    "crates/hueraki-oracles",
+    "crates/hueraki-solver",
+    "crates/hueraki-spec",
+    "crates/hueraki-store",
+]
+resolver = "2"
+
+[workspace.package]
+edition = "2021"
+license = "FSL-1.1-ALv2"
+repository = "https://github.com/corvin-sh/raki"
+rust-version = "1.100"
+publish = false
+readme = "README.md"
+keywords = ["requirements", "specification", "traceability", "verification", "cli"]
+categories = ["development-tools", "command-line-utilities"]
+
+# rust-version above is the major.minor of the stable toolchain the repo builds
+# and tests with today (rust-toolchain.toml selects `stable`); older toolchains
+# are not tested. The lints below suggest newer APIs (`as_chunks`, `is_none_or`);
+# they are allowed rather than code rewritten, for no behavioural gain.
+[workspace.lints.clippy]
+chunks_exact_to_as_chunks = "allow"
+unnecessary_map_or = "allow"
+
+# Dev-loop build cost reduction (RES-XPROD-029 P0-3): smaller artifacts + faster
+# builds, full backtraces retained. Does not affect release builds.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+

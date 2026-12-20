@@ -1,0 +1,20 @@
+# raki `why` fixture — "confirm before write" case, rollback ACCEPTED.
+#
+# The dig-33/34 result made executable at the CLI layer: the SAME claim
+# (`confirm-before-write`) is desirable or undesirable purely as a function of
+# context. When cheap rollback is AVAILABLE (Accepted), confirmation is pure
+# friction — only the Hurt edge fires, so desirability is negative.
+#
+# Format (tiny, std-only, line-based — no serde/toml; one record per line):
+#   objective <id> <direction>                  direction = minimize | maximize
+#   contribution <from-claim> <to-objective> <force> [when <claim>=<status> ...]
+#                                               force = make | help | hurt | break
+#   status <claim>=<status>                     status = proposed|accepted|rejected|superseded|waived
+#   # ... and blank lines are comments / ignored.
+
+objective cost_of_experimentation minimize
+
+contribution confirm-before-write cost_of_experimentation hurt when cheap-rollback=accepted
+contribution confirm-before-write cost_of_experimentation help when cheap-rollback=rejected
+
+status cheap-rollback=accepted

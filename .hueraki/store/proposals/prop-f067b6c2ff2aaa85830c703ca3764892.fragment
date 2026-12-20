@@ -1,0 +1,52 @@
+
+source supersedes_attested_reference = markdown("docs/reference/cli.md") lines 3728..3732
+
+policy supersedes_needs_attested_successor
+  owner cli_crew
+  priority P1
+  source supersedes_attested_reference
+{
+  forall s : raki.SupersedingSource
+  where s.successor_line_attestation == required_and_absent
+  must s.superseded_target_state == state_without_successor
+  must_not s.superseded_target_reads == superseded_by_successor
+}
+
+source supersedes_errors_reference = markdown("docs/reference/cli.md") lines 3733..3738
+
+policy supersedes_unknown_or_cycle_fails
+  owner cli_crew
+  priority P1
+  source supersedes_errors_reference
+{
+  forall s : raki.SupersedesResolution
+  where s.supersedes_resolution != known_and_acyclic
+  must s.supersedes_check_exit_code == 1
+  must_not s.supersedes_cycle_error_lines == one_per_member
+}
+
+source superseded_only_reference = markdown("docs/reference/cli.md") lines 3739..3742
+
+policy superseded_only_claim_reported
+  owner cli_crew
+  priority P1
+  source superseded_only_reference
+{
+  forall c : raki.CheckedClaimCitations
+  where c.cited_source_states == all_superseded
+  must c.claim_evidence_report == superseded_only
+  must_not c.superseded_only_report_changes == check_exit_code
+}
+
+source cite_successors_reference = markdown("docs/reference/cli.md") lines 3743..3748
+
+policy successor_citation_edit_needs_approved_proposal
+  owner cli_crew
+  priority P1
+  source cite_successors_reference
+{
+  forall p : raki.CiteSuccessorsCall
+  where p.citation_edit_proposal_state != approved_and_applied
+  must p.cite_successors_spec_file == unchanged
+  must_not p.cite_successors_spec_writer == propose_call
+}

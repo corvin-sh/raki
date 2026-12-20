@@ -1,0 +1,5 @@
+# Public GitHub repositories of the project's organisation, one owner/repo
+# per line. Read by tools/export-public.sh (gate G-STRUCTURAL): a github.com
+# URL whose owner is an owner listed here and whose repository is not listed
+# fails the export. Public names only; private names never go in this file.
+corvin-sh/raki

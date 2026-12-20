@@ -1,0 +1,53 @@
+source snap_retire_reference = markdown("docs/reference/cli.md") lines 2947..2950
+
+policy snap_retire_current_salt_refused
+  owner cli_crew
+  priority P0
+  source snap_retire_reference
+{
+  forall r : raki.SnapRetireCall
+  where r.retire_target == current_kid
+  must r.retire_exit_code == 64
+  must r.overlay_files == unchanged
+  must_not r.retire_outcome == salt_deleted
+}
+source snap_salt_mode_reference = markdown("docs/reference/cli.md") lines 2951..2953
+
+policy snap_new_salt_mode_0600
+  owner cli_crew
+  priority P0
+  source snap_salt_mode_reference
+{
+  forall s : raki.SnapCreatedSalt
+  where s.created_by == snap_command
+  must s.salt_file_mode == 0600
+  must_not s.salt_create_mode == wider_then_narrowed
+}
+source snap_purge_reference = markdown("docs/reference/cli.md") lines 2954..2957
+
+policy snap_purge_leaves_no_words
+  owner cli_crew
+  priority P0
+  source snap_purge_reference
+{
+  forall p : raki.SnapPurgeCall
+  where p.purge_outcome == purged
+  must p.tombstone_line == purged_date_by_signer
+  must p.check_exit_code_after_purge == 0
+  must_not p.overlay_keeps == quote_words
+  must_not p.overlay_keeps == quote_hash
+}
+source propose_overlay_words_reference = markdown("docs/reference/cli.md") lines 2958..2962
+
+policy propose_refuses_overlay_words
+  owner cli_crew
+  priority P0
+  source propose_overlay_words_reference
+{
+  forall f : raki.OverlayGuardedFragment
+  where f.overlay_words == contained
+  must f.overlay_guard_status == refused
+  must f.overlay_guard_exit_code == 2
+  must_not f.proposal_record == written
+  must_not f.refusal_message == prints_words
+}

@@ -1,0 +1,12 @@
+source url_source_reference = markdown("docs/reqspec.md") lines 152..185
+
+policy url_source_bad_selector_refused
+  owner cli_crew
+  priority P0
+  source url_source_reference
+{
+  forall u : raki.UrlSourceDeclaration
+  where u.selector_value == malformed
+  must u.url_parse_outcome == line_numbered_error
+  must_not u.url_binding == accepted
+}

@@ -1,0 +1,12 @@
+source propose_private_source_reference = markdown("docs/reference/cli.md") lines 3314..3318
+
+policy propose_private_source_not_into_public
+  owner cli_crew
+  priority P1
+  source propose_private_source_reference
+{
+  forall p : raki.ProposeRoutedFragment
+  where p.fragment_source_visibility == private
+  must p.into_public_exit_code == 64
+  must_not p.fragment_write_target == public_spec
+}

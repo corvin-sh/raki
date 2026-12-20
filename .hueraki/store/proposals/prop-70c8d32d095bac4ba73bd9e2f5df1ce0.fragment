@@ -1,0 +1,11 @@
+source spec_write_hardening_adr = markdown("docs/adr/0015-propose-approve-apply.md") lines 170..179
+
+policy spec_write_never_follows_temp_symlink
+  owner cli_crew
+  priority P0
+  source spec_write_hardening_adr
+{
+  forall w : raki.SpecReplaceWrite
+  must_not w.temp_open == follows_symlink
+  must w.spec_link == preserved_or_refused
+}

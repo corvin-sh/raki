@@ -1,0 +1,12 @@
+# cargo-nextest config. `make test` / `make test-fast` use it. nextest runs each test
+# in its own process (~2-3x faster than `cargo test`); doctests run separately via
+# `cargo test --doc` (folded into `make test`).
+[profile.default]
+test-threads = 7          # bound concurrency so a run doesn't saturate the shared box
+retries = 1               # a test that passes on retry is reported FLAKY, not failed
+slow-timeout = { period = "60s", terminate-after = 3 }
+fail-fast = false
+
+[profile.ci]
+retries = 0
+fail-fast = false

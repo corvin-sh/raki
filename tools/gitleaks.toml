@@ -1,0 +1,16 @@
+# gitleaks config for tools/export-public.sh: the default rules plus a narrow
+# allow-list of known false positives of generic-api-key in the export tree.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "proposal approval files record a sha256 of the token, not the token"
+targetRules = ["generic-api-key"]
+paths = ['''(^|/)\.hueraki/store/proposals/prop-[0-9a-f]+\.approval$''']
+regexTarget = "line"
+regexes = ['''^token-sha256: [0-9a-f]{64}$''']
+
+[[allowlists]]
+description = "fixed test idempotency keys and a schema name, not secrets"
+targetRules = ["generic-api-key"]
+stopwords = ["apply-stdin-key-01", "stale-pending-0001", "raki.idempotency.v1"]

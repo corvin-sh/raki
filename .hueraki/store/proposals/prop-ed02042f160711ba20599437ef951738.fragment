@@ -1,0 +1,13 @@
+source record_spec_relative_adr = markdown("docs/adr/0015-propose-approve-apply.md") lines 45..48
+
+policy proposal_record_spec_is_repo_relative
+  owner cli_crew
+  priority P1
+  source record_spec_relative_adr
+{
+  forall r : raki.ProposalRecordWrite
+  must r.recorded_spec_path == relative_to_store_repository_root
+  must r.recorded_overlay_spec_path == relative_to_store_repository_root
+  must_not r.recorded_path_form == absolute
+  must r.approve_apply_path_resolution == against_store_repository_root
+}

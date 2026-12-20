@@ -1,0 +1,3209 @@
+//! Solver compilation and deterministic finite-domain solving.
+//!
+//! Every backend receives labeled constraints and returns traceable results.
+//! Conflicts (equality, inequality, numeric-bound contradictions) are detected
+//! by `FiniteDomainSolver::solve_claims`; the `SolverBackend::solve` impl is a
+//! decode/satisfiability shim that does not run the conflict passes.
+
+#![forbid(unsafe_code)]
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use hueraki_core::{
+    value_key, Assertion, AssertionId, AssertionOperator, Claim, ClaimId, Conflict, ConflictId,
+    ConflictKind, Hardness, Modality, OwnerRef, Profile, Resolution, SolverRunId, Value,
+};
+
+/// High-level solver status.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SolverStatus {
+    Sat,
+    Unsat,
+    Unknown,
+}
+
+/// A labeled constraint in a solver bundle.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LabeledConstraint {
+    pub label: String,
+    pub source_claim: Option<ClaimId>,
+    pub source_assertion: Option<AssertionId>,
+    pub formula: String,
+}
+
+/// Input prepared for deterministic solver backends.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SolverBundle {
+    pub id: SolverRunId,
+    pub constraints: Vec<LabeledConstraint>,
+}
+
+impl SolverBundle {
+    /// Create an empty bundle with a stable run id.
+    pub fn new(id: SolverRunId) -> Self {
+        Self {
+            id,
+            constraints: Vec::new(),
+        }
+    }
+
+    /// Add a labeled constraint.
+    pub fn push_constraint(&mut self, constraint: LabeledConstraint) {
+        self.constraints.push(constraint);
+    }
+}
+
+/// Deterministic solver result.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SolverResult {
+    pub status: SolverStatus,
+    pub unsat_core: Vec<String>,
+    pub diagnostics: Vec<String>,
+}
+
+impl SolverResult {
+    /// Successful satisfiable result.
+    pub fn sat() -> Self {
+        Self {
+            status: SolverStatus::Sat,
+            unsat_core: Vec::new(),
+            diagnostics: Vec::new(),
+        }
+    }
+
+    /// Unsatisfiable result with a traceable core.
+    pub fn unsat(unsat_core: Vec<String>, diagnostics: Vec<String>) -> Self {
+        Self {
+            status: SolverStatus::Unsat,
+            unsat_core,
+            diagnostics,
+        }
+    }
+
+    /// Unknown is first-class and must not be treated as success.
+    pub fn unknown(reason: impl Into<String>) -> Self {
+        Self {
+            status: SolverStatus::Unknown,
+            unsat_core: Vec::new(),
+            diagnostics: vec![reason.into()],
+        }
+    }
+}
+
+/// Full solving report: backend result plus HueRaki conflict objects.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SolverReport {
+    pub bundle: SolverBundle,
+    pub result: SolverResult,
+    pub conflicts: Vec<Conflict>,
+}
+
+/// Backend interface for solver adapters.
+pub trait SolverBackend {
+    fn name(&self) -> &str;
+    fn solve(&self, bundle: &SolverBundle) -> SolverResult;
+}
+
+/// Compile accepted claims into a traceable solver bundle.
+pub fn compile_claims(claims: &[Claim], run_id: SolverRunId) -> SolverBundle {
+    let mut bundle = SolverBundle::new(run_id);
+    for claim in claims {
+        for assertion in &claim.assertions {
+            let atom = ConstraintAtom::from_claim_assertion(claim, assertion);
+            bundle.push_constraint(LabeledConstraint {
+                label: atom.label.clone(),
+                source_claim: Some(claim.id.clone()),
+                source_assertion: Some(assertion.id.clone()),
+                formula: atom.to_formula(),
+            });
+        }
+    }
+    bundle
+}
+
+/// Solve claims using the built-in finite-domain backend and produce conflicts.
+pub fn solve_claims(claims: &[Claim], run_id: SolverRunId) -> SolverReport {
+    FiniteDomainSolver.solve_claims(claims, run_id)
+}
+
+/// One detected conflict paired with its defeasible resolution outcome.
+///
+/// `conflict_id` and `kind` are copied from the source [`Conflict`] so a caller
+/// can act on the resolution without re-walking `SolverReport::conflicts`. The
+/// `resolution` is the core adjudication: either an automatic [`Defeat`] or an
+/// escalation to named owners.
+///
+/// [`Defeat`]: hueraki_core::Defeat
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConflictResolution {
+    pub conflict_id: ConflictId,
+    pub kind: ConflictKind,
+    pub resolution: Resolution,
+}
+
+/// Built-in deterministic solver for finite assertion domains.
+#[derive(Debug, Clone, Default)]
+pub struct FiniteDomainSolver;
+
+impl FiniteDomainSolver {
+    /// Solve accepted hard/soft claims and generate conflict objects.
+    pub fn solve_claims(&self, claims: &[Claim], run_id: SolverRunId) -> SolverReport {
+        let bundle = compile_claims(claims, run_id);
+        let atoms: Vec<_> = claims
+            .iter()
+            .flat_map(|claim| {
+                claim
+                    .assertions
+                    .iter()
+                    .map(move |assertion| ConstraintAtom::from_claim_assertion(claim, assertion))
+            })
+            .collect();
+
+        let mut diagnostics = Vec::new();
+        let mut conflicts = find_equality_conflicts(&atoms);
+        // One contradiction is reported once: `x == 30` against `x == 7` is
+        // both an equality and a numeric contradiction of the same pair of
+        // assertions. The equality conflict stays; the numeric one with the
+        // same (sorted) label set is dropped.
+        let equality_labels: BTreeSet<Vec<String>> = conflicts
+            .iter()
+            .map(|conflict| conflict.assertion_labels.clone())
+            .collect();
+        conflicts.extend(
+            find_numeric_bound_conflicts(&atoms)
+                .into_iter()
+                .filter(|conflict| !equality_labels.contains(&conflict.assertion_labels)),
+        );
+
+        // `contains` is set membership. A pair of memberships never shares
+        // a label set with an equality or numeric conflict, because those
+        // passes do not read `contains` atoms.
+        conflicts.extend(find_membership_conflicts(&atoms));
+
+        for atom in &atoms {
+            if atom.operator == AssertionOperator::Contains {
+                // Membership is decided against other memberships. Against a
+                // scalar constraint (`==`, `!=`, a bound) on the same
+                // property it is not: that pair stays undecided.
+                if let Some(scalar) = undecided_scalar_overlap(atom, &atoms) {
+                    diagnostics.push(format!(
+                        "undecided contains for {}: overlaps {:?} assertion {} on {}",
+                        atom.label, scalar.operator, scalar.label, atom.property_tail
+                    ));
+                }
+            } else if !atom.is_supported() {
+                diagnostics.push(format!(
+                    "unsupported operator {:?} for {}",
+                    atom.operator, atom.label
+                ));
+            }
+        }
+
+        if !conflicts.is_empty() {
+            let mut core = BTreeSet::new();
+            for conflict in &conflicts {
+                for label in &conflict.assertion_labels {
+                    core.insert(label.clone());
+                }
+            }
+            let result = SolverResult::unsat(core.into_iter().collect(), diagnostics);
+            return SolverReport {
+                bundle,
+                result,
+                conflicts,
+            };
+        }
+
+        let result = if diagnostics.is_empty() {
+            SolverResult::sat()
+        } else {
+            SolverResult {
+                status: SolverStatus::Unknown,
+                unsat_core: Vec::new(),
+                diagnostics,
+            }
+        };
+
+        SolverReport {
+            bundle,
+            result,
+            conflicts,
+        }
+    }
+}
+
+impl SolverBackend for FiniteDomainSolver {
+    fn name(&self) -> &str {
+        "finite-domain"
+    }
+
+    fn solve(&self, bundle: &SolverBundle) -> SolverResult {
+        let mut diagnostics = Vec::new();
+        for constraint in &bundle.constraints {
+            if ConstraintAtom::from_formula(&constraint.label, &constraint.formula).is_none() {
+                diagnostics.push(format!("could not decode formula for {}", constraint.label));
+            }
+        }
+        if diagnostics.is_empty() {
+            SolverResult::sat()
+        } else {
+            SolverResult {
+                status: SolverStatus::Unknown,
+                unsat_core: Vec::new(),
+                diagnostics,
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct ConstraintAtom {
+    label: String,
+    claim_id: ClaimId,
+    assertion_id: AssertionId,
+    profile: String,
+    subject: Option<String>,
+    property: String,
+    property_tail: String,
+    /// Full attribute id (ADR-0026) of the assertion, with the alias of a
+    /// `forall`-typed id.
+    attribute: AttributeId,
+    operator: AssertionOperator,
+    value_key: String,
+    numeric_value: Option<f64>,
+    owner: OwnerRef,
+    priority_rank: u8,
+    hard: bool,
+    condition: Option<String>,
+    /// Modality of the assertion, read from the `modality=…` prefix that the
+    /// ReqSpec parser writes into `condition` (absent means `must`).
+    modality: Modality,
+}
+
+/// Read the modality the ReqSpec parser stores as `modality=<Name>` at the
+/// start of an assertion's condition. No prefix, or a name that is not a
+/// modality, means `must`.
+fn modality_of(condition: Option<&str>) -> Modality {
+    let Some(rest) = condition.and_then(|condition| condition.trim().strip_prefix("modality="))
+    else {
+        return Modality::Must;
+    };
+    let name = rest
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .next()
+        .unwrap_or("");
+    match name {
+        "MustNot" => Modality::MustNot,
+        "Should" => Modality::Should,
+        "May" => Modality::May,
+        _ => Modality::Must,
+    }
+}
+
+/// The operator `must_not` turns `operator` into, when a negation is defined:
+/// `==` and `!=` swap, a bound becomes the opposite bound. `None` for the
+/// operators that have no negation here (`derives_from`, `matches`,
+/// `always`), and for `contains`, whose `must_not` form is read by the
+/// membership pass (`find_membership_conflicts`) instead.
+fn negated_operator(operator: AssertionOperator) -> Option<AssertionOperator> {
+    match operator {
+        AssertionOperator::Equals => Some(AssertionOperator::NotEquals),
+        AssertionOperator::NotEquals => Some(AssertionOperator::Equals),
+        AssertionOperator::GreaterThan => Some(AssertionOperator::LessThanOrEqual),
+        AssertionOperator::GreaterThanOrEqual => Some(AssertionOperator::LessThan),
+        AssertionOperator::LessThan => Some(AssertionOperator::GreaterThanOrEqual),
+        AssertionOperator::LessThanOrEqual => Some(AssertionOperator::GreaterThan),
+        _ => None,
+    }
+}
+
+impl ConstraintAtom {
+    /// The operator conflict search compares with: the written operator, or
+    /// its negation for a `must_not` assertion. A `may` assertion keeps its
+    /// written operator (ADR-0028); which pairs it is compared in is decided
+    /// by `modalities_are_compared`. `None` when the atom takes no part in
+    /// conflict search: a `must_not` over an operator without a negation (a
+    /// `must_not contains` takes part in the membership pass only, which
+    /// reads the modality itself). The written operator stays in `operator`
+    /// (and in the formula), so labels and conflict ids do not depend on this.
+    fn search_operator(&self) -> Option<AssertionOperator> {
+        match self.modality {
+            Modality::MustNot => negated_operator(self.operator),
+            Modality::Must | Modality::Should | Modality::May => Some(self.operator),
+        }
+    }
+
+    /// Whether the assertion is an obligation: a `must` or a `must_not`.
+    fn is_obligation(&self) -> bool {
+        matches!(self.modality, Modality::Must | Modality::MustNot)
+    }
+
+    /// Verb for explanations: what the assertion does with its expression.
+    fn verb(&self) -> &'static str {
+        match self.modality {
+            Modality::Must => "requires",
+            Modality::MustNot => "forbids",
+            Modality::Should => "prefers",
+            Modality::May => "permits",
+        }
+    }
+
+    fn from_claim_assertion(claim: &Claim, assertion: &Assertion) -> Self {
+        let subject = assertion_subject(claim, assertion).map(str::to_owned);
+        let profile = semantic_profile(assertion);
+        let property = assertion.property.trim().to_owned();
+        let property_tail = property
+            .rsplit_once('.')
+            .map(|(_, tail)| tail)
+            .unwrap_or(&property)
+            .to_owned();
+        let attribute = AttributeId::new(&property, assertion.condition.as_deref());
+        let label = format!("{}::{}", claim.id, assertion.id);
+        Self {
+            label,
+            claim_id: claim.id.clone(),
+            assertion_id: assertion.id.clone(),
+            profile,
+            subject,
+            property,
+            property_tail,
+            attribute,
+            operator: assertion.operator,
+            value_key: value_key(&assertion.value),
+            numeric_value: numeric_value(&assertion.value),
+            owner: claim.owner.clone(),
+            priority_rank: claim.priority.rank(),
+            hard: claim.hardness == Hardness::Hard,
+            condition: assertion.condition.clone(),
+            modality: modality_of(assertion.condition.as_deref()),
+        }
+    }
+
+    fn to_formula(&self) -> String {
+        format!(
+            "profile={};subject={};property={};tail={};operator={:?};value={};priority={};hard={};condition={}",
+            self.profile,
+            self.subject.as_deref().unwrap_or("*"),
+            self.property,
+            self.property_tail,
+            self.operator,
+            self.value_key,
+            self.priority_rank,
+            self.hard,
+            self.condition.as_deref().unwrap_or("*")
+        )
+    }
+
+    fn from_formula(label: &str, formula: &str) -> Option<Self> {
+        let fields: BTreeMap<_, _> = formula
+            .split(';')
+            .filter_map(|part| part.split_once('='))
+            .collect();
+        let operator = match *fields.get("operator")? {
+            "Equals" => AssertionOperator::Equals,
+            "NotEquals" => AssertionOperator::NotEquals,
+            "GreaterThan" => AssertionOperator::GreaterThan,
+            "GreaterThanOrEqual" => AssertionOperator::GreaterThanOrEqual,
+            "LessThan" => AssertionOperator::LessThan,
+            "LessThanOrEqual" => AssertionOperator::LessThanOrEqual,
+            "Contains" => AssertionOperator::Contains,
+            "DerivesFrom" => AssertionOperator::DerivesFrom,
+            "Matches" => AssertionOperator::Matches,
+            "Always" => AssertionOperator::Always,
+            _ => return None,
+        };
+        let condition = match *fields.get("condition")? {
+            "*" => None,
+            condition => Some(condition),
+        };
+        let attribute = AttributeId::new(fields.get("property")?, condition);
+        Some(Self {
+            label: label.to_owned(),
+            claim_id: ClaimId::new("decoded_claim").ok()?,
+            assertion_id: AssertionId::new("decoded_assertion").ok()?,
+            profile: fields.get("profile")?.to_string(),
+            subject: match *fields.get("subject")? {
+                "*" => None,
+                subject => Some(subject.to_owned()),
+            },
+            property: fields.get("property")?.to_string(),
+            property_tail: fields.get("tail")?.to_string(),
+            attribute,
+            operator,
+            value_key: fields.get("value")?.to_string(),
+            numeric_value: fields.get("value").and_then(|v| v.parse().ok()),
+            owner: OwnerRef::new("decoded@example.com").ok()?,
+            priority_rank: fields.get("priority")?.parse().ok()?,
+            hard: fields.get("hard")?.parse().ok()?,
+            condition: condition.map(str::to_owned),
+            modality: modality_of(condition),
+        })
+    }
+
+    /// Whether the written operator is one of the scalar operators (`==`,
+    /// `!=`, a bound). `contains` is decided too, by the membership pass, and
+    /// is handled apart from this.
+    fn is_supported(&self) -> bool {
+        matches!(
+            self.operator,
+            AssertionOperator::Equals
+                | AssertionOperator::NotEquals
+                | AssertionOperator::GreaterThan
+                | AssertionOperator::GreaterThanOrEqual
+                | AssertionOperator::LessThan
+                | AssertionOperator::LessThanOrEqual
+        )
+    }
+}
+
+/// ADR-0028 section 2: whether the modalities of a pair allow a comparison.
+/// A `may` assertion is compared only against a `must` or a `must_not`; a
+/// pair of a `may` with a `may` or a `should` is never compared. A pair
+/// without a `may` side is always compared. Every conflict pass asks this
+/// next to `domains_overlap`.
+fn modalities_are_compared(left: &ConstraintAtom, right: &ConstraintAtom) -> bool {
+    match (
+        left.modality == Modality::May,
+        right.modality == Modality::May,
+    ) {
+        (false, false) => true,
+        (true, true) => false,
+        (true, false) => right.is_obligation(),
+        (false, true) => left.is_obligation(),
+    }
+}
+
+/// Whether either side of a pair is a `may` assertion.
+fn has_may_side(left: &ConstraintAtom, right: &ConstraintAtom) -> bool {
+    left.modality == Modality::May || right.modality == Modality::May
+}
+
+fn find_equality_conflicts(atoms: &[ConstraintAtom]) -> Vec<Conflict> {
+    let mut conflicts = Vec::new();
+    for i in 0..atoms.len() {
+        for j in (i + 1)..atoms.len() {
+            let left = &atoms[i];
+            let right = &atoms[j];
+            if !modalities_are_compared(left, right) || !domains_overlap(left, right) {
+                continue;
+            }
+            let (Some(left_operator), Some(right_operator)) =
+                (left.search_operator(), right.search_operator())
+            else {
+                continue;
+            };
+            let contradiction = match (left_operator, right_operator) {
+                (AssertionOperator::Equals, AssertionOperator::Equals) => {
+                    left.value_key != right.value_key
+                }
+                (AssertionOperator::Equals, AssertionOperator::NotEquals)
+                | (AssertionOperator::NotEquals, AssertionOperator::Equals) => {
+                    left.value_key == right.value_key
+                }
+                _ => false,
+            };
+            if contradiction {
+                // Wave 13 / per-AC grain: when two requirement claims
+                // share a subject but disagree on the `requires`
+                // property's object string, classify as
+                // `DivergentRequirement` rather than the generic
+                // `HardContradiction`. The property is keyed off
+                // `property_tail` (last segment after `.`) so dotted
+                // namespaces still trigger correctly. iter1 uses
+                // exact-mismatch on `value_key`; iter2 may switch to
+                // a fuzzy distance gate (Levenshtein > 30%).
+                // A pair with a `may` side is always a hard contradiction
+                // (ADR-0028 section 4), on `requires` too.
+                let kind = if left.property_tail == "requires"
+                    && right.property_tail == "requires"
+                    && !has_may_side(left, right)
+                    && left_operator == AssertionOperator::Equals
+                    && right_operator == AssertionOperator::Equals
+                {
+                    ConflictKind::DivergentRequirement
+                } else {
+                    ConflictKind::HardContradiction
+                };
+                // A conflict with a `should` side is a soft one, whatever
+                // the shape of the contradiction.
+                let kind = soft_if_should(kind, left, right);
+                let prefix = match kind {
+                    ConflictKind::DivergentRequirement => "divergent_requirement",
+                    _ => "equality",
+                };
+                conflicts.push(conflict_from_atoms(
+                    prefix,
+                    kind,
+                    left,
+                    right,
+                    format!(
+                        "{} {} {} {:?} {}, while {} {} {} {:?} {}",
+                        left.label,
+                        left.verb(),
+                        left.property,
+                        left.operator,
+                        left.value_key,
+                        right.label,
+                        right.verb(),
+                        right.property,
+                        right.operator,
+                        right.value_key
+                    ),
+                ));
+            }
+        }
+    }
+    conflicts
+}
+
+/// Membership polarity of a `contains` atom: `Some(true)` when the value has
+/// to be (or is preferred or permitted to be) a member, `Some(false)` when
+/// it must not be. `None` for an atom that is not a `contains`.
+fn membership_polarity(atom: &ConstraintAtom) -> Option<bool> {
+    if atom.operator != AssertionOperator::Contains {
+        return None;
+    }
+    match atom.modality {
+        Modality::Must | Modality::Should | Modality::May => Some(true),
+        Modality::MustNot => Some(false),
+    }
+}
+
+/// `contains` as set membership: the property is a set, `contains V` says V is
+/// in it and `must_not contains V` says it is not. Any number of positive
+/// memberships are satisfiable together, and so are any number of negative
+/// ones; the only contradiction is the same value required and forbidden.
+/// A `may contains V` is a positive membership that is compared against a
+/// `must_not contains V` only (ADR-0028): the value is permitted and
+/// forbidden.
+fn find_membership_conflicts(atoms: &[ConstraintAtom]) -> Vec<Conflict> {
+    let members: Vec<_> = atoms
+        .iter()
+        .filter_map(|atom| membership_polarity(atom).map(|polarity| (atom, polarity)))
+        .collect();
+
+    let mut conflicts = Vec::new();
+    for i in 0..members.len() {
+        for j in (i + 1)..members.len() {
+            let (left, left_polarity) = members[i];
+            let (right, right_polarity) = members[j];
+            if left_polarity == right_polarity
+                || left.value_key != right.value_key
+                || !modalities_are_compared(left, right)
+                || !domains_overlap(left, right)
+            {
+                continue;
+            }
+            conflicts.push(conflict_from_atoms(
+                "membership",
+                soft_if_should(ConflictKind::HardContradiction, left, right),
+                left,
+                right,
+                format!(
+                    "{} {} {} {:?} {}, while {} {} {} {:?} {}",
+                    left.label,
+                    left.verb(),
+                    left.property,
+                    left.operator,
+                    left.value_key,
+                    right.label,
+                    right.verb(),
+                    right.property,
+                    right.operator,
+                    right.value_key
+                ),
+            ));
+        }
+    }
+    conflicts
+}
+
+/// The first scalar assertion (`==`, `!=` or a bound) that a `contains` atom
+/// overlaps, when neither is a `may`. Membership against a scalar constraint
+/// on the same property is not decided by this backend, so such a pair keeps
+/// the result Unknown. A pair with a `may` side is not compared and is not
+/// reported as undecided (ADR-0028 section 2).
+fn undecided_scalar_overlap<'a>(
+    contains: &ConstraintAtom,
+    atoms: &'a [ConstraintAtom],
+) -> Option<&'a ConstraintAtom> {
+    membership_polarity(contains)?;
+    if contains.modality == Modality::May {
+        return None;
+    }
+    atoms.iter().find(|other| {
+        other.is_supported() && other.modality != Modality::May && domains_overlap(contains, other)
+    })
+}
+
+fn find_numeric_bound_conflicts(atoms: &[ConstraintAtom]) -> Vec<Conflict> {
+    let numeric: Vec<_> = atoms
+        .iter()
+        .filter(|atom| {
+            atom.numeric_value.is_some()
+                && matches!(
+                    atom.search_operator(),
+                    Some(
+                        AssertionOperator::Equals
+                            | AssertionOperator::GreaterThan
+                            | AssertionOperator::GreaterThanOrEqual
+                            | AssertionOperator::LessThan
+                            | AssertionOperator::LessThanOrEqual
+                    )
+                )
+        })
+        .collect();
+
+    let mut conflicts = Vec::new();
+    for i in 0..numeric.len() {
+        for j in (i + 1)..numeric.len() {
+            let left = numeric[i];
+            let right = numeric[j];
+            if !modalities_are_compared(left, right) || !domains_overlap(left, right) {
+                continue;
+            }
+            if numeric_pair_contradicts(left, right) {
+                conflicts.push(conflict_from_atoms(
+                    "numeric",
+                    soft_if_should(ConflictKind::HardContradiction, left, right),
+                    left,
+                    right,
+                    format!(
+                        "{} and {} define incompatible numeric bounds for {}",
+                        left.label, right.label, left.property_tail
+                    ),
+                ));
+            }
+        }
+    }
+    conflicts
+}
+
+/// `SoftPolicyConflict` when either side is a `should` assertion, else `kind`.
+fn soft_if_should(
+    kind: ConflictKind,
+    left: &ConstraintAtom,
+    right: &ConstraintAtom,
+) -> ConflictKind {
+    if left.modality == Modality::Should || right.modality == Modality::Should {
+        ConflictKind::SoftPolicyConflict
+    } else {
+        kind
+    }
+}
+
+/// The overlap test of the equality, numeric-bound and membership passes:
+/// two assertions are compared only when this holds (ADR-0026 section 3).
+fn domains_overlap(left: &ConstraintAtom, right: &ConstraintAtom) -> bool {
+    // Wave 13: two per-AC `requires` assertions are compared whatever
+    // their profiles are; subject + property overlap is the load-bearing
+    // identity for per-AC blocks, and a profile mismatch must not mask the
+    // divergence `ConflictKind::DivergentRequirement` has to catch. (The
+    // profile no longer depends on the value text, see `semantic_profile`;
+    // the exemption stays for assertions with an explicit profile.)
+    // ADR-0026 section 4: such a pair is matched by the last segment, as
+    // before; every other pair by the full attribute id.
+    let both_requires = left.attribute.both_requires(&right.attribute);
+    let same_profile_and_attribute = both_requires
+        || (left.profile == right.profile && left.attribute.same_attribute(&right.attribute));
+    same_profile_and_attribute
+        && subjects_overlap(left.subject.as_deref(), right.subject.as_deref())
+        && !guards_are_disjoint(left.condition.as_deref(), right.condition.as_deref())
+}
+
+/// The variable and the type of the `forall` line of a block, read from the
+/// condition text the ReqSpec parser writes
+/// (`[modality=M && ]forall v : T[ && where …]`).
+fn forall_binding(condition: Option<&str>) -> Option<(&str, &str)> {
+    condition?.split(" && ").find_map(|part| {
+        let (variable, ty) = part.trim().strip_prefix("forall ")?.split_once(':')?;
+        let (variable, ty) = (variable.trim(), ty.trim());
+        (!variable.is_empty() && !ty.is_empty()).then_some((variable, ty))
+    })
+}
+
+/// ADR-0026 section 1: the full attribute id of an assertion, and the alias
+/// of a `forall`-typed id.
+///
+/// When the block has `forall v : T` and the property starts with `v.`, the
+/// id is `T.<rest>` and the alias is that id without the last segment of `T`
+/// (`b.color` under `forall b : design_ui.Button` gives
+/// `design_ui.Button.color` and `design_ui.color`). In every other case the
+/// id is the property as written and there is no alias.
+fn full_attribute_id(property: &str, condition: Option<&str>) -> (String, Option<String>) {
+    let typed = forall_binding(condition).and_then(|(variable, ty)| {
+        let rest = property.strip_prefix(variable)?.strip_prefix('.')?;
+        Some((ty, rest))
+    });
+    match typed {
+        Some((ty, rest)) => {
+            let alias = match ty.rsplit_once('.') {
+                Some((namespace, _)) => format!("{namespace}.{rest}"),
+                None => rest.to_owned(),
+            };
+            (format!("{ty}.{rest}"), Some(alias))
+        }
+        None => (property.to_owned(), None),
+    }
+}
+
+/// The full attribute id of an assertion (ADR-0026 section 1), with what
+/// the comparison of two ids needs. The conflict search compares assertions
+/// through this type, and so does every caller that asks whether a name
+/// reaches a claim (the name check of `raki propose`, ADR-0027): there is one
+/// copy of the rule.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct AttributeId {
+    /// The property, with a leading `forall` variable replaced by its
+    /// `forall` type.
+    id: String,
+    /// Set only for a `forall`-typed id: the id with the last segment of the
+    /// `forall` type removed, which is how an id written without a `forall`
+    /// names the same attribute.
+    alias: Option<String>,
+}
+
+impl AttributeId {
+    /// The id of a property as written, in a block whose condition text is
+    /// `condition` (the text the ReqSpec parser writes).
+    pub fn new(property: &str, condition: Option<&str>) -> Self {
+        let (id, alias) = full_attribute_id(property.trim(), condition);
+        Self { id, alias }
+    }
+
+    /// The id of an assertion.
+    pub fn of(assertion: &Assertion) -> Self {
+        Self::new(&assertion.property, assertion.condition.as_deref())
+    }
+
+    /// The full attribute id.
+    pub fn as_str(&self) -> &str {
+        &self.id
+    }
+
+    /// The alias of a `forall`-typed id; `None` for an id that is not
+    /// `forall`-typed.
+    pub fn alias(&self) -> Option<&str> {
+        self.alias.as_deref()
+    }
+
+    /// ADR-0026 section 2: two full attribute ids are the same attribute
+    /// when they are equal, or when exactly one is `forall`-typed and its
+    /// alias is the other id. Two `forall`-typed ids match only when equal,
+    /// so two `forall` blocks of different types never meet. Every match has
+    /// the same last segment on both sides: the rule only narrows the old
+    /// tail rule.
+    pub fn same_attribute(&self, other: &Self) -> bool {
+        if self.id == other.id {
+            return true;
+        }
+        match (&self.alias, &other.alias) {
+            (Some(alias), None) => *alias == other.id,
+            (None, Some(alias)) => *alias == self.id,
+            _ => false,
+        }
+    }
+
+    /// ADR-0026 section 4, the `requires` exemption: both ids end in the
+    /// segment `requires`. Such a pair is compared whatever the rest of the
+    /// two ids is.
+    pub fn both_requires(&self, other: &Self) -> bool {
+        self.ends_in_requires() && other.ends_in_requires()
+    }
+
+    fn ends_in_requires(&self) -> bool {
+        self.id
+            .rsplit_once('.')
+            .map_or(self.id.as_str(), |(_, tail)| tail)
+            == "requires"
+    }
+
+    /// Whether the conflict search takes the two ids for one attribute:
+    /// [`Self::same_attribute`], or the `requires` exemption
+    /// ([`Self::both_requires`]).
+    pub fn reaches(&self, other: &Self) -> bool {
+        self.both_requires(other) || self.same_attribute(other)
+    }
+}
+
+/// The type of the `forall` line of the block of an assertion, read from its
+/// condition text; `None` for a block without a `forall`.
+pub fn forall_type(assertion: &Assertion) -> Option<&str> {
+    forall_binding(assertion.condition.as_deref()).map(|(_, ty)| ty)
+}
+
+/// The subject an assertion is compared under: its own, else the one of its
+/// claim; `None` when the block has no `subject`.
+pub fn assertion_subject<'a>(claim: &'a Claim, assertion: &'a Assertion) -> Option<&'a str> {
+    assertion
+        .subject
+        .as_ref()
+        .or(claim.subject.as_ref())
+        .map(|subject| subject.entity_type.as_str())
+}
+
+/// The `forall` type and the `==` tests of the `where` guard of a block, read
+/// from the condition text the ReqSpec parser writes
+/// (`[modality=M && ]forall v : T && where v.a == x and v.b == y`).
+///
+/// `None` when the condition has no `forall`, no `where`, or a `where` that
+/// contains `or`: such a guard is never called disjoint from another. Each
+/// test is `(attribute, value)`, the attribute without the variable prefix. A
+/// test with another operator is left out; only the `==` tests are compared.
+fn guard_equalities(condition: Option<&str>) -> Option<(String, Vec<(String, String)>)> {
+    let mut forall_type: Option<String> = None;
+    let mut tests = Vec::new();
+    let mut guarded = false;
+    for part in condition?.split(" && ") {
+        let part = part.trim();
+        if let Some(binding) = part.strip_prefix("forall ") {
+            let (_, ty) = binding.split_once(':')?;
+            forall_type = Some(ty.trim().to_owned());
+        } else if let Some(guard) = part.strip_prefix("where ") {
+            guarded = true;
+            let words: Vec<&str> = guard.split_whitespace().collect();
+            if words.contains(&"or") {
+                return None;
+            }
+            for test in words.split(|word| *word == "and") {
+                if let [path, "==", value] = test {
+                    let attribute = path.split_once('.').map_or(*path, |(_, tail)| tail);
+                    tests.push((attribute.to_owned(), (*value).to_owned()));
+                }
+            }
+        }
+    }
+    if !guarded {
+        return None;
+    }
+    Some((forall_type?, tests))
+}
+
+/// Issue #149: two guards cannot hold for the same entity when both blocks
+/// have the same `forall` type and each guard has an `==` test of the same
+/// attribute against a different value. Everything else overlaps: equal
+/// values, different attributes only, one side without a guard.
+fn guards_are_disjoint(left: Option<&str>, right: Option<&str>) -> bool {
+    let (Some((left_type, left_tests)), Some((right_type, right_tests))) =
+        (guard_equalities(left), guard_equalities(right))
+    else {
+        return false;
+    };
+    left_type == right_type
+        && left_tests.iter().any(|(attribute, value)| {
+            right_tests.iter().any(|(other, other_value)| {
+                other == attribute && other_value.trim_matches('"') != value.trim_matches('"')
+            })
+        })
+}
+
+/// ADR-0026 section 3: two subjects overlap when they are equal or one side
+/// has none. The match is exact, with no prefix and no hierarchy.
+pub fn subjects_overlap(left: Option<&str>, right: Option<&str>) -> bool {
+    match (left, right) {
+        (None, _) | (_, None) => true,
+        (Some(left), Some(right)) => left == right,
+    }
+}
+
+fn numeric_pair_contradicts(left: &ConstraintAtom, right: &ConstraintAtom) -> bool {
+    let Some(left_value) = left.numeric_value else {
+        return false;
+    };
+    let Some(right_value) = right.numeric_value else {
+        return false;
+    };
+    // The operators after modality: a `must_not` bound is the opposite bound.
+    let (Some(left_operator), Some(right_operator)) =
+        (left.search_operator(), right.search_operator())
+    else {
+        return false;
+    };
+
+    if left_operator == AssertionOperator::Equals {
+        return !numeric_satisfies(left_value, right_operator, right_value);
+    }
+    if right_operator == AssertionOperator::Equals {
+        return !numeric_satisfies(right_value, left_operator, left_value);
+    }
+
+    let left_lower = lower_bound(left_operator, left_value);
+    let right_lower = lower_bound(right_operator, right_value);
+    let left_upper = upper_bound(left_operator, left_value);
+    let right_upper = upper_bound(right_operator, right_value);
+
+    let lower = max_bound(left_lower, right_lower);
+    let upper = min_bound(left_upper, right_upper);
+    match (lower, upper) {
+        (Some((lower, lower_inclusive)), Some((upper, upper_inclusive))) => {
+            // Apex-MEDIUM parenthesisation fix (hardening 2026-06-29):
+            // The outer `||` connects two independent emptiness conditions;
+            // adding parens around the left operand makes the top-level
+            // connective unambiguous at a glance.  Rust's precedence
+            // (`&&` binds tighter than `||`) already produced the correct
+            // grouping before this edit — this is a cosmetic clarification,
+            // NOT a behaviour change.  Truth table pinned by the test
+            // `numeric_bound_empty_interval_truth_table` below.
+            (lower > upper) || (lower == upper && (!lower_inclusive || !upper_inclusive))
+        }
+        _ => false,
+    }
+}
+
+fn numeric_satisfies(subject: f64, operator: AssertionOperator, bound: f64) -> bool {
+    match operator {
+        AssertionOperator::Equals => subject == bound,
+        AssertionOperator::GreaterThan => subject > bound,
+        AssertionOperator::GreaterThanOrEqual => subject >= bound,
+        AssertionOperator::LessThan => subject < bound,
+        AssertionOperator::LessThanOrEqual => subject <= bound,
+        _ => true,
+    }
+}
+
+fn lower_bound(operator: AssertionOperator, value: f64) -> Option<(f64, bool)> {
+    match operator {
+        AssertionOperator::GreaterThan => Some((value, false)),
+        AssertionOperator::GreaterThanOrEqual => Some((value, true)),
+        _ => None,
+    }
+}
+
+fn upper_bound(operator: AssertionOperator, value: f64) -> Option<(f64, bool)> {
+    match operator {
+        AssertionOperator::LessThan => Some((value, false)),
+        AssertionOperator::LessThanOrEqual => Some((value, true)),
+        _ => None,
+    }
+}
+
+fn max_bound(left: Option<(f64, bool)>, right: Option<(f64, bool)>) -> Option<(f64, bool)> {
+    match (left, right) {
+        (Some(left), Some(right)) => {
+            if left.0 > right.0 {
+                Some(left)
+            } else if right.0 > left.0 {
+                Some(right)
+            } else {
+                Some((left.0, left.1 && right.1))
+            }
+        }
+        (Some(bound), None) | (None, Some(bound)) => Some(bound),
+        (None, None) => None,
+    }
+}
+
+fn min_bound(left: Option<(f64, bool)>, right: Option<(f64, bool)>) -> Option<(f64, bool)> {
+    match (left, right) {
+        (Some(left), Some(right)) => {
+            if left.0 < right.0 {
+                Some(left)
+            } else if right.0 < left.0 {
+                Some(right)
+            } else {
+                Some((left.0, left.1 && right.1))
+            }
+        }
+        (Some(bound), None) | (None, Some(bound)) => Some(bound),
+        (None, None) => None,
+    }
+}
+
+fn conflict_from_atoms(
+    prefix: &str,
+    kind: ConflictKind,
+    left: &ConstraintAtom,
+    right: &ConstraintAtom,
+    explanation: String,
+) -> Conflict {
+    let mut claims = vec![left.claim_id.clone(), right.claim_id.clone()];
+    claims.sort_by_key(|id| id.to_string());
+    claims.dedup();
+    let mut labels = vec![left.label.clone(), right.label.clone()];
+    labels.sort();
+    labels.dedup();
+    let mut owners = vec![left.owner.clone(), right.owner.clone()];
+    owners.sort_by_key(|owner| {
+        (
+            owner.email.clone(),
+            owner.person_id.as_ref().map(|id| id.to_string()),
+        )
+    });
+    owners.dedup_by(|a, b| a.email == b.email);
+
+    Conflict {
+        id: ConflictId::new(format!(
+            "conflict_{}_{}",
+            prefix,
+            deterministic_suffix(&labels.join("|"))
+        ))
+        .expect("generated conflict id is valid"),
+        kind,
+        claims,
+        assertion_labels: labels,
+        decision_required_from: owners,
+        explanation,
+    }
+}
+
+fn semantic_profile(assertion: &Assertion) -> String {
+    let explicit = format!("{:?}", assertion.profile);
+    if assertion.profile != Profile::TextIntent {
+        return explicit;
+    }
+    // Property and condition only. The value is not read: a value that
+    // happens to contain `api.` must not move the assertion to another
+    // profile and so hide a conflict with its twin.
+    let mut haystack = assertion.property.clone();
+    if let Some(condition) = &assertion.condition {
+        haystack.push(' ');
+        haystack.push_str(condition);
+    }
+    if haystack.contains("design_ui.") {
+        "DesignUi".to_owned()
+    } else if haystack.contains("api.") {
+        "ApiContract".to_owned()
+    } else if haystack.contains("lineage.") {
+        "DataLineage".to_owned()
+    } else if haystack.contains("security.") {
+        "SecurityPolicy".to_owned()
+    } else if haystack.contains("accessibility.") {
+        "Accessibility".to_owned()
+    } else {
+        explicit
+    }
+}
+
+fn numeric_value(value: &Value) -> Option<f64> {
+    match value {
+        Value::Integer(value) => Some(*value as f64),
+        Value::Float(value) if value.is_finite() => Some(*value),
+        _ => None,
+    }
+}
+
+fn deterministic_suffix(input: &str) -> String {
+    let mut hash = 0xcbf29ce484222325u64;
+    for byte in input.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("{hash:016x}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hueraki_core::{
+        ArtifactId, Assertion, ClaimStatus, Modality, PersonId, PriorityRank, Scope, SegmentId,
+        SourceSpan, Subject,
+    };
+
+    fn owner(email: &str) -> OwnerRef {
+        let person_id =
+            PersonId::new(format!("person_{}", email.split('@').next().unwrap())).unwrap();
+        OwnerRef::new(email).unwrap().with_person_id(person_id)
+    }
+
+    fn claim(id: &str, email: &str, priority: PriorityRank, assertion: Assertion) -> Claim {
+        let mut claim = Claim::new(ClaimId::new(id).unwrap(), id, priority, owner(email)).unwrap();
+        claim.status = ClaimStatus::Accepted;
+        claim.modality = Modality::Must;
+        claim.subject = Some(Subject::new("checkout.primary_cta").unwrap());
+        claim.scope = Scope::new();
+        claim.scope.insert("surface", "web").unwrap();
+        claim.add_source_span(SourceSpan::new(
+            ArtifactId::new("artifact_product_note").unwrap(),
+            SegmentId::new("segment_product_note").unwrap(),
+        ));
+        claim.add_assertion(assertion);
+        claim.validate().unwrap();
+        claim
+    }
+
+    fn assertion(id: &str, property: &str, operator: AssertionOperator, value: Value) -> Assertion {
+        Assertion::new(
+            AssertionId::new(id).unwrap(),
+            Profile::DesignUi,
+            property,
+            operator,
+            value,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn conflicting_equalities_are_unsat_with_owner_routes() {
+        let claims = vec![
+            claim(
+                "claim_brand",
+                "brand@example.com",
+                PriorityRank::P0,
+                assertion(
+                    "assertion_green",
+                    "design_ui.color",
+                    AssertionOperator::Equals,
+                    Value::String("design_ui.Color.brand_green_600".to_owned()),
+                ),
+            ),
+            claim(
+                "claim_product",
+                "product@example.com",
+                PriorityRank::P1,
+                assertion(
+                    "assertion_red",
+                    "design_ui.color",
+                    AssertionOperator::Equals,
+                    Value::String("design_ui.Color.red_600".to_owned()),
+                ),
+            ),
+        ];
+
+        let report = solve_claims(&claims, SolverRunId::new("solver_run_1").unwrap());
+        assert_eq!(report.result.status, SolverStatus::Unsat);
+        assert_eq!(report.conflicts.len(), 1);
+        assert_eq!(report.conflicts[0].decision_required_from.len(), 2);
+        assert!(report
+            .result
+            .unsat_core
+            .contains(&"claim_brand::assertion_green".to_owned()));
+    }
+
+    #[test]
+    fn equality_and_matching_not_equal_are_unsat() {
+        let claims = vec![
+            claim(
+                "claim_a",
+                "a@example.com",
+                PriorityRank::P1,
+                assertion(
+                    "assertion_equals",
+                    "design_ui.color",
+                    AssertionOperator::Equals,
+                    Value::String("red".to_owned()),
+                ),
+            ),
+            claim(
+                "claim_b",
+                "b@example.com",
+                PriorityRank::P1,
+                assertion(
+                    "assertion_not_equals",
+                    "design_ui.color",
+                    AssertionOperator::NotEquals,
+                    Value::String("red".to_owned()),
+                ),
+            ),
+        ];
+
+        let report = solve_claims(&claims, SolverRunId::new("solver_run_neq").unwrap());
+        assert_eq!(report.result.status, SolverStatus::Unsat);
+    }
+
+    #[test]
+    fn incompatible_numeric_bounds_are_unsat() {
+        let claims = vec![
+            claim(
+                "claim_min",
+                "a@example.com",
+                PriorityRank::P1,
+                assertion(
+                    "assertion_min",
+                    "api.timeout_ms",
+                    AssertionOperator::GreaterThan,
+                    Value::Integer(5000),
+                ),
+            ),
+            claim(
+                "claim_max",
+                "b@example.com",
+                PriorityRank::P1,
+                assertion(
+                    "assertion_max",
+                    "api.timeout_ms",
+                    AssertionOperator::LessThanOrEqual,
+                    Value::Integer(5000),
+                ),
+            ),
+        ];
+
+        let report = solve_claims(&claims, SolverRunId::new("solver_run_bounds").unwrap());
+        assert_eq!(report.result.status, SolverStatus::Unsat);
+    }
+
+    #[test]
+    fn unsupported_operators_are_unknown_not_success() {
+        let claims = vec![claim(
+            "claim_lineage",
+            "data@example.com",
+            PriorityRank::P2,
+            assertion(
+                "assertion_lineage",
+                "lineage.output",
+                AssertionOperator::DerivesFrom,
+                Value::String("lineage.input".to_owned()),
+            ),
+        )];
+
+        let report = solve_claims(&claims, SolverRunId::new("solver_run_unknown").unwrap());
+        assert_eq!(report.result.status, SolverStatus::Unknown);
+        assert!(report.result.diagnostics[0].contains("unsupported operator"));
+    }
+
+    #[test]
+    fn generic_subject_overlaps_specific_subject() {
+        let mut generic = assertion(
+            "assertion_green",
+            "b.color",
+            AssertionOperator::Equals,
+            Value::String("design_ui.Color.brand_green_600".to_owned()),
+        );
+        generic.condition = Some("forall b : design_ui.Button".to_owned());
+        generic.profile = Profile::TextIntent;
+
+        let claims = vec![
+            {
+                let mut claim = claim(
+                    "claim_policy",
+                    "brand@example.com",
+                    PriorityRank::P0,
+                    generic,
+                );
+                claim.subject = None;
+                claim
+            },
+            claim(
+                "claim_product",
+                "product@example.com",
+                PriorityRank::P1,
+                assertion(
+                    "assertion_red",
+                    "design_ui.color",
+                    AssertionOperator::Equals,
+                    Value::String("design_ui.Color.red_600".to_owned()),
+                ),
+            ),
+        ];
+
+        let report = solve_claims(&claims, SolverRunId::new("solver_run_generic").unwrap());
+        assert_eq!(report.result.status, SolverStatus::Unsat);
+    }
+
+    // ---- Modality, profile and single count (issue #82) --------------------
+
+    /// Two claims `claim_a` / `claim_b` under the same subject, each with one
+    /// TextIntent assertion on `x.y`; `modality` is written the way the
+    /// ReqSpec parser writes it (`modality=<Debug name>` in the condition).
+    fn modal_pair(
+        left: (Option<&str>, AssertionOperator, Value),
+        right: (Option<&str>, AssertionOperator, Value),
+    ) -> SolverReport {
+        let build = |id: &str, part: (Option<&str>, AssertionOperator, Value)| {
+            let mut a = assertion(&format!("assertion_{id}"), "x.y", part.1, part.2);
+            a.profile = Profile::TextIntent;
+            a.condition = part.0.map(|name| format!("modality={name}"));
+            claim(
+                &format!("claim_{id}"),
+                &format!("{id}@example.com"),
+                PriorityRank::P1,
+                a,
+            )
+        };
+        let claims = vec![build("a", left), build("b", right)];
+        solve_claims(&claims, SolverRunId::new("solver_run_modal").unwrap())
+    }
+
+    use AssertionOperator as Op;
+
+    #[test]
+    fn must_and_must_not_same_value_conflict() {
+        let report = modal_pair(
+            (None, Op::Equals, Value::Integer(30)),
+            (Some("MustNot"), Op::Equals, Value::Integer(30)),
+        );
+        assert_eq!(report.result.status, SolverStatus::Unsat);
+        assert_eq!(report.conflicts.len(), 1);
+        assert_eq!(report.conflicts[0].kind, ConflictKind::HardContradiction);
+        assert!(
+            report.conflicts[0]
+                .explanation
+                .contains("claim_b::assertion_b forbids x.y Equals 30"),
+            "{}",
+            report.conflicts[0].explanation
+        );
+        assert!(report.conflicts[0]
+            .explanation
+            .contains("claim_a::assertion_a requires"));
+    }
+
+    #[test]
+    fn must_and_must_not_different_value_do_not_conflict() {
+        let report = modal_pair(
+            (None, Op::Equals, Value::Integer(30)),
+            (Some("MustNot"), Op::Equals, Value::Integer(7)),
+        );
+        assert_eq!(report.result.status, SolverStatus::Sat);
+        assert!(report.conflicts.is_empty());
+    }
+
+    #[test]
+    fn must_not_keeps_the_written_operator_in_the_formula() {
+        let report = modal_pair(
+            (None, Op::Equals, Value::Integer(30)),
+            (Some("MustNot"), Op::Equals, Value::Integer(30)),
+        );
+        let formula = &report.bundle.constraints[1].formula;
+        assert!(formula.contains("operator=Equals;"), "{formula}");
+        assert!(formula.contains("condition=modality=MustNot"), "{formula}");
+        // A `must` formula has no modality text at all.
+        assert!(report.bundle.constraints[0]
+            .formula
+            .ends_with("condition=*"));
+    }
+
+    #[test]
+    fn must_not_negates_the_bound_operators() {
+        // (must_not operator, its bound, a `must x.y == v` that contradicts it,
+        //  a `must x.y == v` that agrees with it)
+        let cases = [
+            // must_not x > 5  is  x <= 5
+            (Op::GreaterThan, 5, 6, 5),
+            // must_not x >= 5  is  x < 5
+            (Op::GreaterThanOrEqual, 5, 5, 4),
+            // must_not x < 5  is  x >= 5
+            (Op::LessThan, 5, 4, 5),
+            // must_not x <= 5  is  x > 5
+            (Op::LessThanOrEqual, 5, 5, 6),
+        ];
+        for (operator, bound, bad, good) in cases {
+            let report = modal_pair(
+                (None, Op::Equals, Value::Integer(bad)),
+                (Some("MustNot"), operator, Value::Integer(bound)),
+            );
+            assert_eq!(report.conflicts.len(), 1, "{operator:?} bad={bad}");
+            assert_eq!(report.conflicts[0].kind, ConflictKind::HardContradiction);
+            let report = modal_pair(
+                (None, Op::Equals, Value::Integer(good)),
+                (Some("MustNot"), operator, Value::Integer(bound)),
+            );
+            assert!(report.conflicts.is_empty(), "{operator:?} good={good}");
+        }
+    }
+
+    #[test]
+    fn must_not_bound_against_must_bound() {
+        // must x > 10 with must_not x > 5 (x <= 5): empty interval.
+        let report = modal_pair(
+            (None, Op::GreaterThan, Value::Integer(10)),
+            (Some("MustNot"), Op::GreaterThan, Value::Integer(5)),
+        );
+        assert_eq!(report.conflicts.len(), 1);
+        // must x > 1 with must_not x > 5 (x <= 5): 1 < x <= 5 is not empty.
+        let report = modal_pair(
+            (None, Op::GreaterThan, Value::Integer(1)),
+            (Some("MustNot"), Op::GreaterThan, Value::Integer(5)),
+        );
+        assert!(report.conflicts.is_empty());
+    }
+
+    #[test]
+    fn must_not_not_equals_is_an_equality() {
+        // must_not x != 30 is x == 30, which contradicts must x == 7 once.
+        let report = modal_pair(
+            (None, Op::Equals, Value::Integer(7)),
+            (Some("MustNot"), Op::NotEquals, Value::Integer(30)),
+        );
+        assert_eq!(report.conflicts.len(), 1);
+        assert_eq!(report.conflicts[0].kind, ConflictKind::HardContradiction);
+    }
+
+    #[test]
+    fn must_not_without_a_negation_takes_no_part_and_is_unknown() {
+        let report = modal_pair(
+            (None, Op::Equals, Value::String("a".to_owned())),
+            (Some("MustNot"), Op::Contains, Value::String("a".to_owned())),
+        );
+        assert!(report.conflicts.is_empty());
+        assert_eq!(report.result.status, SolverStatus::Unknown);
+        assert!(
+            report.result.diagnostics[0].contains("undecided contains for claim_b::assertion_b")
+        );
+    }
+
+    fn text(value: &str) -> Value {
+        Value::String(value.to_owned())
+    }
+
+    #[test]
+    fn lone_must_contains_is_sat() {
+        for modality in [None, Some("MustNot"), Some("Should"), Some("May")] {
+            let mut a = assertion("assertion_a", "a.b", Op::Contains, text("x"));
+            a.profile = Profile::TextIntent;
+            a.condition = modality.map(|name| format!("modality={name}"));
+            let claims = vec![claim("claim_a", "a@example.com", PriorityRank::P1, a)];
+            let report = solve_claims(&claims, SolverRunId::new("solver_run_contains").unwrap());
+            assert_eq!(report.result.status, SolverStatus::Sat, "{modality:?}");
+            assert!(report.conflicts.is_empty(), "{modality:?}");
+            assert!(report.result.diagnostics.is_empty(), "{modality:?}");
+        }
+    }
+
+    #[test]
+    fn may_contains_is_sat_next_to_a_must_should_or_may_contains() {
+        for other in [None, Some("Should"), Some("May")] {
+            for value in ["z", "w"] {
+                for report in [
+                    modal_pair(
+                        (Some("May"), Op::Contains, text("z")),
+                        (other, Op::Contains, text(value)),
+                    ),
+                    modal_pair(
+                        (other, Op::Contains, text(value)),
+                        (Some("May"), Op::Contains, text("z")),
+                    ),
+                ] {
+                    assert_eq!(report.result.status, SolverStatus::Sat, "{other:?}");
+                    assert!(report.conflicts.is_empty(), "{other:?}");
+                    assert!(report.result.diagnostics.is_empty(), "{other:?}");
+                }
+            }
+        }
+        // Another value than the forbidden one: no conflict.
+        let report = modal_pair(
+            (Some("May"), Op::Contains, text("z")),
+            (Some("MustNot"), Op::Contains, text("w")),
+        );
+        assert_eq!(report.result.status, SolverStatus::Sat);
+        assert!(report.conflicts.is_empty());
+    }
+
+    /// ADR-0028: a value that is permitted and forbidden as a member.
+    #[test]
+    fn may_contains_conflicts_with_must_not_contains_of_the_same_value() {
+        for (left, right) in [
+            (Some("May"), Some("MustNot")),
+            (Some("MustNot"), Some("May")),
+        ] {
+            let report = modal_pair(
+                (left, Op::Contains, text("amount")),
+                (right, Op::Contains, text("amount")),
+            );
+            assert_eq!(report.result.status, SolverStatus::Unsat);
+            assert_eq!(report.conflicts.len(), 1);
+            let conflict = &report.conflicts[0];
+            assert_eq!(conflict.kind, ConflictKind::HardContradiction);
+            assert!(conflict.id.to_string().starts_with("conflict_membership_"));
+            let (may, must_not) = if left == Some("May") {
+                ("claim_a::assertion_a", "claim_b::assertion_b")
+            } else {
+                ("claim_b::assertion_b", "claim_a::assertion_a")
+            };
+            assert!(
+                conflict
+                    .explanation
+                    .contains(&format!("{may} permits x.y Contains amount"))
+                    && conflict
+                        .explanation
+                        .contains(&format!("{must_not} forbids x.y Contains amount")),
+                "{}",
+                conflict.explanation
+            );
+            assert!(report.result.diagnostics.is_empty());
+        }
+    }
+
+    #[test]
+    fn must_and_must_not_contains_same_value_is_one_hard_conflict() {
+        for (left, right) in [(None, Some("MustNot")), (Some("MustNot"), None)] {
+            let report = modal_pair(
+                (left, Op::Contains, text("amount")),
+                (right, Op::Contains, text("amount")),
+            );
+            assert_eq!(report.result.status, SolverStatus::Unsat);
+            assert_eq!(report.conflicts.len(), 1);
+            let conflict = &report.conflicts[0];
+            assert_eq!(conflict.kind, ConflictKind::HardContradiction);
+            assert!(conflict.id.to_string().starts_with("conflict_membership_"));
+            assert_eq!(
+                report.result.unsat_core,
+                vec![
+                    "claim_a::assertion_a".to_owned(),
+                    "claim_b::assertion_b".to_owned()
+                ]
+            );
+            assert!(report.result.diagnostics.is_empty());
+            let (must, must_not) = if left.is_none() {
+                ("a", "b")
+            } else {
+                ("b", "a")
+            };
+            assert!(
+                conflict.explanation.contains(&format!(
+                    "claim_{must}::assertion_{must} requires x.y Contains"
+                )),
+                "{}",
+                conflict.explanation
+            );
+            assert!(
+                conflict.explanation.contains(&format!(
+                    "claim_{must_not}::assertion_{must_not} forbids x.y Contains"
+                )),
+                "{}",
+                conflict.explanation
+            );
+        }
+    }
+
+    #[test]
+    fn should_side_makes_the_contains_conflict_soft() {
+        let report = modal_pair(
+            (Some("Should"), Op::Contains, text("amount")),
+            (Some("MustNot"), Op::Contains, text("amount")),
+        );
+        assert_eq!(report.result.status, SolverStatus::Unsat);
+        assert_eq!(report.conflicts.len(), 1);
+        assert_eq!(report.conflicts[0].kind, ConflictKind::SoftPolicyConflict);
+        assert!(report.conflicts[0]
+            .explanation
+            .contains("claim_a::assertion_a prefers"));
+        assert!(report.conflicts[0]
+            .explanation
+            .contains("claim_b::assertion_b forbids"));
+
+        // `should` next to `must` of the same value agrees: both want it in.
+        let report = modal_pair(
+            (Some("Should"), Op::Contains, text("amount")),
+            (None, Op::Contains, text("amount")),
+        );
+        assert_eq!(report.result.status, SolverStatus::Sat);
+    }
+
+    #[test]
+    fn contains_of_different_values_is_sat() {
+        let cases = [
+            ((None, "a"), (None, "b")),
+            ((None, "a"), (Some("MustNot"), "b")),
+            ((Some("MustNot"), "a"), (Some("MustNot"), "b")),
+            ((Some("MustNot"), "a"), (Some("MustNot"), "a")),
+            ((None, "a"), (None, "a")),
+        ];
+        for (left, right) in cases {
+            let report = modal_pair(
+                (left.0, Op::Contains, text(left.1)),
+                (right.0, Op::Contains, text(right.1)),
+            );
+            assert_eq!(
+                report.result.status,
+                SolverStatus::Sat,
+                "{left:?} {right:?}"
+            );
+            assert!(report.conflicts.is_empty(), "{left:?} {right:?}");
+            assert!(report.result.diagnostics.is_empty(), "{left:?} {right:?}");
+        }
+    }
+
+    #[test]
+    fn mixed_contains_and_scalar_overlap_is_unknown() {
+        for scalar in [
+            Op::Equals,
+            Op::NotEquals,
+            Op::GreaterThan,
+            Op::LessThanOrEqual,
+        ] {
+            for modality in [None, Some("MustNot"), Some("Should")] {
+                let report = modal_pair(
+                    (None, scalar, Value::Integer(3)),
+                    (modality, Op::Contains, Value::Integer(3)),
+                );
+                assert!(report.conflicts.is_empty(), "{scalar:?} {modality:?}");
+                assert_eq!(report.result.status, SolverStatus::Unknown);
+                assert_eq!(report.result.diagnostics.len(), 1);
+                let diagnostic = &report.result.diagnostics[0];
+                assert!(
+                    diagnostic.contains("claim_b::assertion_b")
+                        && diagnostic.contains("claim_a::assertion_a"),
+                    "{diagnostic}"
+                );
+                assert!(!diagnostic.contains("unsupported operator"), "{diagnostic}");
+            }
+        }
+    }
+
+    #[test]
+    fn may_side_keeps_mixed_contains_and_scalar_sat() {
+        // ADR-0028: a pair of a `contains` and a scalar assertion with a
+        // `may` side is not compared, so nothing is undecided.
+        for (left, right) in [
+            ((None, Op::Equals), (Some("May"), Op::Contains)),
+            ((Some("MustNot"), Op::Equals), (Some("May"), Op::Contains)),
+            ((Some("May"), Op::Equals), (Some("MustNot"), Op::Contains)),
+            ((Some("May"), Op::Equals), (None, Op::Contains)),
+            ((Some("May"), Op::NotEquals), (None, Op::Contains)),
+            ((Some("May"), Op::Equals), (Some("May"), Op::Contains)),
+            ((Some("May"), Op::Equals), (Some("Should"), Op::Contains)),
+        ] {
+            for swap in [false, true] {
+                let a = (left.0, left.1, text("a"));
+                let b = (right.0, right.1, text("a"));
+                let report = if swap {
+                    modal_pair(b, a)
+                } else {
+                    modal_pair(a, b)
+                };
+                assert_eq!(
+                    report.result.status,
+                    SolverStatus::Sat,
+                    "{left:?} {right:?}"
+                );
+                assert!(report.conflicts.is_empty(), "{left:?} {right:?}");
+                assert!(report.result.diagnostics.is_empty(), "{left:?} {right:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn contains_is_not_compared_outside_the_overlap_rule() {
+        // Another property tail: no membership conflict, nothing undecided.
+        let build = |id: &str, property: &str, modality: Option<&str>, operator, value| {
+            let mut a = assertion(&format!("assertion_{id}"), property, operator, value);
+            a.profile = Profile::TextIntent;
+            a.condition = modality.map(|name| format!("modality={name}"));
+            claim(
+                &format!("claim_{id}"),
+                &format!("{id}@example.com"),
+                PriorityRank::P1,
+                a,
+            )
+        };
+        let run = || SolverRunId::new("solver_run_contains").unwrap();
+        let claims = vec![
+            build("a", "x.fields", None, Op::Contains, text("amount")),
+            build(
+                "b",
+                "x.other",
+                Some("MustNot"),
+                Op::Contains,
+                text("amount"),
+            ),
+            build("c", "x.name", None, Op::Equals, text("amount")),
+        ];
+        let report = solve_claims(&claims, run());
+        assert_eq!(report.result.status, SolverStatus::Sat);
+        assert!(report.conflicts.is_empty());
+
+        // A membership conflict next to a scalar conflict: one conflict each,
+        // and the contains labels are in the membership conflict only.
+        let claims = vec![
+            build("a", "x.fields", None, Op::Contains, text("amount")),
+            build(
+                "b",
+                "x.fields",
+                Some("MustNot"),
+                Op::Contains,
+                text("amount"),
+            ),
+            build("c", "x.name", None, Op::Equals, text("p")),
+            build("d", "x.name", None, Op::Equals, text("q")),
+        ];
+        let report = solve_claims(&claims, run());
+        assert_eq!(report.result.status, SolverStatus::Unsat);
+        assert_eq!(report.conflicts.len(), 2);
+        for conflict in &report.conflicts {
+            let contains_labels = conflict
+                .assertion_labels
+                .iter()
+                .filter(|label| label.starts_with("claim_a") || label.starts_with("claim_b"))
+                .count();
+            let membership = conflict.id.to_string().starts_with("conflict_membership_");
+            assert_eq!(contains_labels, if membership { 2 } else { 0 });
+        }
+    }
+
+    // ADR-0028 (issue #215). These tests replace `may_never_conflicts`,
+    // which asserted the rule of ADR-0005 that this ADR reverses.
+
+    /// `claim_may_conflicts_with_must_and_must_not`: a `may` is compared
+    /// with its written operator against a `must`.
+    #[test]
+    fn claim_may_conflicts_with_must_and_must_not_holds_against_a_must_per_operator() {
+        for (operator, prefix) in [
+            (Op::Equals, Some("conflict_equality_")),
+            (Op::LessThan, Some("conflict_numeric_")),
+            (Op::LessThanOrEqual, Some("conflict_numeric_")),
+            (Op::NotEquals, None),
+            (Op::GreaterThan, None),
+            (Op::GreaterThanOrEqual, None),
+        ] {
+            for swap in [false, true] {
+                let must = (None, Op::Equals, Value::Integer(30));
+                let may = (Some("May"), operator, Value::Integer(7));
+                let report = if swap {
+                    modal_pair(may, must)
+                } else {
+                    modal_pair(must, may)
+                };
+                match prefix {
+                    Some(prefix) => {
+                        assert_eq!(report.result.status, SolverStatus::Unsat, "{operator:?}");
+                        assert_eq!(report.conflicts.len(), 1, "{operator:?}");
+                        let conflict = &report.conflicts[0];
+                        assert_eq!(conflict.kind, ConflictKind::HardContradiction);
+                        assert!(
+                            conflict.id.to_string().starts_with(prefix),
+                            "{operator:?} {}",
+                            conflict.id
+                        );
+                        assert_eq!(
+                            conflict.assertion_labels,
+                            vec![
+                                "claim_a::assertion_a".to_owned(),
+                                "claim_b::assertion_b".to_owned()
+                            ]
+                        );
+                    }
+                    None => {
+                        assert_eq!(report.result.status, SolverStatus::Sat, "{operator:?}");
+                        assert!(report.conflicts.is_empty(), "{operator:?}");
+                    }
+                }
+            }
+        }
+        // `may x != 30` against `must x == 30`: the permitted states are
+        // all ruled out.
+        let report = modal_pair(
+            (None, Op::Equals, Value::Integer(30)),
+            (Some("May"), Op::NotEquals, Value::Integer(30)),
+        );
+        assert_eq!(report.conflicts.len(), 1);
+        assert_eq!(report.conflicts[0].kind, ConflictKind::HardContradiction);
+        // A `must` bound against a `may` bound with no common state.
+        let report = modal_pair(
+            (None, Op::GreaterThan, Value::Integer(10)),
+            (Some("May"), Op::LessThan, Value::Integer(5)),
+        );
+        assert_eq!(report.conflicts.len(), 1);
+        assert_eq!(report.conflicts[0].kind, ConflictKind::HardContradiction);
+        assert!(report.conflicts[0]
+            .id
+            .to_string()
+            .starts_with("conflict_numeric_"));
+    }
+
+    #[test]
+    fn may_conflicts_with_must_not_of_the_same_value_only() {
+        for swap in [false, true] {
+            let may = (Some("May"), Op::Equals, Value::Integer(30));
+            let must_not = (Some("MustNot"), Op::Equals, Value::Integer(30));
+            let report = if swap {
+                modal_pair(must_not, may)
+            } else {
+                modal_pair(may, must_not)
+            };
+            assert_eq!(report.result.status, SolverStatus::Unsat);
+            assert_eq!(report.conflicts.len(), 1);
+            assert_eq!(report.conflicts[0].kind, ConflictKind::HardContradiction);
+            assert!(report.conflicts[0]
+                .id
+                .to_string()
+                .starts_with("conflict_equality_"));
+        }
+        // `may x == 7` against `must_not x == 30`: 7 is not forbidden.
+        let report = modal_pair(
+            (Some("May"), Op::Equals, Value::Integer(7)),
+            (Some("MustNot"), Op::Equals, Value::Integer(30)),
+        );
+        assert_eq!(report.result.status, SolverStatus::Sat);
+        assert!(report.conflicts.is_empty());
+        // `may x > 40` against `must_not x > 5` (x <= 5): no common state.
+        let report = modal_pair(
+            (Some("May"), Op::GreaterThan, Value::Integer(40)),
+            (Some("MustNot"), Op::GreaterThan, Value::Integer(5)),
+        );
+        assert_eq!(report.conflicts.len(), 1);
+        assert_eq!(report.conflicts[0].kind, ConflictKind::HardContradiction);
+    }
+
+    /// The other half of the claim: a `may` against a `may` or a `should`
+    /// is never a conflict, in any pass, whatever the operators and values.
+    #[test]
+    fn claim_may_conflicts_with_must_and_must_not_holds_for_may_against_may_or_should() {
+        let operators = [
+            Op::Equals,
+            Op::NotEquals,
+            Op::GreaterThan,
+            Op::GreaterThanOrEqual,
+            Op::LessThan,
+            Op::LessThanOrEqual,
+            Op::Contains,
+        ];
+        for other in ["May", "Should"] {
+            for left_operator in operators {
+                for right_operator in operators {
+                    for (left_value, right_value) in [(30, 30), (30, 7), (7, 30)] {
+                        for swap in [false, true] {
+                            let may = (Some("May"), left_operator, Value::Integer(left_value));
+                            let weak = (Some(other), right_operator, Value::Integer(right_value));
+                            let report = if swap {
+                                modal_pair(weak, may)
+                            } else {
+                                modal_pair(may, weak)
+                            };
+                            let what = format!(
+                                "may {left_operator:?} {left_value} / {other} {right_operator:?} {right_value}"
+                            );
+                            assert!(report.conflicts.is_empty(), "{what}");
+                            assert_eq!(report.result.status, SolverStatus::Sat, "{what}");
+                            assert!(report.result.diagnostics.is_empty(), "{what}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn may_conflict_explanation_says_permits() {
+        let report = modal_pair(
+            (Some("May"), Op::Equals, Value::Integer(7)),
+            (None, Op::Equals, Value::Integer(30)),
+        );
+        assert_eq!(
+            report.conflicts[0].explanation,
+            "claim_a::assertion_a permits x.y Equals 7, while \
+             claim_b::assertion_b requires x.y Equals 30"
+        );
+        let report = modal_pair(
+            (Some("MustNot"), Op::Equals, Value::Integer(30)),
+            (Some("May"), Op::Equals, Value::Integer(30)),
+        );
+        assert_eq!(
+            report.conflicts[0].explanation,
+            "claim_a::assertion_a forbids x.y Equals 30, while \
+             claim_b::assertion_b permits x.y Equals 30"
+        );
+    }
+
+    /// A `may` conflict is resolved by priority, or escalated, as a conflict
+    /// of two `must` assertions is; and it does not change the id of the
+    /// `must`/`must` or `must`/`should` twin of the same labels.
+    #[test]
+    fn may_conflict_is_resolved_like_a_must_conflict_and_ids_are_stable() {
+        let pair = |modality: Option<&str>| {
+            modal_pair(
+                (None, Op::Equals, Value::Integer(30)),
+                (modality, Op::Equals, Value::Integer(7)),
+            )
+        };
+        let must = pair(None);
+        let may = pair(Some("May"));
+        let should = pair(Some("Should"));
+        // The id is built from the pass and the labels only.
+        assert_eq!(must.conflicts[0].id, may.conflicts[0].id);
+        assert_eq!(must.conflicts[0].id, should.conflicts[0].id);
+        assert_eq!(must.conflicts[0].kind, may.conflicts[0].kind);
+        assert_eq!(should.conflicts[0].kind, ConflictKind::SoftPolicyConflict);
+        assert_eq!(
+            must.conflicts[0].decision_required_from,
+            may.conflicts[0].decision_required_from
+        );
+    }
+
+    /// Two `requires` assertions with a `may` side: hard, not divergent.
+    #[test]
+    fn may_side_on_requires_is_a_hard_contradiction() {
+        let build = |id: &str, modality: Option<&str>, value: &str| {
+            let mut a = assertion(
+                &format!("assertion_{id}"),
+                "x.requires",
+                Op::Equals,
+                text(value),
+            );
+            a.profile = Profile::TextIntent;
+            a.condition = modality.map(|name| format!("modality={name}"));
+            claim(
+                &format!("claim_{id}"),
+                &format!("{id}@example.com"),
+                PriorityRank::P1,
+                a,
+            )
+        };
+        let run = || SolverRunId::new("solver_run_requires").unwrap();
+        let report = solve_claims(
+            &[build("a", None, "A"), build("b", Some("May"), "B")],
+            run(),
+        );
+        assert_eq!(report.conflicts.len(), 1);
+        assert_eq!(report.conflicts[0].kind, ConflictKind::HardContradiction);
+        assert!(report.conflicts[0]
+            .id
+            .to_string()
+            .starts_with("conflict_equality_"));
+        let report = solve_claims(&[build("a", None, "A"), build("b", None, "B")], run());
+        assert_eq!(report.conflicts[0].kind, ConflictKind::DivergentRequirement);
+    }
+
+    /// The overlap rule holds for `may`: disjoint guards, another attribute
+    /// or another subject are not compared; overlapping guards are.
+    #[test]
+    fn may_is_compared_only_inside_the_overlap_rule() {
+        let may = |guard: Option<&str>| {
+            let mut c = guarded_claim("right_claim", "d", guard, "64");
+            let condition = c.assertions[0].condition.take().unwrap();
+            c.assertions[0].condition = Some(format!("modality=May && {condition}"));
+            c
+        };
+        let run = |claims: &[Claim]| solve_claims(claims, SolverRunId::new("run_may").unwrap());
+
+        // Disjoint guards: not compared.
+        let report = run(&[
+            guarded_claim("left_claim", "c", Some("c.mode == v1"), "2"),
+            may(Some("d.mode == v2")),
+        ]);
+        assert_eq!(report.result.status, SolverStatus::Sat);
+        assert!(report.conflicts.is_empty());
+
+        // Overlapping guards (equal, or one side unguarded): a conflict.
+        for (left, right) in [
+            (Some("c.mode == v1"), Some("d.mode == v1")),
+            (Some("c.mode == v1"), None),
+            (None, Some("d.mode == v2")),
+        ] {
+            let report = run(&[guarded_claim("left_claim", "c", left, "2"), may(right)]);
+            assert_eq!(
+                report.result.status,
+                SolverStatus::Unsat,
+                "{left:?} {right:?}"
+            );
+            assert_eq!(report.conflicts.len(), 1);
+            assert_eq!(report.conflicts[0].kind, ConflictKind::HardContradiction);
+        }
+
+        // Another attribute id, and another subject.
+        let build = |id: &str, subject: &str, property: &str, modality: Option<&str>, value| {
+            let mut a = assertion(&format!("assertion_{id}"), property, Op::Equals, value);
+            a.profile = Profile::TextIntent;
+            a.condition = modality.map(|name| format!("modality={name}"));
+            let mut c = claim(
+                &format!("claim_{id}"),
+                &format!("{id}@example.com"),
+                PriorityRank::P1,
+                a,
+            );
+            c.subject = Some(Subject::new(subject).unwrap());
+            c
+        };
+        for (subject, property) in [("s.one", "erasure.days"), ("s.two", "retention.days")] {
+            let report = run(&[
+                build("a", "s.one", "retention.days", None, Value::Integer(30)),
+                build("b", subject, property, Some("May"), Value::Integer(7)),
+            ]);
+            assert_eq!(
+                report.result.status,
+                SolverStatus::Sat,
+                "{subject} {property}"
+            );
+            assert!(report.conflicts.is_empty(), "{subject} {property}");
+        }
+        let report = run(&[
+            build("a", "s.one", "retention.days", None, Value::Integer(30)),
+            build(
+                "b",
+                "s.one",
+                "retention.days",
+                Some("May"),
+                Value::Integer(7),
+            ),
+        ]);
+        assert_eq!(report.conflicts.len(), 1);
+    }
+
+    #[test]
+    fn should_side_makes_the_conflict_soft() {
+        let report = modal_pair(
+            (None, Op::Equals, Value::Integer(30)),
+            (Some("Should"), Op::Equals, Value::Integer(7)),
+        );
+        assert_eq!(report.result.status, SolverStatus::Unsat);
+        assert_eq!(report.conflicts.len(), 1);
+        assert_eq!(report.conflicts[0].kind, ConflictKind::SoftPolicyConflict);
+        assert!(report.conflicts[0]
+            .id
+            .to_string()
+            .starts_with("conflict_equality_"));
+        assert!(report.conflicts[0]
+            .explanation
+            .contains("claim_b::assertion_b prefers"));
+
+        // A numeric-only contradiction with a `should` side is soft too.
+        let report = modal_pair(
+            (None, Op::GreaterThan, Value::Integer(10)),
+            (Some("Should"), Op::LessThan, Value::Integer(5)),
+        );
+        assert_eq!(report.conflicts.len(), 1);
+        assert_eq!(report.conflicts[0].kind, ConflictKind::SoftPolicyConflict);
+
+        // `should` against `must_not` of the same value.
+        let report = modal_pair(
+            (Some("Should"), Op::Equals, Value::Integer(30)),
+            (Some("MustNot"), Op::Equals, Value::Integer(30)),
+        );
+        assert_eq!(report.conflicts.len(), 1);
+        assert_eq!(report.conflicts[0].kind, ConflictKind::SoftPolicyConflict);
+    }
+
+    #[test]
+    fn modality_does_not_move_the_conflict_id_of_must() {
+        // The id hashes the sorted labels only.
+        let must = modal_pair(
+            (None, Op::Equals, Value::Integer(30)),
+            (None, Op::Equals, Value::Integer(7)),
+        );
+        let should = modal_pair(
+            (None, Op::Equals, Value::Integer(30)),
+            (Some("Should"), Op::Equals, Value::Integer(7)),
+        );
+        assert_eq!(must.conflicts[0].id, should.conflicts[0].id);
+        assert_eq!(must.conflicts[0].kind, ConflictKind::HardContradiction);
+        assert!(must.conflicts[0].explanation.contains(
+            "claim_a::assertion_a requires x.y Equals 30, while claim_b::assertion_b requires x.y Equals 7"
+        ));
+    }
+
+    #[test]
+    fn numeric_contradiction_of_one_pair_is_counted_once() {
+        let report = modal_pair(
+            (None, Op::Equals, Value::Integer(30)),
+            (None, Op::Equals, Value::Integer(7)),
+        );
+        assert_eq!(report.conflicts.len(), 1);
+        assert!(report.conflicts[0]
+            .id
+            .to_string()
+            .starts_with("conflict_equality_"));
+        assert_eq!(report.result.unsat_core.len(), 2);
+
+        // A bound contradiction that is not an equality one stays.
+        let report = modal_pair(
+            (None, Op::Equals, Value::Integer(30)),
+            (None, Op::LessThan, Value::Integer(7)),
+        );
+        assert_eq!(report.conflicts.len(), 1);
+        assert!(report.conflicts[0]
+            .id
+            .to_string()
+            .starts_with("conflict_numeric_"));
+    }
+
+    #[test]
+    fn value_text_does_not_choose_the_profile() {
+        // `api.` in one value used to move that assertion to ApiContract and
+        // hide the conflict with its twin.
+        let build = |id: &str, value: &str| {
+            let mut a = assertion(
+                &format!("assertion_{id}"),
+                "retention.mode",
+                Op::Equals,
+                Value::String(value.to_owned()),
+            );
+            a.profile = Profile::TextIntent;
+            claim(&format!("claim_{id}"), "o@example.com", PriorityRank::P1, a)
+        };
+        let claims = vec![build("a", "api.Mode.keep"), build("b", "other.Mode.drop")];
+        let report = solve_claims(&claims, SolverRunId::new("solver_run_profile").unwrap());
+        assert_eq!(report.result.status, SolverStatus::Unsat);
+        assert_eq!(report.conflicts.len(), 1);
+        assert!(report.bundle.constraints[0]
+            .formula
+            .starts_with("profile=TextIntent;"));
+
+        // Property and condition still choose it.
+        let mut a = assertion("assertion_p", "api.mode", Op::Equals, Value::Integer(1));
+        a.profile = Profile::TextIntent;
+        assert_eq!(semantic_profile(&a), "ApiContract");
+        let mut a = assertion("assertion_c", "b.mode", Op::Equals, Value::Integer(1));
+        a.profile = Profile::TextIntent;
+        a.condition = Some("forall b : security.Rule".to_owned());
+        assert_eq!(semantic_profile(&a), "SecurityPolicy");
+    }
+
+    /// `must` against a non-`must` twin under the same `forall`: the scope
+    /// text follows the modality prefix, so both sides get the profile the
+    /// condition names and are compared.
+    #[test]
+    fn modality_under_a_forall_keeps_the_profile_of_the_must_twin() {
+        let pair = |modality: &str, value: i64| {
+            let build = |id: &str, condition: String, value: i64| {
+                let mut a = assertion(
+                    &format!("assertion_{id}"),
+                    "b.color",
+                    Op::Equals,
+                    Value::Integer(value),
+                );
+                a.profile = Profile::TextIntent;
+                a.condition = Some(condition);
+                let mut c = claim(
+                    &format!("claim_{id}"),
+                    &format!("{id}@example.com"),
+                    PriorityRank::P1,
+                    a,
+                );
+                c.subject = None;
+                c
+            };
+            let scope = "forall b : design_ui.Button";
+            let claims = vec![
+                build("a", scope.to_owned(), 1),
+                build("b", format!("modality={modality} && {scope}"), value),
+            ];
+            solve_claims(&claims, SolverRunId::new("solver_run_forall").unwrap())
+        };
+
+        let report = pair("MustNot", 1);
+        assert_eq!(report.result.status, SolverStatus::Unsat);
+        assert_eq!(report.conflicts.len(), 1);
+        assert_eq!(report.conflicts[0].kind, ConflictKind::HardContradiction);
+        for constraint in &report.bundle.constraints {
+            assert!(
+                constraint.formula.starts_with("profile=DesignUi;"),
+                "{}",
+                constraint.formula
+            );
+        }
+
+        let report = pair("Should", 2);
+        assert_eq!(report.conflicts.len(), 1);
+        assert_eq!(report.conflicts[0].kind, ConflictKind::SoftPolicyConflict);
+
+        assert!(pair("MustNot", 2).conflicts.is_empty());
+        // ADR-0028: `may b.color == 2` against `must b.color == 1`.
+        let report = pair("May", 2);
+        assert_eq!(report.conflicts.len(), 1);
+        assert_eq!(report.conflicts[0].kind, ConflictKind::HardContradiction);
+        assert!(pair("May", 1).conflicts.is_empty());
+    }
+
+    /// One `must <var>.<property> == <value>` claim under a `forall` with
+    /// the given `where` guard (`None` = no guard line).
+    fn guarded_claim(id: &str, variable: &str, guard: Option<&str>, value: &str) -> Claim {
+        let mut a = assertion(
+            &format!("{id}_assertion"),
+            &format!("{variable}.exit_code"),
+            AssertionOperator::Equals,
+            text(value),
+        );
+        let forall = format!("forall {variable} : raki.Call");
+        a.condition = Some(match guard {
+            Some(guard) => format!("{forall} && where {guard}"),
+            None => forall,
+        });
+        claim(id, "cli@example.com", PriorityRank::P0, a)
+    }
+
+    fn guarded_pair_status(left: Option<&str>, right: Option<&str>) -> SolverStatus {
+        let claims = [
+            guarded_claim("left_claim", "c", left, "2"),
+            guarded_claim("right_claim", "d", right, "64"),
+        ];
+        solve_claims(&claims, SolverRunId::new("run_guards").unwrap())
+            .result
+            .status
+    }
+
+    /// `claim_disjoint_guards_do_not_conflict`: an `==` test of the same
+    /// guard attribute against different values makes the two blocks
+    /// disjoint, whatever the variable is called.
+    #[test]
+    fn claim_disjoint_guards_do_not_conflict_holds_for_one_attribute_with_two_values() {
+        assert_eq!(
+            guarded_pair_status(Some("c.mode == v1"), Some("d.mode == v2")),
+            SolverStatus::Sat
+        );
+        // One disjoint attribute is enough next to shared ones.
+        assert_eq!(
+            guarded_pair_status(
+                Some("c.flag == valueless and c.mode == v1"),
+                Some("d.mode == v2 and d.flag == valueless")
+            ),
+            SolverStatus::Sat
+        );
+        // A `must_not` twin keeps the guard after its modality prefix.
+        let mut left = guarded_claim("left_claim", "c", Some("c.mode == v1"), "2");
+        let condition = left.assertions[0].condition.take().unwrap();
+        left.assertions[0].condition = Some(format!("modality=Should && {condition}"));
+        let right = guarded_claim("right_claim", "d", Some("d.mode == v2"), "64");
+        let report = solve_claims(&[left, right], SolverRunId::new("run_guards").unwrap());
+        assert_eq!(report.result.status, SolverStatus::Sat);
+        assert!(report.conflicts.is_empty());
+    }
+
+    /// Guards that can both hold still conflict on a different asserted value.
+    #[test]
+    fn guards_that_can_both_hold_still_conflict() {
+        for (left, right, what) in [
+            (Some("c.mode == v1"), Some("d.mode == v1"), "equal values"),
+            (
+                Some("c.mode == v1"),
+                Some("d.kind == v2"),
+                "different attributes only",
+            ),
+            (Some("c.mode == v1"), None, "one side unguarded"),
+            (None, Some("d.mode == v2"), "the other side unguarded"),
+            (None, None, "no guard"),
+            (
+                Some("c.mode != v1"),
+                Some("d.mode == v1"),
+                "a test other than ==",
+            ),
+            (
+                Some("c.mode == v1 or c.kind == x"),
+                Some("d.mode == v2"),
+                "a guard with or",
+            ),
+        ] {
+            assert_eq!(
+                guarded_pair_status(left, right),
+                SolverStatus::Unsat,
+                "{what}"
+            );
+        }
+    }
+
+    /// A double-quoted guard value is the same value as the bare one.
+    #[test]
+    fn quoted_and_bare_guard_values_are_one_value() {
+        assert_eq!(
+            guarded_pair_status(Some("c.mode == \"v1\""), Some("d.mode == v1")),
+            SolverStatus::Unsat
+        );
+        for right in ["d.mode == v2", "d.mode == \"v2\""] {
+            assert_eq!(
+                guarded_pair_status(Some("c.mode == \"v1\""), Some(right)),
+                SolverStatus::Sat,
+                "{right}"
+            );
+        }
+    }
+
+    /// Two blocks whose `forall` types differ are not called disjoint by
+    /// their guards: the attribute names are then not the same attribute.
+    /// The pair is not compared at all since ADR-0026, because the asserted
+    /// attribute is not the same either.
+    #[test]
+    fn guards_of_different_forall_types_are_not_disjoint() {
+        let left = guarded_claim("left_claim", "c", Some("c.mode == v1"), "2");
+        let mut right = guarded_claim("right_claim", "d", Some("d.mode == v2"), "64");
+        let other = "forall d : raki.OtherCall && where d.mode == v2";
+        assert!(!guards_are_disjoint(
+            left.assertions[0].condition.as_deref(),
+            Some(other)
+        ));
+        right.assertions[0].condition = Some(other.to_owned());
+        let report = solve_claims(&[left, right], SolverRunId::new("run_guards").unwrap());
+        assert_eq!(report.result.status, SolverStatus::Sat);
+        assert!(report.conflicts.is_empty());
+    }
+
+    // ---- Conflict identity by full attribute id (issue #78, ADR-0026) ------
+
+    /// One claim with one assertion. `scope` is the `forall` line of the
+    /// block (`forall v : T`) or `None`; `subject` replaces the default
+    /// subject of `claim` (`checkout.primary_cta`), `None` removes it.
+    fn identity_claim(
+        id: &str,
+        scope: Option<&str>,
+        subject: Option<&str>,
+        property: &str,
+        operator: AssertionOperator,
+        value: Value,
+    ) -> Claim {
+        let mut a = assertion(&format!("assertion_{id}"), property, operator, value);
+        a.profile = Profile::TextIntent;
+        a.condition = scope.map(str::to_owned);
+        let mut c = claim(
+            &format!("claim_{id}"),
+            &format!("{id}@example.com"),
+            PriorityRank::P1,
+            a,
+        );
+        c.subject = subject.map(|subject| Subject::new(subject).unwrap());
+        c
+    }
+
+    fn identity_report(claims: &[Claim]) -> SolverReport {
+        solve_claims(claims, SolverRunId::new("run_identity").unwrap())
+    }
+
+    /// `claim_different_attributes_do_not_conflict`: two properties under one
+    /// subject that share only the last segment are different attributes, in
+    /// the equality, numeric-bound and membership passes.
+    #[test]
+    fn claim_different_attributes_do_not_conflict_holds_for_a_tail_collision() {
+        let cta = Some("checkout.primary_cta");
+        let pair = |left: (&str, Op, Value), right: (&str, Op, Value), subject: Option<&str>| {
+            identity_report(&[
+                identity_claim("a", None, subject, left.0, left.1, left.2),
+                identity_claim("b", None, subject, right.0, right.1, right.2),
+            ])
+        };
+        for (left, right, subject, what) in [
+            (
+                ("retention.days", Op::Equals, Value::Integer(30)),
+                ("erasure.days", Op::Equals, Value::Integer(7)),
+                Some("customer.record"),
+                "equality, retention against erasure",
+            ),
+            (
+                ("border.color", Op::Equals, text("blue")),
+                ("text.color", Op::Equals, text("white")),
+                cta,
+                "equality, border against text",
+            ),
+            (
+                ("retention.days", Op::GreaterThan, Value::Integer(30)),
+                ("erasure.days", Op::LessThan, Value::Integer(7)),
+                cta,
+                "numeric bound",
+            ),
+            (
+                ("border.color", Op::Equals, text("blue")),
+                ("text.color", Op::NotEquals, text("blue")),
+                None,
+                "no subject on either side",
+            ),
+        ] {
+            let report = pair(left, right, subject);
+            assert_eq!(report.result.status, SolverStatus::Sat, "{what}");
+            assert!(report.conflicts.is_empty(), "{what}");
+        }
+
+        // Membership: required in one set, forbidden in another.
+        let mut forbidden = identity_claim("b", None, cta, "audit.fields", Op::Contains, text("x"));
+        forbidden.assertions[0].condition = Some("modality=MustNot".to_owned());
+        let report = identity_report(&[
+            identity_claim("a", None, cta, "request.fields", Op::Contains, text("x")),
+            forbidden,
+        ]);
+        assert_eq!(report.result.status, SolverStatus::Sat);
+
+        // A scalar on another attribute leaves a `contains` decided.
+        let report = identity_report(&[
+            identity_claim("a", None, cta, "request.fields", Op::Contains, text("x")),
+            identity_claim("b", None, cta, "audit.fields", Op::Equals, text("x")),
+        ]);
+        assert_eq!(report.result.status, SolverStatus::Sat);
+        assert!(report.result.diagnostics.is_empty());
+    }
+
+    /// The same written property still conflicts, with the kind and the
+    /// conflict id prefix of each pass, under one subject or with one side
+    /// without a subject.
+    #[test]
+    fn same_full_property_still_conflicts() {
+        let cta = Some("checkout.primary_cta");
+        for (right_subject, what) in [(cta, "same subject"), (None, "one side without subject")] {
+            let report = identity_report(&[
+                identity_claim(
+                    "a",
+                    None,
+                    cta,
+                    "retention.days",
+                    Op::Equals,
+                    Value::Integer(30),
+                ),
+                identity_claim(
+                    "b",
+                    None,
+                    right_subject,
+                    "retention.days",
+                    Op::Equals,
+                    Value::Integer(7),
+                ),
+            ]);
+            assert_eq!(report.result.status, SolverStatus::Unsat, "{what}");
+            assert_eq!(report.conflicts.len(), 1, "{what}");
+            assert_eq!(report.conflicts[0].kind, ConflictKind::HardContradiction);
+            assert!(report.conflicts[0]
+                .id
+                .to_string()
+                .starts_with("conflict_equality_"));
+        }
+
+        let report = identity_report(&[
+            identity_claim(
+                "a",
+                None,
+                cta,
+                "retention.days",
+                Op::GreaterThan,
+                Value::Integer(30),
+            ),
+            identity_claim(
+                "b",
+                None,
+                cta,
+                "retention.days",
+                Op::LessThan,
+                Value::Integer(7),
+            ),
+        ]);
+        assert_eq!(report.conflicts.len(), 1);
+        assert_eq!(report.conflicts[0].kind, ConflictKind::HardContradiction);
+
+        let mut forbidden =
+            identity_claim("b", None, cta, "request.fields", Op::Contains, text("x"));
+        forbidden.assertions[0].condition = Some("modality=MustNot".to_owned());
+        let report = identity_report(&[
+            identity_claim("a", None, cta, "request.fields", Op::Contains, text("x")),
+            forbidden,
+        ]);
+        assert_eq!(report.conflicts.len(), 1);
+        assert!(report.conflicts[0]
+            .id
+            .to_string()
+            .starts_with("conflict_membership_"));
+
+        // Different subjects never overlapped and still do not.
+        let report = identity_report(&[
+            identity_claim(
+                "a",
+                None,
+                cta,
+                "retention.days",
+                Op::Equals,
+                Value::Integer(30),
+            ),
+            identity_claim(
+                "b",
+                None,
+                Some("checkout.secondary_cta"),
+                "retention.days",
+                Op::Equals,
+                Value::Integer(7),
+            ),
+        ]);
+        assert_eq!(report.result.status, SolverStatus::Sat);
+    }
+
+    /// Two `forall` blocks of different types are different attributes.
+    #[test]
+    fn forall_of_two_types_does_not_conflict() {
+        let report = identity_report(&[
+            identity_claim(
+                "a",
+                Some("forall a : x.A"),
+                None,
+                "a.state",
+                Op::Equals,
+                text("on"),
+            ),
+            identity_claim(
+                "b",
+                Some("forall b : x.B"),
+                None,
+                "b.state",
+                Op::Equals,
+                text("off"),
+            ),
+        ]);
+        assert_eq!(report.result.status, SolverStatus::Sat);
+        assert!(report.conflicts.is_empty());
+    }
+
+    /// Two `forall` blocks of one type conflict, whatever the variables are
+    /// called and whatever modality prefix the condition has.
+    #[test]
+    fn forall_of_one_type_conflicts() {
+        for right_scope in ["forall b : x.A", "modality=Should && forall b : x.A"] {
+            let report = identity_report(&[
+                identity_claim(
+                    "a",
+                    Some("forall a : x.A"),
+                    None,
+                    "a.state",
+                    Op::Equals,
+                    text("on"),
+                ),
+                identity_claim(
+                    "b",
+                    Some(right_scope),
+                    None,
+                    "b.state",
+                    Op::Equals,
+                    text("off"),
+                ),
+            ]);
+            assert_eq!(report.result.status, SolverStatus::Unsat, "{right_scope}");
+            assert_eq!(report.conflicts.len(), 1, "{right_scope}");
+        }
+    }
+
+    /// The checkout demo pair: `b.color` under `forall b : design_ui.Button`
+    /// is `design_ui.Button.color`, and meets `design_ui.color` written under
+    /// a subject. Another namespace or another attribute does not.
+    #[test]
+    fn forall_typed_id_meets_the_id_written_under_a_subject() {
+        let policy = || {
+            identity_claim(
+                "policy",
+                Some("forall b : design_ui.Button && where b.role == primary and b.surface == web"),
+                None,
+                "b.color",
+                Op::Equals,
+                text("design_ui.Color.brand_green_600"),
+            )
+        };
+        let against = |property: &str| {
+            identity_report(&[
+                policy(),
+                identity_claim(
+                    "product",
+                    None,
+                    Some("checkout.primary_cta"),
+                    property,
+                    Op::Equals,
+                    text("design_ui.Color.red_600"),
+                ),
+            ])
+        };
+        let report = against("design_ui.color");
+        assert_eq!(report.result.status, SolverStatus::Unsat);
+        assert_eq!(report.conflicts.len(), 1);
+        assert_eq!(report.conflicts[0].kind, ConflictKind::HardContradiction);
+        // The id spelled with the type is the same attribute too.
+        assert_eq!(against("design_ui.Button.color").conflicts.len(), 1);
+
+        for property in [
+            "design_ui.border.color",
+            "design_ui.Link.color",
+            "design_ui.Button.border.color",
+        ] {
+            assert!(against(property).conflicts.is_empty(), "{property}");
+        }
+    }
+
+    #[test]
+    fn full_attribute_id_replaces_the_forall_variable_by_its_type() {
+        let typed = |id: &str, alias: &str| (id.to_owned(), Some(alias.to_owned()));
+        assert_eq!(
+            full_attribute_id("b.color", Some("forall b : design_ui.Button")),
+            typed("design_ui.Button.color", "design_ui.color")
+        );
+        assert_eq!(
+            full_attribute_id(
+                "o.total.amount",
+                Some("modality=MustNot && forall o : Order && where o.kind == x")
+            ),
+            typed("Order.total.amount", "total.amount")
+        );
+        // Not the variable: the property is kept as written.
+        for (property, condition) in [
+            ("design_ui.color", Some("forall b : design_ui.Button")),
+            ("bb.color", Some("forall b : design_ui.Button")),
+            ("b", Some("forall b : design_ui.Button")),
+            ("b.color", Some("modality=Should")),
+            ("b.color", None),
+        ] {
+            assert_eq!(
+                full_attribute_id(property, condition),
+                (property.to_owned(), None),
+                "{property} {condition:?}"
+            );
+        }
+    }
+
+    /// The public form of the rule (ADR-0027 uses it for the name check):
+    /// `reaches` is sections 2 and 4 together, and it is what
+    /// `domains_overlap` asks.
+    #[test]
+    fn attribute_id_reaches_by_identity_alias_or_requires() {
+        let typed = AttributeId::new("b.color", Some("forall b : design_ui.Button"));
+        let written = AttributeId::new("design_ui.color", None);
+        assert_eq!(typed.as_str(), "design_ui.Button.color");
+        assert_eq!(typed.alias(), Some("design_ui.color"));
+        assert_eq!(written.alias(), None);
+        assert!(typed.reaches(&written) && written.reaches(&typed));
+        assert!(typed.reaches(&typed.clone()));
+        let other_type = AttributeId::new("l.color", Some("forall l : design_ui.Link"));
+        assert!(!typed.reaches(&other_type));
+        assert!(!written.reaches(&AttributeId::new("border.color", None)));
+        // Section 4: two ids that end in `requires`.
+        let left = AttributeId::new("checkout.requires", None);
+        let right = AttributeId::new("a.requires", Some("forall a : shop.Basket"));
+        assert!(!left.same_attribute(&right));
+        assert!(left.both_requires(&right) && left.reaches(&right));
+        assert!(!left.reaches(&written));
+        assert!(!AttributeId::new("x.requires_more", None).reaches(&left));
+    }
+
+    #[test]
+    fn forall_type_and_assertion_subject_read_the_block() {
+        let typed = identity_claim(
+            "a",
+            Some("modality=Should && forall b : design_ui.Button && where b.role == primary"),
+            None,
+            "b.color",
+            Op::Equals,
+            text("green"),
+        );
+        assert_eq!(forall_type(&typed.assertions[0]), Some("design_ui.Button"));
+        assert_eq!(assertion_subject(&typed, &typed.assertions[0]), None);
+        let subject = identity_claim(
+            "b",
+            None,
+            Some("checkout.primary_cta"),
+            "design_ui.color",
+            Op::Equals,
+            text("green"),
+        );
+        assert_eq!(forall_type(&subject.assertions[0]), None);
+        assert_eq!(
+            assertion_subject(&subject, &subject.assertions[0]),
+            Some("checkout.primary_cta")
+        );
+    }
+
+    /// The attribute id is derived from the fields a formula already holds,
+    /// so a decoded atom has the id of the atom it was written from.
+    #[test]
+    fn formula_round_trip_keeps_the_full_attribute_id() {
+        let claim = identity_claim(
+            "a",
+            Some("forall b : design_ui.Button"),
+            None,
+            "b.color",
+            Op::Equals,
+            text("green"),
+        );
+        let atom = ConstraintAtom::from_claim_assertion(&claim, &claim.assertions[0]);
+        let decoded = ConstraintAtom::from_formula(&atom.label, &atom.to_formula()).unwrap();
+        assert_eq!(decoded.attribute.as_str(), "design_ui.Button.color");
+        assert_eq!(decoded.attribute.alias(), Some("design_ui.color"));
+        assert!(!atom.to_formula().contains("design_ui.Button.color"));
+    }
+
+    /// The `requires` exemption (ADR-0026 section 4): two properties that end
+    /// in `requires` are compared by that last segment, whatever the rest of
+    /// the path and whatever their profiles.
+    #[test]
+    fn requires_pair_is_compared_by_last_segment_whatever_the_profile() {
+        let cta = Some("checkout.primary_cta");
+        let mut left = identity_claim("a", None, cta, "ac1.requires", Op::Equals, text("A"));
+        left.assertions[0].profile = Profile::ApiContract;
+        let right = identity_claim("b", None, cta, "ac2.requires", Op::Equals, text("B"));
+        let report = identity_report(&[left, right]);
+        assert_eq!(report.conflicts.len(), 1);
+        assert_eq!(report.conflicts[0].kind, ConflictKind::DivergentRequirement);
+
+        // Under two `forall` types as well.
+        let report = identity_report(&[
+            identity_claim(
+                "a",
+                Some("forall a : x.A"),
+                None,
+                "a.requires",
+                Op::Equals,
+                text("A"),
+            ),
+            identity_claim(
+                "b",
+                Some("forall b : x.B"),
+                None,
+                "b.requires",
+                Op::Equals,
+                text("B"),
+            ),
+        ]);
+        assert_eq!(report.conflicts.len(), 1);
+        assert_eq!(report.conflicts[0].kind, ConflictKind::DivergentRequirement);
+
+        // One `requires` side only is not exempt.
+        let report = identity_report(&[
+            identity_claim("a", None, cta, "ac1.requires", Op::Equals, text("A")),
+            identity_claim("b", None, cta, "ac1.needs", Op::Equals, text("B")),
+        ]);
+        assert!(report.conflicts.is_empty());
+    }
+
+    #[test]
+    fn guard_equalities_reads_the_condition_text() {
+        assert_eq!(
+            guard_equalities(Some(
+                "modality=MustNot && forall b : design_ui.Button && where b.role == primary and b.size >= 2"
+            )),
+            Some((
+                "design_ui.Button".to_owned(),
+                vec![("role".to_owned(), "primary".to_owned())]
+            ))
+        );
+        assert_eq!(guard_equalities(Some("forall b : design_ui.Button")), None);
+        assert_eq!(guard_equalities(Some("where b.role == primary")), None);
+        assert_eq!(guard_equalities(None), None);
+    }
+
+    #[test]
+    fn modality_of_reads_only_the_condition_prefix() {
+        assert_eq!(modality_of(None), Modality::Must);
+        assert_eq!(
+            modality_of(Some("forall b : design_ui.Button")),
+            Modality::Must
+        );
+        assert_eq!(modality_of(Some("modality=MustNot")), Modality::MustNot);
+        assert_eq!(modality_of(Some("modality=Should")), Modality::Should);
+        assert_eq!(modality_of(Some("modality=May && x")), Modality::May);
+        assert_eq!(modality_of(Some("modality=Mayhem")), Modality::Must);
+        assert_eq!(modality_of(Some("x && modality=May")), Modality::Must);
+        // The scope text of the block follows the prefix (ReqSpec parser).
+        assert_eq!(
+            modality_of(Some("modality=MustNot && forall b : design_ui.Button")),
+            Modality::MustNot
+        );
+        // Only the names the parser writes (`{:?}` of `Modality`) are read:
+        // the ReqSpec keywords in lowercase are not a second spelling.
+        assert_eq!(modality_of(Some("modality=must_not")), Modality::Must);
+        assert_eq!(modality_of(Some("modality=should")), Modality::Must);
+        assert_eq!(modality_of(Some("modality=may")), Modality::Must);
+    }
+
+    // ---- Apex-MEDIUM truth table: numeric_bound_empty_interval (2026-06-29) ------
+    //
+    // Pins the boolean predicate fixed in `numeric_pair_contradicts`:
+    //
+    //   (lower > upper)
+    //       || (lower == upper && (!lower_inclusive || !upper_inclusive))
+    //
+    // We exercise it end-to-end via `solve_claims` so the test covers the full
+    // integration path (ConstraintAtom construction, domain overlap check, and
+    // the `numeric_pair_contradicts` call).  The property is `api.timeout_ms`
+    // (numeric, ApiContract profile) so all atoms land on the same domain.
+    //
+    // Truth table — all five cases from the comment in the source:
+    //   Case A: crossing bounds (lower > upper)                  → Unsat
+    //   Case B: equal, lower exclusive                           → Unsat  (half-open)
+    //   Case C: equal, upper exclusive                           → Unsat  (half-open)
+    //   Case D: equal, both exclusive                            → Unsat  (open-open)
+    //   Case E: equal, both inclusive (single-point intersection)→ Sat
+    //   Case F: non-crossing, any inclusivity                    → Sat
+    #[test]
+    fn numeric_bound_empty_interval_truth_table() {
+        fn mk(id: &str, op: AssertionOperator, v: i64, email: &str) -> Claim {
+            claim(
+                id,
+                email,
+                PriorityRank::P1,
+                assertion(id, "api.timeout_ms", op, Value::Integer(v)),
+            )
+        }
+
+        // Alias operators for readability.
+        use AssertionOperator::{
+            GreaterThan as Gt, GreaterThanOrEqual as Ge, LessThan as Lt, LessThanOrEqual as Le,
+        };
+
+        // Case A: lower 10 > upper 5 — crossing → empty → Unsat.
+        {
+            let claims = vec![
+                mk("case_a_lo", Gt, 10, "a@example.com"),
+                mk("case_a_hi", Le, 5, "b@example.com"),
+            ];
+            let r = solve_claims(&claims, SolverRunId::new("run_case_a").unwrap());
+            assert_eq!(
+                r.result.status,
+                SolverStatus::Unsat,
+                "Case A (crossing) must be Unsat"
+            );
+        }
+
+        // Case B: lower exclusive at 5, upper inclusive at 5 — half-open → empty → Unsat.
+        // (5, ∞) ∩ (-∞, 5] = empty  (the endpoint 5 is excluded from the left)
+        {
+            let claims = vec![
+                mk("case_b_lo", Gt, 5, "a@example.com"),
+                mk("case_b_hi", Le, 5, "b@example.com"),
+            ];
+            let r = solve_claims(&claims, SolverRunId::new("run_case_b").unwrap());
+            assert_eq!(
+                r.result.status,
+                SolverStatus::Unsat,
+                "Case B (half-open lower exclusive) must be Unsat"
+            );
+        }
+
+        // Case C: lower inclusive at 5, upper exclusive at 5 — half-open → empty → Unsat.
+        // [5, ∞) ∩ (-∞, 5) = empty  (the endpoint 5 is excluded from the right)
+        {
+            let claims = vec![
+                mk("case_c_lo", Ge, 5, "a@example.com"),
+                mk("case_c_hi", Lt, 5, "b@example.com"),
+            ];
+            let r = solve_claims(&claims, SolverRunId::new("run_case_c").unwrap());
+            assert_eq!(
+                r.result.status,
+                SolverStatus::Unsat,
+                "Case C (half-open upper exclusive) must be Unsat"
+            );
+        }
+
+        // Case D: both exclusive at same point — open-open → empty → Unsat.
+        // (5, ∞) ∩ (-∞, 5) = empty
+        {
+            let claims = vec![
+                mk("case_d_lo", Gt, 5, "a@example.com"),
+                mk("case_d_hi", Lt, 5, "b@example.com"),
+            ];
+            let r = solve_claims(&claims, SolverRunId::new("run_case_d").unwrap());
+            assert_eq!(
+                r.result.status,
+                SolverStatus::Unsat,
+                "Case D (both exclusive at same point) must be Unsat"
+            );
+        }
+
+        // Case E: both inclusive at same point — single-point intersection → non-empty → Sat.
+        // [5, ∞) ∩ (-∞, 5] = {5}
+        {
+            let claims = vec![
+                mk("case_e_lo", Ge, 5, "a@example.com"),
+                mk("case_e_hi", Le, 5, "b@example.com"),
+            ];
+            let r = solve_claims(&claims, SolverRunId::new("run_case_e").unwrap());
+            assert_eq!(
+                r.result.status,
+                SolverStatus::Sat,
+                "Case E (both inclusive at same point) must be Sat"
+            );
+        }
+
+        // Case F: non-crossing (lower < upper, both inclusive) → non-empty → Sat.
+        // [3, ∞) ∩ (-∞, 7] = [3, 7]
+        {
+            let claims = vec![
+                mk("case_f_lo", Ge, 3, "a@example.com"),
+                mk("case_f_hi", Le, 7, "b@example.com"),
+            ];
+            let r = solve_claims(&claims, SolverRunId::new("run_case_f").unwrap());
+            assert_eq!(
+                r.result.status,
+                SolverStatus::Sat,
+                "Case F (non-crossing) must be Sat"
+            );
+        }
+    }
+
+    // ---- Self-reversal step 6, batch 9 (issue #251): current behaviour ----
+
+    /// `claim_solver_library_does_not_filter_by_status`: `solve_claims`
+    /// solves every claim it is given. Claims with the statuses the CLI
+    /// leaves out (`rejected`, `superseded`, `waived`) are compiled and
+    /// still conflict when the library is called with them.
+    #[test]
+    fn solve_claims_solves_every_claim_it_is_given_whatever_its_status() {
+        let statuses = [
+            ClaimStatus::Proposed,
+            ClaimStatus::Accepted,
+            ClaimStatus::Rejected,
+            ClaimStatus::Superseded,
+            ClaimStatus::Waived,
+        ];
+        for left in statuses {
+            for right in statuses {
+                let build = |id: &str, status: ClaimStatus, value: i64| {
+                    let mut a = assertion(
+                        &format!("assertion_{id}"),
+                        "x.y",
+                        Op::Equals,
+                        Value::Integer(value),
+                    );
+                    a.profile = Profile::TextIntent;
+                    let mut c = claim(
+                        &format!("claim_{id}"),
+                        &format!("{id}@example.com"),
+                        PriorityRank::P1,
+                        a,
+                    );
+                    c.status = status;
+                    c
+                };
+                let claims = vec![build("a", left, 30), build("b", right, 7)];
+                let run = || SolverRunId::new("solver_run_status").unwrap();
+                let bundle = compile_claims(&claims, run());
+                assert_eq!(bundle.constraints.len(), 2, "{left:?} {right:?}");
+                let report = solve_claims(&claims, run());
+                assert_eq!(report.bundle.constraints.len(), 2, "{left:?} {right:?}");
+                assert_eq!(
+                    report.result.status,
+                    SolverStatus::Unsat,
+                    "{left:?} {right:?}"
+                );
+                assert_eq!(report.conflicts.len(), 1, "{left:?} {right:?}");
+                assert_eq!(
+                    report.result.unsat_core,
+                    vec![
+                        "claim_a::assertion_a".to_owned(),
+                        "claim_b::assertion_b".to_owned()
+                    ],
+                    "{left:?} {right:?}"
+                );
+            }
+        }
+    }
+
+    /// `claim_must_not_without_negation_is_not_checked`: a `must_not` over
+    /// `derives_from`, `matches` or `always` is not negated and takes no part
+    /// in conflict search: against the `must` of the same operator and value
+    /// (a conflict if it were negated) it finds none, it is listed as an
+    /// `unsupported operator` diagnostic, and the status is `Unknown`.
+    #[test]
+    fn must_not_derives_from_matches_or_always_takes_no_part_and_is_unknown() {
+        for operator in [Op::DerivesFrom, Op::Matches, Op::Always] {
+            let report = modal_pair(
+                (None, operator, text("a")),
+                (Some("MustNot"), operator, text("a")),
+            );
+            assert!(report.conflicts.is_empty(), "{operator:?}");
+            assert_eq!(report.result.status, SolverStatus::Unknown, "{operator:?}");
+            assert!(report.result.unsat_core.is_empty(), "{operator:?}");
+            assert_eq!(
+                report.result.diagnostics,
+                vec![
+                    format!("unsupported operator {operator:?} for claim_a::assertion_a"),
+                    format!("unsupported operator {operator:?} for claim_b::assertion_b"),
+                ],
+                "{operator:?}"
+            );
+
+            // Alone, the `must_not` form is unknown as well.
+            let mut a = assertion("assertion_a", "x.y", operator, text("a"));
+            a.profile = Profile::TextIntent;
+            a.condition = Some("modality=MustNot".to_owned());
+            let lone = vec![claim("claim_a", "a@example.com", PriorityRank::P1, a)];
+            let report = solve_claims(&lone, SolverRunId::new("solver_run_lone").unwrap());
+            assert_eq!(report.result.status, SolverStatus::Unknown, "{operator:?}");
+            assert!(report.result.diagnostics[0].starts_with("unsupported operator"));
+        }
+    }
+
+    /// `claim_requires_is_a_property_not_an_operator`: `requires` is a
+    /// property, so the `==` row of the negation applies. `must_not
+    /// x.requires == "A"` conflicts with `must x.requires == "A"` as a
+    /// `hard_contradiction`, not with `must x.requires == "B"`; two `==`
+    /// assertions with different values are the `divergent_requirement`.
+    #[test]
+    fn must_not_requires_of_the_same_value_is_a_hard_contradiction() {
+        let build = |id: &str, modality: Option<&str>, value: &str| {
+            let mut a = assertion(
+                &format!("assertion_{id}"),
+                "x.requires",
+                Op::Equals,
+                text(value),
+            );
+            a.profile = Profile::TextIntent;
+            a.condition = modality.map(|name| format!("modality={name}"));
+            claim(
+                &format!("claim_{id}"),
+                &format!("{id}@example.com"),
+                PriorityRank::P1,
+                a,
+            )
+        };
+        let run = || SolverRunId::new("solver_run_requires_not").unwrap();
+
+        let report = solve_claims(
+            &[build("a", None, "A"), build("b", Some("MustNot"), "A")],
+            run(),
+        );
+        assert_eq!(report.result.status, SolverStatus::Unsat);
+        assert_eq!(report.conflicts.len(), 1);
+        assert_eq!(report.conflicts[0].kind, ConflictKind::HardContradiction);
+        assert!(report.conflicts[0]
+            .id
+            .to_string()
+            .starts_with("conflict_equality_"));
+
+        let report = solve_claims(
+            &[build("a", None, "B"), build("b", Some("MustNot"), "A")],
+            run(),
+        );
+        assert_eq!(report.result.status, SolverStatus::Sat);
+        assert!(report.conflicts.is_empty());
+
+        let report = solve_claims(&[build("a", None, "A"), build("b", None, "B")], run());
+        assert_eq!(report.conflicts.len(), 1);
+        assert_eq!(report.conflicts[0].kind, ConflictKind::DivergentRequirement);
+        assert!(report.conflicts[0]
+            .id
+            .to_string()
+            .starts_with("conflict_divergent_requirement_"));
+    }
+
+    // ---- Issue #272: current behaviour of the public API (self-reversal v2
+    // step 2). Each test pins what the code does today. ----
+
+    fn two_colour_claims() -> Vec<Claim> {
+        vec![
+            claim(
+                "claim_brand",
+                "brand@example.com",
+                PriorityRank::P0,
+                assertion(
+                    "assertion_green",
+                    "design_ui.color",
+                    AssertionOperator::Equals,
+                    Value::String("design_ui.Color.brand_green_600".to_owned()),
+                ),
+            ),
+            claim(
+                "claim_product",
+                "product@example.com",
+                PriorityRank::P1,
+                assertion(
+                    "assertion_red",
+                    "design_ui.color",
+                    AssertionOperator::Equals,
+                    Value::String("design_ui.Color.red_600".to_owned()),
+                ),
+            ),
+        ]
+    }
+
+    #[test]
+    fn solver_result_constructors_and_status_current_behaviour() {
+        let sat = SolverResult::sat();
+        assert_eq!(sat.status, SolverStatus::Sat);
+        assert!(sat.unsat_core.is_empty() && sat.diagnostics.is_empty());
+
+        let unsat = SolverResult::unsat(vec!["c::a".to_owned()], vec!["d".to_owned()]);
+        assert_eq!(unsat.status, SolverStatus::Unsat);
+        assert_eq!(unsat.unsat_core, vec!["c::a".to_owned()]);
+        assert_eq!(unsat.diagnostics, vec!["d".to_owned()]);
+
+        let unknown = SolverResult::unknown("no decision");
+        assert_eq!(unknown.status, SolverStatus::Unknown);
+        assert!(unknown.unsat_core.is_empty());
+        assert_eq!(unknown.diagnostics, vec!["no decision".to_owned()]);
+        assert_ne!(unknown.status, SolverStatus::Sat);
+        assert_ne!(SolverStatus::Unsat, SolverStatus::Sat);
+    }
+
+    #[test]
+    fn solver_bundle_new_and_push_constraint_current_behaviour() {
+        let mut bundle = SolverBundle::new(SolverRunId::new("solver_run_b").unwrap());
+        assert_eq!(bundle.id.to_string(), "solver_run_b");
+        assert!(bundle.constraints.is_empty());
+        for label in ["second", "first", "first"] {
+            bundle.push_constraint(LabeledConstraint {
+                label: label.to_owned(),
+                source_claim: None,
+                source_assertion: None,
+                formula: String::new(),
+            });
+        }
+        let labels: Vec<_> = bundle
+            .constraints
+            .iter()
+            .map(|c| c.label.as_str())
+            .collect();
+        assert_eq!(labels, ["second", "first", "first"]);
+
+        let compiled = compile_claims(
+            &two_colour_claims(),
+            SolverRunId::new("solver_run_c").unwrap(),
+        );
+        assert_eq!(compiled.constraints.len(), 2);
+        let first = &compiled.constraints[0];
+        assert_eq!(first.label, "claim_brand::assertion_green");
+        assert_eq!(
+            first.source_claim.as_ref().unwrap().to_string(),
+            "claim_brand"
+        );
+        assert_eq!(
+            first.source_assertion.as_ref().unwrap().to_string(),
+            "assertion_green"
+        );
+        assert!(first.formula.starts_with("profile="));
+        assert!(first.formula.contains(";tail=color;"));
+    }
+
+    #[test]
+    fn finite_domain_backend_and_solve_claims_current_behaviour() {
+        let claims = two_colour_claims();
+        let run = || SolverRunId::new("solver_run_fd").unwrap();
+        assert_eq!(FiniteDomainSolver.name(), "finite-domain");
+
+        let report = solve_claims(&claims, run());
+        assert_eq!(report, FiniteDomainSolver.solve_claims(&claims, run()));
+        assert_eq!(report.bundle, compile_claims(&claims, run()));
+        assert_eq!(report.result.status, SolverStatus::Unsat);
+        assert_eq!(report.conflicts.len(), 1);
+        assert_eq!(
+            report.result.unsat_core,
+            report.conflicts[0].assertion_labels
+        );
+
+        // The backend trait only decodes the formulas of a bundle: it finds
+        // no conflict, so a conflicting bundle is Sat through it.
+        let backend: &dyn SolverBackend = &FiniteDomainSolver;
+        assert_eq!(backend.solve(&report.bundle), SolverResult::sat());
+        let mut bad = SolverBundle::new(run());
+        bad.push_constraint(LabeledConstraint {
+            label: "x::y".to_owned(),
+            source_claim: None,
+            source_assertion: None,
+            formula: "no fields".to_owned(),
+        });
+        let result = backend.solve(&bad);
+        assert_eq!(result.status, SolverStatus::Unknown);
+        assert_eq!(
+            result.diagnostics,
+            vec!["could not decode formula for x::y"]
+        );
+
+        let empty = solve_claims(&[], run());
+        assert_eq!(empty.result, SolverResult::sat());
+        assert!(empty.conflicts.is_empty() && empty.bundle.constraints.is_empty());
+    }
+
+    #[test]
+    fn attribute_id_of_and_alias_current_behaviour() {
+        let mut typed = assertion("a", "b.color", Op::Equals, text("green"));
+        typed.condition = Some("forall b : design_ui.Button".to_owned());
+        let id = AttributeId::of(&typed);
+        assert_eq!(
+            id,
+            AttributeId::new("b.color", Some("forall b : design_ui.Button"))
+        );
+        assert_eq!(id.as_str(), "design_ui.Button.color");
+        assert_eq!(id.alias(), Some("design_ui.color"));
+
+        let plain = AttributeId::of(&assertion("p", " border.color ", Op::Equals, text("x")));
+        assert_eq!(plain.as_str(), "border.color");
+        assert_eq!(plain.alias(), None);
+
+        // Two forall-typed ids meet only when equal, even with one alias.
+        let link = AttributeId::new("l.color", Some("forall l : design_ui.Link"));
+        assert_eq!(link.alias(), Some("design_ui.color"));
+        assert!(!id.same_attribute(&link) && !id.reaches(&link));
+        assert!(id.same_attribute(&AttributeId::new("design_ui.color", None)));
+        assert!(!plain.both_requires(&plain));
+    }
+
+    #[test]
+    fn subjects_overlap_is_exact_or_one_side_none_current_behaviour() {
+        assert!(subjects_overlap(None, None));
+        assert!(subjects_overlap(Some("checkout.cta"), None));
+        assert!(subjects_overlap(None, Some("checkout.cta")));
+        assert!(subjects_overlap(Some("checkout.cta"), Some("checkout.cta")));
+        assert!(!subjects_overlap(
+            Some("checkout.cta"),
+            Some("checkout.cta.label")
+        ));
+        assert!(!subjects_overlap(Some("checkout.cta"), Some("checkout")));
+
+        let mut own = assertion("own", "design_ui.color", Op::Equals, text("x"));
+        own.subject = Some(Subject::new("checkout.secondary_cta").unwrap());
+        let c = claim("claim_own", "own@example.com", PriorityRank::P1, own);
+        assert_eq!(
+            assertion_subject(&c, &c.assertions[0]),
+            Some("checkout.secondary_cta")
+        );
+    }
+}

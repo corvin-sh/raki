@@ -1,0 +1,10 @@
+source store_lock_input_adr = markdown("docs/adr/0015-propose-approve-apply.md") lines 97..101
+
+policy store_lock_never_waits_on_input
+  owner cli_crew
+  priority P0
+  source store_lock_input_adr
+{
+  forall w : raki.LockedStoreWrite
+  must_not w.lock_held_during == stdin_read
+}

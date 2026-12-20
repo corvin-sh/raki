@@ -1,0 +1,10 @@
+schema: raki.proposal.v1
+proposal: prop-8eeab47d0b23aa6f5a3876f4edde2043
+spec: raki.reqspec
+spec-version: acdfe1915f5aab7d
+spec-sha256: c9e78f9b1ebf4587fd19efefc614e63a38c2228b6f09bc9537901ef0a9b8cd9e
+fragment-sha256: b6a1d1bcb403679b69d30d73c1d473e5581dd5831748391c259a6c221a93f5c7
+candidate-sha256: 15c7c56d56d4d564ec6ffc0b43251b9a2fc9c5a75f1a1487e566ebbcfe41d12e
+verdict: ok
+created: 2026-12-11
+priority-above-cap: claim_spec_duplicate_declaration_id_refused P0

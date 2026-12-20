@@ -1,0 +1,13 @@
+
+source approve_alias_reference = markdown("docs/reference/cli.md") lines 3651..3655
+
+policy approve_records_alias_not_email
+  owner cli_crew
+  priority P1
+  source approve_alias_reference
+{
+  forall a : raki.ApprovalRecordWrite
+  where a.approve_by_names == declared_person
+  must a.approval_record_approved_by == person_alias
+  must_not a.approval_record_holds == declared_person_email
+}

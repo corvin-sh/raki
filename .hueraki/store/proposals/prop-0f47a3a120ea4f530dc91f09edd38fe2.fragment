@@ -1,0 +1,14 @@
+source overlay_collision_reference = markdown("docs/reference/cli.md") lines 3307..3313
+
+policy overlay_collision_refused
+  owner cli_crew
+  priority P1
+  source overlay_collision_reference
+{
+  forall c : raki.OverlaySpecCheck
+  where c.id_declared_in == public_and_overlay
+  must c.overlay_collision_exit_code == 1
+  must c.overlay_collision_line == printed_on_stderr
+  must_not c.redeclared_id_binding == bound
+  must_not c.overlay_check_outcome == ok
+}

@@ -1,0 +1,11 @@
+schema: raki.proposal.v1
+proposal: prop-b0f8d1bf4be3ed8645d7d57bc79309de
+approved-by: solve-crew@hueraki.dev
+approved-on: 2026-12-11
+via: pipe
+spec-version: 542a4524212f3a24
+token-sha256: f8ef8863f3d364a794279f4a968ede0811a43fdc71b3a5f533ca2e12c7ff164a
+priority-raised: claim_snap_retire_current_salt_refused P0
+priority-raised: claim_snap_new_salt_mode_0600 P0
+priority-raised: claim_snap_purge_leaves_no_words P0
+priority-raised: claim_propose_refuses_overlay_words P0

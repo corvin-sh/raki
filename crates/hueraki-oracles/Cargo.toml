@@ -1,0 +1,27 @@
+[package]
+name = "hueraki-oracles"
+version = "0.4.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Detects drift between requirement snapshots and checks oracle and invariant coverage."
+
+[dependencies]
+hueraki-core = { path = "../hueraki-core" }
+# REQ-INV-005 closure-check needs Store / Invariant / InvariantStatus /
+# AdversarialCoverage from hueraki-spec. Spec depends only on core, so
+# no cycle. AGENTS.md lets crates depend on other workspace crates, with
+# hueraki-core as the shared foundation; the oracle surface is the natural
+# home for closure semantics and needs spec types.
+hueraki-spec = { path = "../hueraki-spec" }
+
+[lib]
+path = "src/lib.rs"
+
+[lints]
+workspace = true

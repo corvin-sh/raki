@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "raki": {
+      "type": "stdio",
+      "command": "raki",
+      "args": ["mcp"]
+    }
+  }
+}

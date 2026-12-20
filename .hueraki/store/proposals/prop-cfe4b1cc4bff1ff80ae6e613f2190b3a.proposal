@@ -1,0 +1,9 @@
+schema: raki.proposal.v1
+proposal: prop-cfe4b1cc4bff1ff80ae6e613f2190b3a
+spec: raki.reqspec
+spec-version: d10f98ba2a2fa6e6
+spec-sha256: 906e4183a3c348cf93df8993d7b61e4e168a862a7e232ec1cb2c279988e3c0a5
+fragment-sha256: cd3039e01a76633434aa3f6fdd00b81edcb01e2ec5826403851d439bbf2e8445
+candidate-sha256: 91da5580f6245f170db5caf3352fd6c5008cf54dd6e61c4ce0cba4ad08e69392
+verdict: ok
+created: 2026-12-09

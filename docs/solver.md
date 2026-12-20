@@ -1,0 +1,402 @@
+---
+id: solver
+title: "Solver Contract"
+status: stable
+updated: 2026-12-05
+tags: [concept, solver, constraints, finite-domain]
+---
+
+# Solver Contract
+
+HueRaki separates one ReqSpec language from multiple solver/oracle backends.
+The built-in backend is a deterministic finite-domain solver for constraints
+that can be decided without an external SMT engine.
+
+Conflicts (equality, inequality, and numeric-bound contradictions) come from
+`FiniteDomainSolver::solve_claims`, which runs the conflict passes. The
+`SolverBackend::solve` impl only decodes formulas and reports `Sat` when they
+all decode; it does not run conflict passes and does not decide contradictions.
+
+## Compilation
+
+The assertions of the claims handed to the solver compile to
+`LabeledConstraint` records:
+
+```text
+label = <claim_id>::<assertion_id>
+source_claim = <claim_id>
+source_assertion = <assertion_id>
+formula = profile=<p>;subject=<s|*>;property=<p>;tail=<t>;operator=<op>;value=<v>;priority=<rank>;hard=<bool>;condition=<c|*>
+```
+
+The formula holds the operator as written and, for a non-`must` assertion,
+the condition text `modality=<Name>`. The modality rules below change how two
+atoms are compared, not the formula, the label or the conflict id.
+
+Every generated conflict carries the same labels as its unsat core, so the UI
+can route a decision back to exact source-backed assertions.
+
+## Which Claims Are Solved
+
+The status of a claim decides whether it takes part in conflict search
+(ADR-0005):
+
+| Status | Solved |
+|---|---|
+| `proposed`, `accepted` | yes |
+| `rejected`, `superseded`, `waived` | no |
+
+The filter is applied by the CLI, in the one function through which
+`conflicts`, `resolve`, `propose`, `owner-inbox` and `lineage` run the solver.
+An inactive claim is left out whole: its assertions are not compiled and
+cannot conflict. `hueraki_solver::solve_claims` itself solves whatever claims it is given.
+
+The filter is not applied to `raki check` (every claim is validated and
+counted), to the lineage graph (an inactive claim keeps its node), or to
+`raki ingest --solve`.
+
+With `--format json`, the `summary` of `conflicts`, `resolve`,
+`propose`, `owner-inbox` and `lineage` has the key `inactive_claims` (array of
+the ids left out, in document order) **only when at least one claim is
+inactive**; the key is absent otherwise. In text mode the same ids are named in one stderr line.
+
+To close a conflict the owners decided, set `status superseded` or
+`status waived` in the header of the losing claim. The claim stays in the
+spec and is no longer solved.
+
+## Built-In Logic
+
+The finite-domain backend currently decides:
+
+- equality conflicts: `x == red` and `x == green`;
+- equality/inequality conflicts: `x == red` and `x != red`;
+- numeric bound conflicts: `timeout > 5000` and `timeout <= 5000`;
+- membership conflicts: `must x.fields contains "amount"` and
+  `must_not x.fields contains "amount"` (see [Membership](#membership));
+- generic-vs-specific overlap: a policy over all buttons can conflict with a
+  concrete checkout CTA requirement.
+
+Unsupported operators (`derives_from`, `matches`, `always`) are not silently
+accepted. If no contradiction is found but some assertions are unchecked, the
+result is `Unknown`.
+
+Two assertions are compared when they have the same profile, the same
+attribute and overlapping subjects: see [Attribute identity](#attribute-identity).
+
+### Modality
+
+The solver reads the modality of an assertion (ADR-0005; ADR-0028 for `may`):
+
+| Modality | Rule |
+|---|---|
+| `must` | Compared with its operator. |
+| `must_not` | Compared with the negated operator: `==` as `!=`, `!=` as `==`, `>` as `<=`, `>=` as `<`, `<` as `>=`, `<=` as `>`. |
+| `may` | A permission. Compared with its operator, against `must` and `must_not` assertions only; never against a `may` or a `should`. A conflict with a `may` side has kind `hard_contradiction`. See [Permissions](#permissions-may). |
+| `should` | Compared with its operator, against `must`, `must_not` and `should` assertions. A conflict with a `should` assertion on either side has kind `soft_policy_conflict`. |
+
+Examples, two claims under the same subject:
+
+| Assertions | Result |
+|---|---|
+| `must x.y == 30`, `must_not x.y == 30` | conflict, `hard_contradiction` |
+| `must x.y == 30`, `must_not x.y == 7` | no conflict |
+| `must x.y > 10`, `must_not x.y > 5` | conflict (`x > 10` against `x <= 5`) |
+| `must x.y == 30`, `may x.y == 7` | conflict, `hard_contradiction` (more rows in [Permissions](#permissions-may)) |
+| `must x.y == 30`, `should x.y == 7` | conflict, `soft_policy_conflict` |
+
+`must_not` with an operator that has no negation here (`derives_from`) is
+not negated and takes no part in conflict search. (A spec file cannot write
+`must_not` with `matches` or `always`: the parser builds those operators only
+from `pre` and `always` lines, which carry no modality.) The
+backend does not decide those operators under any modality, so the assertion
+appears as `unsupported operator …` in the solver diagnostics and the result
+is `Unknown` when no conflict is found. `contains` has no negated operator
+either, but it is decided: see [Membership](#membership).
+
+### Membership
+
+`contains` is set membership. The property is read as a set: `contains V`
+says the value `V` is in it. The operator alone never makes the result
+`Unknown`.
+
+| Modality | Rule |
+|---|---|
+| `must`, `should` | `V` is in the set (positive membership). |
+| `must_not` | `V` is not in the set (negative membership). |
+| `may` | `V` is permitted in the set: a positive membership, compared against `must_not` only. See [Permissions](#permissions-may). |
+
+Two `contains` assertions are compared under the same rule as all others
+(same profile, same attribute, overlapping subjects, guards not disjoint).
+They conflict only when one is positive and the other negative for the same
+value. The conflict id starts with `conflict_membership_`. The kind is
+`hard_contradiction`, or `soft_policy_conflict` when either side is a
+`should`.
+
+| Assertions | Result |
+|---|---|
+| `must x.y contains "a"` alone | Sat |
+| `must_not x.y contains "a"` alone | Sat |
+| `may x.y contains "a"`, alone or next to a `must`, `should` or `may` `contains` | Sat |
+| `must x.y contains "a"`, `must x.y contains "b"` | Sat |
+| `must x.y contains "a"`, `must_not x.y contains "b"` | Sat |
+| `must_not x.y contains "a"`, `must_not x.y contains "b"` | Sat |
+| `must x.y contains "a"`, `must_not x.y contains "a"` | conflict, `hard_contradiction` |
+| `should x.y contains "a"`, `must_not x.y contains "a"` | conflict, `soft_policy_conflict` |
+
+A `contains` assertion is never in an equality or numeric-bound conflict.
+Membership against a scalar constraint is not decided: when a `contains`
+assertion that is not a `may` overlaps an `==`, `!=` or bound assertion that
+is not a `may` on the same property, the solver adds the diagnostic
+`undecided contains for <label>: overlaps <Op> assertion <label> on <tail>`,
+and the result is `Unknown` when no conflict is found. So
+`must x.y == "a"` with `must_not x.y contains "a"` is `Unknown`, not Sat and
+not a conflict.
+
+`requires` is a property name, not an operator (`x.requires == "…"`), so the
+`==` rule applies: `must_not x.requires == "A"` conflicts with
+`must x.requires == "A"` only, with kind `hard_contradiction`.
+`divergent_requirement` stays the kind of two `requires` assertions that are
+both compared as `==` and disagree.
+
+The parser stores the modality at the start of the condition slot and appends
+the `forall` / `where` text of the block after it
+(`modality=MustNot && forall b : design_ui.Button`). A non-`must` assertion is
+therefore in the same profile as its `must` twin under the same `forall`:
+`must b.color == 1` with `must_not b.color == 1` is a conflict there too. Only
+the names the parser writes (`MustNot`, `Should`, `May`) are read; any other
+text after `modality=` means `must`.
+
+### Guards
+
+A `where` line under a `forall` is the guard of the block: its assertions
+hold only for the entities the guard selects. Two assertions whose guards
+cannot hold for the same entity do not overlap, so they are never compared
+and never conflict.
+
+The rule is narrow. Two guards are disjoint only when both blocks have the
+same `forall` type and each guard has an `==` test of the same attribute
+against a different value (`where c.mode == fast` and
+`where c.mode == safe`). The attribute is the path after the variable, so
+`b.role` and `btn.role` are the same attribute. A guard is the `and` of its
+tests; one disjoint attribute is enough. A double-quoted guard value is the same
+value as the bare one: `c.mode == "v1"` and `c.mode == v1` are equal.
+
+Everything else overlaps, and a different asserted value is then a conflict
+as before: equal guard values, guards that test different attributes only,
+a block with no guard next to a guarded one, a guard with a test other than
+`==` on the shared attribute, and a guard that contains `or`. Two blocks
+whose `forall` types differ are never called disjoint by their guards; they
+are not compared on `v.attr` for another reason, the attribute is not the
+same (next section).
+
+| Left guard | Right guard | Compared |
+|---|---|---|
+| `where c.mode == a` | `where c.mode == b` | no: disjoint |
+| `where c.mode == a` | `where c.mode == a` | yes |
+| `where c.mode == a` | `where c.kind == b` | yes |
+| `where c.mode == a` | none | yes |
+| `where c.mode == a and c.kind == x` | `where c.mode == b and c.kind == x` | no: disjoint on `mode` |
+
+### Attribute identity
+
+Two assertions are compared only when they are about the same attribute
+(ADR-0026). The attribute is the **full attribute id**, not the last segment
+of the property path:
+
+- under `forall v : T`, a property that starts with `v.` has the id `T.`
+  plus the rest: `b.color` under `forall b : design_ui.Button` is
+  `design_ui.Button.color`. The name of the variable is not part of it;
+- every other property is its own id, as written: `design_ui.color`,
+  `border.color`.
+
+Two ids are the same attribute when they are equal, or when exactly one of
+them comes from a `forall` and that one, without the last segment of its
+`forall` type, equals the other: `design_ui.Button.color` without `Button`
+is `design_ui.color`. A subject has no type, so an id written under a
+subject is read as the attribute of some entity of that namespace. Two ids
+that both come from a `forall` must be equal: two `forall` blocks are
+compared on `v.attr` only when both variables have the same type.
+
+The full overlap test is: same profile, same attribute, overlapping subjects
+(equal, or one side has none), guards not disjoint. It is the test of the
+equality, numeric-bound and membership passes.
+
+| Left | Right | Compared |
+|---|---|---|
+| `subject s`, `retention.days == 30` | `subject s`, `retention.days == 7` | yes: conflict |
+| `subject s`, `retention.days == 30` | no subject, `retention.days == 7` | yes: conflict |
+| `subject s`, `retention.days == 30` | `subject s`, `erasure.days == 7` | no: `retention.days` is not `erasure.days` |
+| `subject checkout.primary_cta`, `border.color == blue` | same subject, `text.color == white` | no |
+| `forall a : x.A`, `a.state == on` | `forall b : x.A`, `b.state == off` | yes: both are `x.A.state` |
+| `forall a : x.A`, `a.state == on` | `forall b : x.B`, `b.state == off` | no: `x.A.state` is not `x.B.state` |
+| `forall b : design_ui.Button`, `b.color == green` | `subject checkout.primary_cta`, `design_ui.color == red` | yes: conflict (the demo of `docs/examples/checkout.reqspec`) |
+| `forall b : design_ui.Button`, `b.color == green` | `subject checkout.primary_cta`, `design_ui.border.color == red` | no |
+| `subject s`, `ac1.requires == "A"` | `subject s`, `ac2.requires == "B"` | yes: the `requires` exemption |
+
+The `requires` exemption: two assertions whose properties both end in
+`requires` are compared by that last segment, whatever the rest of the path
+and whatever their profiles. A disagreement has kind `divergent_requirement`.
+
+The rule only narrows the earlier one (same last segment): no pair is
+compared now that was not compared before, and the ids and kinds of the
+conflicts that stay are the same.
+
+Limits left open:
+
+- **No relation between different attributes (P-07).** "Keep receipts for
+  seven years" against "erase personal data in 30 days" is two attributes
+  (`retention.years`, `erasure.days`), so the solver reports no conflict.
+  Saying that one attribute constrains another needs new grammar and its
+  own ADR.
+- **Subject matching is exact (F-24).** A claim under the subject
+  `checkout.cta.label` is not reached by a claim under `checkout.cta`: no
+  prefix and no hierarchy.
+- **A subject has no type.** A policy over `forall b : design_ui.Button`
+  meets every subject that writes `design_ui.color`, whether or not that
+  subject is a button (term declarations, issue #217).
+
+### Permissions (`may`)
+
+`may x.y == V` says that a state in which `x.y` is `V` is allowed. An
+obligation (`must`, `must_not`) on the same attribute that rules out every
+such state contradicts it: the author of the `may` line believes something
+is allowed that the other claim does not allow. Until issue #215 the solver
+did not compare a `may` assertion at all, and "primary buttons may be blue"
+passed next to "the colour of a primary button must be `brand_green_600`".
+
+The rule (ADR-0028):
+
+- A `may` assertion is compared with its written operator, against `must`
+  and `must_not` assertions only. The `must_not` side is read with its
+  negated operator, as everywhere.
+- A `may` against a `may` or a `should` is not compared, in any pass and
+  whatever the operators and values. Two permissions do not rule one
+  another out, and a preference admits the other states.
+- The overlap test is the one of [Attribute identity](#attribute-identity). A `may` under a `where` guard that is
+  disjoint from the guard of the other side is not compared; neither is a
+  `may` on another attribute or under another subject.
+
+| Assertions | Result |
+|---|---|
+| `must x.y == 30`, `may x.y == 7` | conflict (permits 7, requires 30) |
+| `must_not x.y == 30`, `may x.y == 30` | conflict (permits 30, forbids 30) |
+| `must x.y == 30`, `may x.y < 7` | conflict (numeric bound) |
+| `must x.y == 30`, `may x.y == 30` | no conflict |
+| `must x.y == 30`, `may x.y != 7` | no conflict |
+| `must x.y == 30`, `may x.y > 7` | no conflict |
+| `must_not x.y == 30`, `may x.y == 7` | no conflict |
+| `may x.y == 30`, `may x.y == 7` | no conflict: not compared |
+| `should x.y == 30`, `may x.y == 7` | no conflict: not compared |
+| `must_not x.y contains "a"`, `may x.y contains "a"` | conflict (`conflict_membership_`) |
+| `must_not x.y contains "b"`, `may x.y contains "a"` | no conflict |
+| `must x.y contains "a"`, `may x.y contains "a"` or `"b"` | no conflict |
+| `must x.y == "a"`, `may x.y contains "a"` | Sat: not compared, no `undecided contains` diagnostic |
+| `may x.y == "a"`, `must_not x.y contains "a"` | Sat: not compared, no `undecided contains` diagnostic |
+
+#### A `may` conflict is hard
+
+The decision: a conflict with a `may` side has kind `hard_contradiction`.
+It is never `soft_policy_conflict` and never `divergent_requirement`. It
+keeps the id prefix of its pass (`conflict_equality_`, `conflict_numeric_`,
+`conflict_membership_`), and `raki propose` resolves it by
+priority or escalate it to the owners, as they do for two `must`
+assertions.
+
+The reason: the obligation side is hard. If the permission were used, the
+obligation would be broken, so the two texts cannot both stand. A soft kind
+would say the pair can be left as it is, which is the silent pass the rule
+removes. An author who means a weaker statement writes `should`.
+
+The explanation of an equality or membership conflict says `permits` for
+the `may` side:
+
+```text
+claim_a::assertion_a requires x.y Equals 30, while claim_b::assertion_b permits x.y Equals 7
+```
+
+There is no flag that turns the rule off. A spec without a `may` line gives
+the same result and the same conflict ids as before. To find the claims of
+a spec that the rule affects, list its `may` lines
+(`grep -nE '^[[:space:]]*may[[:space:]]' <spec>`) and run `raki conflicts`.
+
+### Profile
+
+An assertion with an explicit profile keeps it. For the others the solver
+looks for a profile prefix (`design_ui.`, `api.`, `lineage.`, `security.`,
+`accessibility.`) in the **property and the condition only**. The value is
+not read: `must retention.mode == api.Mode.keep` and
+`must retention.mode == other.Mode.drop` are in the same profile and
+conflict. Two assertions on a `requires` property are compared whatever their
+profiles are.
+
+### One Contradiction, One Conflict
+
+`x == 30` against `x == 7` is both an equality and a numeric contradiction of
+the same two assertions. It is reported once: a `numeric` conflict whose
+sorted assertion labels equal those of an equality conflict is dropped, and
+the `conflict_equality_…` item stays.
+
+## Defeasible Resolution
+
+Detection produces a `Conflict`; it does not decide who wins. Adjudication is
+a separate, post-detection step in `hueraki-core`: `resolve_conflict` (and
+`resolve_conflict_weighted`, which `raki propose` calls for each conflict a
+candidate introduces) decides one detected conflict defeasibly, turning a
+symptom into an outcome. The solver crate only carries the result type,
+`ConflictResolution { conflict_id, kind, resolution }`, one per conflict.
+
+The adjudication is a strict, narrowing precedence — each tier prunes the
+candidate set the next tier sees:
+
+1. **Regulatory** — a lone regulatory claim defeats non-regulatory ones
+   regardless of priority.
+2. **HarderClaim** — among survivors, a unique `Hard` claim defeats `Soft`
+   ones. A high-priority Soft claim can never defeat a Hard claim: it is
+   eliminated before priority is consulted.
+3. **HigherPriority** — among survivors, the unique numerically-lowest
+   `PriorityRank` wins.
+4. Otherwise **escalate**.
+
+Auto-resolved conflicts (`Resolution::Resolved`) carry an automatic `Defeat`
+and **no longer require human routing**. Genuine ties yield
+`Resolution::Escalate(owners)`, and those owners are exactly the humans who
+populate the conflict's `decision_required_from` routing.
+
+`GreaterContribution` and `ExplicitOverride` are **deferred**:
+`GreaterContribution` needs objective axis weights (increment 49) and
+`ExplicitOverride` is human-set, so neither is derived automatically here.
+
+Resolution is a pure computation over the conflict and the claim set — it
+performs no I/O and mutates nothing. In particular it does **not** transition
+the loser to `ClaimStatus::Superseded`; persisting that loser→`Superseded`
+transition is store-crew work for a later increment.
+
+## Exit Semantics
+
+`raki conflicts <path>` uses these solver statuses (`--explain` prints the
+status line, the unsat core and the diagnostics in text mode):
+
+- `Sat`: exit 0;
+- `Unsat`: exit 1 and print conflicts, owners, and unsat core;
+- `Unknown`: exit 1 and print diagnostics.
+
+Unknown is therefore not success.
+
+A soft conflict counts like any other conflict; only its kind differs. For a
+spec whose only conflict is a `soft_policy_conflict`:
+
+| Command | Status | Exit code |
+|---|---|---|
+| `raki conflicts` | `conflicts` | 1 |
+| `raki propose`, when the fragment introduces it | `conflicts` | 1 |
+
+A caller that lets soft conflicts pass reads `items[].kind`. `conflicts` and
+`propose` have no `--strict` flag. For `conflicts`, a solver status of
+`unknown` without a conflict is `unknown` / exit 1, and `summary.solver_status`
+says so. A read-only `propose` is never `ok` on a base (the spec without the
+fragment) whose solver status is `unknown`: a fragment that shows no conflict
+and no claim above the priority cap is `unknown` / exit 3, and the report
+names the base status and the solver diagnostic (`base_status`,
+`base_solver_diagnostics`; see `docs/reference/cli.md`).
+
+<!-- doc-verified: commit=598a6ef1 date=2026-06-22 anchors-checked=2 raki-ingest-exit=0 raki-backlog-findings=0 -->

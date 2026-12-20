@@ -1,0 +1,26 @@
+
+source mcp_snap_add_adr = markdown("docs/adr/0025-mcp-snap-add-and-unattested-approve.md") lines 79..83
+
+policy mcp_snap_add_writes_only_overlay
+  owner cli_crew
+  priority P1
+  source mcp_snap_add_adr
+{
+  forall c : raki.McpSnapAddCall
+  must c.snap_add_written_files == under_overlay_only
+  must c.snap_add_spec_file == unchanged
+  must c.snap_add_store_files == unchanged
+  must_not c.snap_add_text_origin == fetched_or_read_from_named_file
+}
+
+source mcp_approve_unattested_adr = markdown("docs/adr/0025-mcp-snap-add-and-unattested-approve.md") lines 145..156
+
+policy mcp_approve_description_says_unattested
+  owner cli_crew
+  priority P1
+  source mcp_approve_unattested_adr
+{
+  forall d : raki.McpApproveToolDescription
+  must d.approve_description contains "unattested"
+  must d.approve_description_states == mcp_approval_is_unattested
+}

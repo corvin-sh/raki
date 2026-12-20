@@ -1,0 +1,19 @@
+{
+  "name": "raki",
+  "description": "Chat with a ReqSpec through the raki MCP server (raki mcp). Skills route asks to the raki tools; propose, approve and apply hold the gates, and a hook refuses direct edits of *.reqspec files and .hueraki/.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Corvin Georgia LLC",
+    "url": "https://github.com/corvin-sh"
+  },
+  "homepage": "https://github.com/corvin-sh/raki",
+  "repository": "https://github.com/corvin-sh/raki",
+  "keywords": [
+    "requirements",
+    "reqspec",
+    "raki",
+    "hueraki",
+    "conflicts",
+    "lineage"
+  ]
+}

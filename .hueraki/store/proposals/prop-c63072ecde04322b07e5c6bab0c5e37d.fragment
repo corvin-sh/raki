@@ -1,0 +1,12 @@
+
+source mcp_key_one_record_adr = markdown("docs/adr/0016-raki-mcp-stdio-server.md") lines 282..303
+
+policy write_with_key_creates_one_record
+  owner cli_crew
+  priority P1
+  source mcp_key_one_record_adr
+{
+  forall w : raki.McpWriteCall
+  where w.idempotency_key_state == record_write_failed
+  must w.retry_created_records == one
+}

@@ -1,0 +1,14 @@
+
+source claim_header_repeated_field_reference = markdown("docs/reqspec.md") lines 85..101
+
+policy claim_header_repeated_field_refused
+  owner cli_crew
+  priority P1
+  source claim_header_repeated_field_reference
+{
+  forall h : raki.ClaimHeaderField
+  where h.same_field_line == seen_earlier_in_claim
+  must h.header_parse_outcome == duplicate_field_error
+  must h.header_closure_spec_exit_code == 65
+  must_not h.later_header_value == accepted
+}

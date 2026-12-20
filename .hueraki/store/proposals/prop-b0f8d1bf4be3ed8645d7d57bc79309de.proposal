@@ -1,0 +1,13 @@
+schema: raki.proposal.v1
+proposal: prop-b0f8d1bf4be3ed8645d7d57bc79309de
+spec: raki.reqspec
+spec-version: 542a4524212f3a24
+spec-sha256: 22c9ebd7b27269d2f7caa7849ddc184e1b8486d229829eb203f66ff567b2ebf1
+fragment-sha256: 8d8a69a9faae809facfa8fb3de4d85d0709a7e93b0c56d97f3cbe0c81a3303ef
+candidate-sha256: d262f4914c32fb7070c1590f33e24095d65ce7299c67d9e3e8fb1f7200e6d9db
+verdict: ok
+created: 2026-12-11
+priority-above-cap: claim_snap_retire_current_salt_refused P0
+priority-above-cap: claim_snap_new_salt_mode_0600 P0
+priority-above-cap: claim_snap_purge_leaves_no_words P0
+priority-above-cap: claim_propose_refuses_overlay_words P0

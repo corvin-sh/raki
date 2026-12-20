@@ -1,0 +1,13 @@
+
+source source_repair_reference = markdown("docs/reference/cli.md") lines 3551..3557
+
+policy source_relocate_needs_approved_proposal
+  owner cli_crew
+  priority P1
+  source source_repair_reference
+{
+  forall r : raki.SourceRepairCall
+  where r.source_repair_proposal_state != approved_and_applied
+  must r.source_repair_spec_file == unchanged
+  must_not r.source_repair_spec_writer == relocate_or_repin_call
+}

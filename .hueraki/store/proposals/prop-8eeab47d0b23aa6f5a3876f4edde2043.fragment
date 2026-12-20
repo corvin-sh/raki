@@ -1,0 +1,13 @@
+source duplicate_declaration_reference = markdown("docs/reqspec.md") lines 81..96
+
+policy spec_duplicate_declaration_id_refused
+  owner cli_crew
+  priority P0
+  source duplicate_declaration_reference
+{
+  forall d : raki.SpecDeclaration
+  where d.same_kind_id == declared_earlier
+  must d.spec_parse_outcome == duplicate_error
+  must d.closure_spec_exit_code == 65
+  must_not d.later_binding == accepted
+}

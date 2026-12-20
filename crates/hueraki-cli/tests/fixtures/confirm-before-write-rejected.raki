@@ -1,0 +1,14 @@
+# raki `why` fixture — "confirm before write" case, rollback REJECTED.
+#
+# Same contribution graph as confirm-before-write-accepted.raki, but cheap rollback is
+# GONE (Rejected): now confirmation insures against irreversible loss — only the
+# Help edge fires, so desirability flips positive. Same claim, opposite sign.
+#
+# Format: see confirm-before-write-accepted.raki for the full grammar.
+
+objective cost_of_experimentation minimize
+
+contribution confirm-before-write cost_of_experimentation hurt when cheap-rollback=accepted
+contribution confirm-before-write cost_of_experimentation help when cheap-rollback=rejected
+
+status cheap-rollback=rejected

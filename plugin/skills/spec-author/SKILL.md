@@ -1,0 +1,28 @@
+---
+name: spec-author
+description: "Turn a feature discussion into ReqSpec for a .reqspec file. Use when the user wants a requirement, policy or decision from the conversation added to a spec. Routes the change through the raki MCP tools propose, approve and apply; raki decides what is written."
+---
+
+# spec-author — add to a ReqSpec through raki
+
+## Routing
+
+Use the tools of the `raki` MCP server (`raki mcp`, registered by this
+plugin). Draft the fragment from the conversation and pass it to `propose`
+(it records a proposal and reports what the fragment would introduce). Put
+what `propose` reports to the person in plain words; their decision goes to
+`approve` (with `resolve` entries naming the claim they chose, and `by` their
+address), and `apply` writes the spec. Follow the `next` array of each result
+for what may come after it; raki refuses what is not allowed and says why.
+When the person decides that an existing claim gives way, draft its
+`status superseded` or `status waived` line as part of the proposal and name
+that claim and its owner. Use `check` and `conflicts` to show the result.
+Never edit a `.reqspec` file or `.hueraki/` directly: the plugin's hook
+refuses it. Without the MCP server, run `raki propose --record`,
+`raki approve` and `raki apply` with `--format json`.
+
+## Tone
+
+Talk about the feature, not the syntax. Ask one plain question per thing
+raki reports, name the claim ids and owners involved, and show no ReqSpec
+unless asked.

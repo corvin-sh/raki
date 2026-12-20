@@ -1,0 +1,82 @@
+module teleo_rank
+
+# DEFER-TELEO-10 `raki rank` fixture — the dig-41 constraint wall end-to-end
+# from a REAL reqspec (not the `--fixture` line format).
+#
+# Shape:
+#   - An objective forest: `revenue` (root, maximize, weight 2.0) with child
+#     `conversion` (maximize, weight 1.5, parent revenue). The parent edge +
+#     weights make the path-product non-trivial so the two soft claims score
+#     differently.
+#   - One Hard claim and one Regulatory claim — BOTH land in the constraint
+#     tier (Hard OR Regulatory), are listed first, and are NEVER scored.
+#   - Two `soft requirement` claims that contribute to `conversion` with
+#     different forces (make vs help), so `rank_claims` gives them DISTINCT
+#     weighted-desirability scores and the `optimized:` section is a strict
+#     ranking, not a tie.
+#
+# rank_claims partitions: constraints = {Hard, Regulatory}; optimized = the two
+# soft claims sorted DESC by desirability_weighted. `make` (signed_weight 2) on
+# `fast_checkout` outscores `help` (signed_weight 1) on `saved_cards`, both
+# through the same conversion->revenue chain.
+
+person pm {
+  email = "pm@example.com"
+  display_name = "Product Manager"
+  team = "product"
+}
+
+person dpo {
+  email = "dpo@example.com"
+  display_name = "Compliance Officer"
+  team = "legal"
+}
+
+priority P0 = 0
+priority P1 = 1
+priority P2 = 2
+
+source spec = markdown("docs/checkout.md") lines 1..40
+source reg = pdf("pci-dss.pdf") page 7
+
+objective revenue maximize weight 2.0
+objective conversion maximize weight 1.5 parent revenue
+
+contribution fast_checkout make conversion
+contribution saved_cards help conversion
+
+requirement checkout_must_authenticate
+  owner pm
+  priority P0
+  source spec
+{
+  subject checkout.auth
+  must api.POST("/checkout").request.required contains "session_token"
+}
+
+regulatory pci_card_storage
+  owner dpo
+  priority P0
+  source reg
+{
+  subject checkout.card_storage
+  must policy.pci_compliant == true
+}
+
+soft requirement fast_checkout
+  owner pm
+  priority P1
+  source spec
+{
+  subject checkout.flow
+  must design_ui.steps == design_ui.Count.one
+}
+
+soft requirement saved_cards
+  owner pm
+  priority P2
+  source spec
+{
+  subject checkout.cards
+  must design_ui.saved == design_ui.Toggle.on
+}

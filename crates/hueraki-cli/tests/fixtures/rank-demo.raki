@@ -1,0 +1,52 @@
+# raki `rank` / `axes` demo fixture — Increment 49 Wave 2 (digs 16/18/28/41).
+#
+# Reuses the SAME line format as the `why` fixtures (one record per non-blank,
+# non-`#` line; whitespace-separated tokens). Two records gained optional /
+# new shapes in Wave 2; everything else is unchanged from inc47:
+#
+#   objective <id> <minimize|maximize> [weight <f64>] [parent <objective-id>]
+#   contribution <from-claim> <to-objective> <force> [when <claim>=<Status> ...]
+#   claim <id> <hard|soft> <kind> <P0|P1|P2|P3>
+#   status <claim>=<Status>
+#       force  = make | help | hurt | break
+#       kind   = requirement | policy | decision | best-practice | design-rule |
+#                api-contract | data-lineage | code-contract |
+#                temporal-workflow | regulatory
+#       Status = Proposed | Accepted | Rejected | Superseded | Waived
+#
+# ---------------------------------------------------------------------------
+# Objective forest (2 levels): a `mission` root with a `velocity` child, plus a
+# rootless `observability` axis. The child carries a fractional weight (0.5) so
+# `axes` prints an unambiguous `weight=0.5`.
+# ---------------------------------------------------------------------------
+objective mission maximize weight 2.0
+objective velocity minimize weight 0.5 parent mission
+objective observability maximize
+
+# ---------------------------------------------------------------------------
+# Claims. The dig-41 wall: a Hard requirement and a Regulatory claim are
+# CONSTRAINTS (never scored); the two soft, non-regulatory claims are optimized.
+# `encrypt-pii` is declared `soft` on purpose — it lands in the constraint tier
+# anyway because its kind is `regulatory`, proving compliance overrides the
+# soft/hard axis.
+# ---------------------------------------------------------------------------
+claim audit-log hard requirement P0
+claim encrypt-pii soft regulatory P0
+claim ship-fast soft decision P1
+claim add-telemetry soft best-practice P2
+
+# ---------------------------------------------------------------------------
+# Contributions for the two SOFT optimized claims. (Unguarded, so the weighted
+# scores are deterministic regardless of statuses.)
+#
+# ship-fast --make--> velocity: path-product credits velocity AND its parent
+#   mission: (+2 * 0.5) + (+2 * 0.5 * 2.0) = 1.0 + 2.0 = 3.0
+# add-telemetry --help--> observability (rootless, weight 1.0): (+1 * 1.0) = 1.0
+#
+# => ship-fast (3.0) unambiguously outranks add-telemetry (1.0).
+# ---------------------------------------------------------------------------
+contribution ship-fast velocity make
+contribution add-telemetry observability help
+
+status ship-fast=accepted
+status add-telemetry=accepted

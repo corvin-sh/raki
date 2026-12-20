@@ -1,0 +1,66 @@
+# Path list of the public export, read by tools/export-public.sh.
+# One git pathspec per line; `#` lines and blank lines are ignored. A line
+# that starts with `:(exclude)` removes paths from the set. The tool passes
+# every line to `git archive` unchanged, so the tree is decided here and
+# nowhere else.
+#
+# Classes (gate G-CLASSIFY of tools/export-public.sh): every tracked path of
+# the exported commit is PUBLIC (in the set of this list), PRIVATE or DELETE
+# (tools/export-private.txt), exactly once; a path in no class or in two
+# fails the export. Gate G-TREEPATHS then checks the built tree itself, so a
+# maintainer-only path fails the export whatever this list says.
+
+# Code, examples, tooling, plugin.
+crates
+examples
+tools
+plugin
+# Maintainer-only leak-guard lists: never exported (a denylist that ships
+# would publish the names it hides). tools/export-public.sh also refuses an
+# export tree holding a file of either name.
+:(exclude)tools/export-denylist.txt
+:(exclude)tools/export-allowlist.txt
+# The PRIVATE/DELETE classification list (G-CLASSIFY): maintainer-only too.
+:(exclude)tools/export-private.txt
+# The generator of the private names list and its self-test: maintainer-only.
+:(exclude)tools/gen-publish-names.sh
+:(exclude)tools/gen-publish-names-selftest.sh
+
+# Build files.
+Makefile
+Cargo.toml
+Cargo.lock
+rust-toolchain.toml
+.config
+
+# The self-spec and the store that `make verify` checks it against.
+raki.reqspec
+.hueraki/ratchet.baseline
+.hueraki/store
+
+LICENSE
+README.md
+AGENTS.md
+CONTRIBUTING.md
+SECURITY.md
+CHANGELOG.md
+CODE_OF_CONDUCT.md
+
+# The public issue forms only. The other issue templates stay private.
+.github/ISSUE_TEMPLATE/bug.yml
+.github/ISSUE_TEMPLATE/config.yml
+
+# Docs, minus reports and the internal working pages.
+docs
+:(exclude)docs/reports
+:(exclude)docs/history
+:(exclude)docs/plans
+:(exclude)docs/autopilot-plan.md
+:(exclude)docs/synthesis-terms.md
+:(exclude)docs/synthesis-experiments.md
+
+# The root .gitignore is private and stays unlisted. The export's .gitignore
+# comes from tools/public.gitignore: tools/export-public.sh copies it to the
+# root of the export tree, before the leak guard runs.
+
+# Paths not listed here are maintainer-only and never exported.

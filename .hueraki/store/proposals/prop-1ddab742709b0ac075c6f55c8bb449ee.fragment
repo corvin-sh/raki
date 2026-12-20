@@ -1,0 +1,11 @@
+source lineage_symbol_attach_reference = markdown("docs/reference/cli.md") lines 986..990
+
+policy lineage_symbol_attach_needs_one_definition
+  owner cli_crew
+  priority P1
+  source lineage_symbol_attach_reference
+{
+  forall a : raki.LineageSymbolAttach
+  where a.definition_count != one
+  must_not a.attach_exit_code == 0
+}

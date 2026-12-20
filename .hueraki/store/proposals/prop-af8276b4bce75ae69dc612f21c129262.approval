@@ -1,0 +1,8 @@
+schema: raki.proposal.v1
+proposal: prop-af8276b4bce75ae69dc612f21c129262
+approved-by: solve-crew@hueraki.dev
+approved-on: 2026-12-11
+via: pipe
+spec-version: 6f35c311a98ddfe5
+token-sha256: 7ecf4e7d3e5d97f5815c83c88f7ea8c640699464624e05fee91b7279581241c6
+priority-raised: claim_url_source_bad_selector_refused P0

@@ -1,0 +1,13 @@
+
+source pr_view_attested_reference = markdown("docs/reference/cli.md") lines 3867..3871
+
+policy pr_view_flags_unattested_source
+  owner cli_crew
+  priority P1
+  source pr_view_attested_reference
+{
+  forall r : raki.PrViewSourceRow
+  where r.pr_view_source_line_attestation != attested_yes
+  must r.pr_view_attested_cell == flagged_no_with_reason
+  must_not r.pr_view_attested_cell_reads == yes
+}

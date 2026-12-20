@@ -1,0 +1,11 @@
+source inactive_claims_reference = markdown("docs/reference/cli.md") lines 213..225
+
+policy solver_commands_list_inactive_claims
+  owner cli_crew
+  priority P0
+  source inactive_claims_reference
+{
+  forall r : raki.SolverCommandReport
+  where r.inactive_claim_count != zero
+  must r.summary_keys contains "inactive_claims"
+}

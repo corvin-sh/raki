@@ -1,0 +1,21 @@
+# Unclaimed-code allow-list. Approved by operator 2026-12-15 (issue #294;
+# two decisions: keep an allow-list file, and gate it in `make verify`).
+# Public items that tools/unclaimed-code.py lists as `item unclaimed`
+# but that a claimed behaviour uses. One line per item:
+# - `<file>` `<item>` - covering claim id - reason.
+# sh tools/unclaimed-check.sh fails on unlisted items, on stale
+# entries, and when this header is marked as not approved (U-N-APPROVED).
+- `crates/hueraki-core/src/lib.rs` `ConflictKind` - claim_should_conflict_has_kind_soft_policy_conflict - kind of every conflict the detector reports; read by conflicts and propose (stable_name in the `kind` field of each conflict)
+- `crates/hueraki-core/src/lib.rs` `OracleKind` - claim_oracles_drift_kinds_impacts_and_snapshot - field of OracleCoverage, re-exported by hueraki-oracles
+- `crates/hueraki-core/src/lib.rs` `OracleCoverage` - claim_oracles_drift_kinds_impacts_and_snapshot - DriftSnapshot.oracle_coverage and the OracleCoverageLost drift (oracles lib.rs)
+- `crates/hueraki-core/src/lib.rs` `RankedClaims` - claim_rank_text_partitions_constraints_and_optimized - return type of the rank partition (core lib.rs rank functions)
+- `crates/hueraki-core/src/lib.rs` `code` - claim_core_code_sha256_functions - module of sha256, sha256_reader and sha256_parts; code::sha256 is used by the proposal and overlay digests in the CLI and by the quote hashes of `intent`
+- `crates/hueraki-core/src/lib.rs` `intent` - claim_exactly_three_quote_hash_forms - intent::verify_quote and salt_kid used by the CLI quote checks
+- `crates/hueraki-ingest/src/lib.rs` `InboxSection` - claim_ingest_inbox_filters_to_one_owner - section of the owner inbox rendered by the CLI
+- `crates/hueraki-ingest/src/lib.rs` `OwnerAggregateRow` - claim_ingest_per_owner_aggregate_section - row of OwnerAggregates
+- `crates/hueraki-ingest/src/lib.rs` `OwnerAggregates` - claim_ingest_per_owner_aggregate_section - per-owner aggregate section of ingest
+- `crates/hueraki-core/src/lib.rs` `ConflictKind::stable_name` - claim_should_conflict_has_kind_soft_policy_conflict - wire name of the `kind` field of every conflict that conflicts, inbox and propose print; was claimed through the resolve claims until #306
+- `crates/hueraki-core/src/lib.rs` `DefeatBasis::stable_name` - claim_core_resolve_conflict_bases_and_escalation - wire name of the `basis` field of each introduced conflict propose prints; was claimed through the resolve claims until #306
+- `crates/hueraki-core/src/lib.rs` `resolve_conflict_weighted` - claim_core_resolve_conflict_bases_and_escalation - propose adjudicates each introduced conflict with it; was claimed through the resolve claims until #306; kept per #314
+- `crates/hueraki-core/src/lib.rs` `explain` - claim_core_resolve_conflict_bases_and_escalation - called by resolve_conflict_weighted for the greater_contribution tier; its CLI caller `why` was removed in #306; kept per #314
+- `crates/hueraki-solver/src/lib.rs` `ConflictResolution` - claim_core_resolve_conflict_bases_and_escalation - pairs a conflict id and kind with the core Resolution; propose builds one per introduced conflict; was claimed through the resolve claims until #306 and through the solver resolve claim until #314

@@ -1,0 +1,7 @@
+# Registered email domains the public export may name, one per line (a
+# subdomain of a listed domain also passes). Read by tools/export-public.sh
+# (gate G-STRUCTURAL). Reserved documentation domains (example.com, .org,
+# .net, *.example, *.invalid, *.test, *.localhost) and noreply addresses pass
+# without a line here. Public domains only.
+hueraki.dev
+code-extracted.local

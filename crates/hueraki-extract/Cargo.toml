@@ -1,0 +1,26 @@
+[package]
+name = "hueraki-extract"
+version = "0.4.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Extracts requirement references, ownership and a manifest from a source code tree into ReqSpec."
+
+# Self-extraction fixture: the crate test `self_extraction_emits_at_least_one_claim`
+# scans this file and expects to find REQ-RAKI-002 here. It is a comment, so it
+# does not show up in the published crate metadata.
+
+[dependencies]
+hueraki-core = { path = "../hueraki-core" }
+hueraki-spec = { path = "../hueraki-spec" }
+
+[lib]
+path = "src/lib.rs"
+
+[lints]
+workspace = true

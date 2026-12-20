@@ -1,0 +1,13 @@
+source quote_hash_verdict_reference = markdown("docs/reqspec.md") lines 235..254
+
+policy quote_hash_absent_salt_never_tampered
+  owner cli_crew
+  priority P0
+  source quote_hash_verdict_reference
+{
+  forall q : raki.QuoteHashCheck
+  where q.salt_state == absent
+  must q.quote_verdict == unverifiable
+  must q.quote_exit_code == 0
+  must_not q.quote_verdict == tampered
+}

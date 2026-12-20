@@ -1,0 +1,8 @@
+schema: raki.proposal.v1
+proposal: prop-8eeab47d0b23aa6f5a3876f4edde2043
+approved-by: maintainer@example.invalid
+approved-on: 2026-12-11
+via: pipe
+spec-version: acdfe1915f5aab7d
+token-sha256: 49d98096d69078f3c0e5dd7f0d35d2b2bad5e2267c563eeb43041d911b986fc0
+priority-raised: claim_spec_duplicate_declaration_id_refused P0

@@ -1,0 +1,52 @@
+source check_flagged_source_reference = markdown("docs/reference/cli.md") lines 3112..3115
+
+policy check_flagged_source_fails
+  owner cli_crew
+  priority P0
+  source check_flagged_source_reference
+{
+  forall s : raki.CheckedUrlSource
+  where s.intent_state_class == flagged
+  must s.intent_check_exit_code == 1
+  must s.intent_state_line == printed_on_stdout
+  must s.intent_json_status == drift
+  must_not s.intent_ok_line == printed
+}
+source check_verified_evidence_reference = markdown("docs/reference/cli.md") lines 3116..3119
+
+policy check_only_verified_is_evidence
+  owner cli_crew
+  priority P0
+  source check_verified_evidence_reference
+{
+  forall e : raki.IntentEvidenceCount
+  where e.counted_source_state == not_verified
+  must e.evidence_flag == false
+  must_not e.verified_count == includes_source
+}
+source strict_sources_reference = markdown("docs/reference/cli.md") lines 3120..3123
+
+policy strict_sources_refuses_unsafe_source
+  owner cli_crew
+  priority P0
+  source strict_sources_reference
+{
+  forall u : raki.StrictSourceCheck
+  where u.strict_condition == present
+  must u.strict_check_exit_code == 1
+  must u.strict_error_line == printed_on_stderr
+  must_not u.strict_check_outcome == ok
+}
+source public_private_source_reference = markdown("docs/reference/cli.md") lines 3124..3127
+
+policy public_refuses_private_source
+  owner cli_crew
+  priority P0
+  source public_private_source_reference
+{
+  forall v : raki.PublicSourceCheck
+  where v.public_file_declares == private_source
+  must v.public_check_exit_code == 1
+  must v.public_error_code == private_in_public
+  must_not v.public_check_outcome == ok
+}

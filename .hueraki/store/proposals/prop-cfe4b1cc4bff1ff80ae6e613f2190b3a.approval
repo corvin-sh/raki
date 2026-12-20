@@ -1,0 +1,7 @@
+schema: raki.proposal.v1
+proposal: prop-cfe4b1cc4bff1ff80ae6e613f2190b3a
+approved-by: maintainer@example.invalid
+approved-on: 2026-12-09
+via: pipe
+spec-version: d10f98ba2a2fa6e6
+token-sha256: a0db7b84b4ebd9e3688946e634dfaac955b79dcf98b0d9daf8dffe4eed02f627

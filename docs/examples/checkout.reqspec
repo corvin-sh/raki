@@ -1,0 +1,80 @@
+module checkout
+
+person alice {
+  email = "alice@example.com"
+  display_name = "Alice Product"
+  team = "product.checkout"
+}
+
+person bruna {
+  email = "bruna@example.com"
+  display_name = "Bruna Brand"
+  team = "brand"
+}
+
+priority P0 = 0
+priority P1 = 1
+priority P2 = 2
+priority P3 = 3
+
+source brandbook = pdf("brandbook-2026.pdf") page 14
+source product_note = markdown("docs/checkout.md") lines 42..49
+source openapi_spec = openapi("openapi.yaml")
+source lineage_note = markdown("docs/data-marts.md") lines 11..18
+
+policy brand_primary_cta_color
+  owner bruna
+  priority P0
+  source brandbook
+{
+  forall b : design_ui.Button
+  where b.role == primary and b.surface == web
+  must b.color == design_ui.Color.brand_green_600
+}
+
+requirement checkout_red_center_cta
+  owner alice
+  priority P1
+  source product_note
+{
+  subject checkout.primary_cta
+  must design_ui.color == design_ui.Color.red_600
+  must design_ui.position == design_ui.Position.center
+}
+
+api requirement checkout_api_contract
+  owner alice
+  priority P1
+  source openapi_spec
+{
+  subject api.POST("/checkout")
+  must api.POST("/checkout").request.required contains "cart_id"
+  must api.POST("/checkout").response[201].schema == CheckoutSession
+}
+
+lineage requirement current_claims_owner_lineage
+  owner alice
+  priority P2
+  source lineage_note
+{
+  subject mart.current_claims.owner_email
+  must lineage.column("mart.current_claims.owner_email") derives_from lineage.column("attr_Person_email.value")
+}
+
+code_contract requirement solver_unknown_not_success
+  owner alice
+  priority P0
+  source product_note
+{
+  subject hueraki_solver.SolverResult
+  post result.status != SolverStatus.Unknown
+}
+
+temporal requirement conflict_has_owner_route
+  owner alice
+  priority P0
+  source product_note
+{
+  subject conflict.lifecycle
+  always open_conflict implies owner_inbox_contains(decision_required_from)
+}

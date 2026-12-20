@@ -1,0 +1,12 @@
+# Role e-mail addresses of the public export, one per line. Read by
+# tools/export-public.sh: gate G-IDENT-EMAIL lets these addresses through
+# the export tree, and `--commit <sha>` requires the author and committer of
+# the commit to be pushed to be one of them. EXPORT_ROLE_IDENTITY (addresses
+# separated by blanks or commas) replaces this list when it is set.
+# Role addresses only: never a person's address or name.
+#
+# The solve crew role, recorded in the approval files of .hueraki/store.
+solve-crew@hueraki.dev
+# The owner placeholder that `raki extract-version` writes for claims whose
+# owner it cannot infer (crates/hueraki-extract).
+unknown@code-extracted.local

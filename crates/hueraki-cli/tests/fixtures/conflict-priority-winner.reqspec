@@ -1,0 +1,47 @@
+module resolve_priority
+
+# Conflict fixture (Wave 3, dig 48) — AUTO-RESOLVED case, used by the propose tests.
+#
+# Two claims assert contradictory equality on the same subject, so the built-in
+# finite-domain solver flags a HardContradiction. They carry DISTINCT
+# priorities (P0 vs P1), so `resolve_conflict` adjudicates automatically:
+# tier 1 (Regulatory) is empty, tier 2 (HarderClaim) cannot fire uniquely
+# because the spec parser marks every claim Hardness::Hard (hueraki-spec
+# src/lib.rs:493 — there is no reqspec syntax for a Soft claim), so the
+# elimination tournament falls through to tier 3 (HigherPriority): the P0 claim
+# (numerically lower rank) wins with basis `higher_priority`. The P1 claim
+# loses.
+#
+# This is why the auto-resolved integration test asserts basis=higher_priority,
+# NOT basis=harder_claim: harder_claim is structurally unreachable from a
+# reqspec. harder_claim rendering is covered by an inline unit test instead.
+
+person alice {
+  email = "alice@example.com"
+  display_name = "Alice Product"
+  team = "product"
+}
+
+priority P0 = 0
+priority P1 = 1
+
+source note = markdown("docs/cta.md") lines 1..4
+
+policy cta_brand_green
+  owner alice
+  priority P0
+  source note
+{
+  forall b : design_ui.Button
+  where b.role == primary and b.surface == web
+  must b.color == design_ui.Color.brand_green_600
+}
+
+requirement cta_red_center
+  owner alice
+  priority P1
+  source note
+{
+  subject checkout.primary_cta
+  must design_ui.color == design_ui.Color.red_600
+}
