@@ -131,7 +131,7 @@ const SPEC_REPORT_SCHEMA: &str = "raki.spec-report.v1";
 
 /// The ReqSpec commands `docs/reference/cli.md` lists as printing the
 /// envelope, each with the arguments that follow the spec path.
-const SPEC_REPORT_COMMANDS: [(&str, &[&str]); 7] = [
+const SPEC_REPORT_COMMANDS: [(&str, &[&str]); 8] = [
     ("check", &[]),
     ("conflicts", &[]),
     ("propose", &["--claims", "fragment.reqspec"]),
@@ -139,6 +139,7 @@ const SPEC_REPORT_COMMANDS: [(&str, &[&str]); 7] = [
     ("lineage", &["claim:claim_a"]),
     ("drift", &["--to", "s.reqspec"]),
     ("rank", &[]),
+    ("show", &[]),
 ];
 
 /// The quoted value that ends a `raki.reqspec` assertion line starting with

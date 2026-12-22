@@ -261,6 +261,7 @@ fn claim_exit_codes_are_ok_findings_error_holds_for_every_public_command() {
         (&["conflicts", "ok.reqspec"], 0),
         (&["conflicts", "ok.reqspec", "--explain"], 0),
         (&["rank", "ok.reqspec"], 0),
+        (&["show", "ok.reqspec"], 0),
         (&["inbox", "ok.reqspec", "al@example.com"], 0),
         (&["lineage", "ok.reqspec", "claim:claim_a"], 0),
         (&["lineage", "--invariant", "REQ-INV-001"], 0),
@@ -382,6 +383,7 @@ const ERROR_ROWS: &[ErrorRow] = &[
     ),
     row(&["conflicts"], Some("conflicts"), "usage_error", "usage"),
     row(&["rank"], Some("rank"), "usage_error", "usage"),
+    row(&["show"], Some("show"), "usage_error", "usage"),
     row(
         &["inbox", "ok.reqspec"],
         Some("inbox"),
@@ -480,6 +482,18 @@ const ERROR_ROWS: &[ErrorRow] = &[
     row(
         &["rank", "missing.reqspec"],
         Some("rank"),
+        "missing_input",
+        "not_found",
+    ),
+    row(
+        &["show", "missing.reqspec"],
+        Some("show"),
+        "missing_input",
+        "not_found",
+    ),
+    row(
+        &["show", "ok.reqspec", "--claim", "claim_nope"],
+        Some("show"),
         "missing_input",
         "not_found",
     ),
@@ -728,7 +742,7 @@ fn claim_error_detail_is_in_diagnostics_holds_for_every_error_row() {
         before
     );
 
-    // Every one of the 19 public command names has an error row.
+    // Every one of the 20 public command names has an error row.
     for command in [
         "init",
         "propose",
@@ -737,6 +751,7 @@ fn claim_error_detail_is_in_diagnostics_holds_for_every_error_row() {
         "check",
         "conflicts",
         "rank",
+        "show",
         "lineage",
         "invariant",
         "drift",
@@ -984,6 +999,7 @@ fn a_bad_format_flag_leaves_stdout_empty_and_exits_2() {
         &["check", "ok.reqspec"],
         &["conflicts", "ok.reqspec"],
         &["rank", "ok.reqspec"],
+        &["show", "ok.reqspec"],
         &["inbox", "ok.reqspec", "al@example.com"],
         &["lineage", "ok.reqspec", "claim:claim_a"],
         &["lineage", "--invariant", "REQ-INV-001"],

@@ -9,21 +9,21 @@ person cli_crew {
 priority P0 = 0
 priority P1 = 1
 
-source envelope_reference = markdown("docs/reference/cli.md") lines 68..86
-source status_reference = markdown("docs/reference/cli.md") lines 169..186
-source schema_ids_reference = markdown("docs/reference/cli.md") lines 93..96
-source json_keys_reference = markdown("docs/reference/cli.md") lines 98..99
-source envelope_keys_reference = markdown("docs/reference/cli.md") lines 100..101
-source closed_enums_reference = markdown("docs/reference/cli.md") lines 102..105
+source envelope_reference = markdown("docs/reference/cli.md") lines 69..87
+source status_reference = markdown("docs/reference/cli.md") lines 170..187
+source schema_ids_reference = markdown("docs/reference/cli.md") lines 94..97
+source json_keys_reference = markdown("docs/reference/cli.md") lines 99..100
+source envelope_keys_reference = markdown("docs/reference/cli.md") lines 101..102
+source closed_enums_reference = markdown("docs/reference/cli.md") lines 103..106
 source strict_closure_adr = markdown("docs/adr/0004-strict-closure-and-claim-coverage.md") lines 74..79
 source zero_dependencies_adr = markdown("docs/adr/0001-zero-external-dependencies.md") lines 95..108
 source single_file_adr = markdown("docs/adr/0002-single-file-crates.md") lines 88..100
-source lineage_attach_remove_reference = markdown("docs/reference/cli.md") lines 1472..1476
-source contract_flag_adr = markdown("docs/reference/cli.md") lines 1548..1550 hash "acca2009bde48151"
+source lineage_attach_remove_reference = markdown("docs/reference/cli.md") lines 1476..1480
+source contract_flag_adr = markdown("docs/reference/cli.md") lines 1552..1554 hash "acca2009bde48151"
 source contract_usage_adr = markdown("docs/adr/0031-public-surface-and-contract-v1.md") lines 117..119 hash "1a6ac7cef64f5760"
-source contract_report_adr = markdown("docs/reference/cli.md") lines 1577..1599 hash "0faf35d0fb3bb8ea"
-source contract_store_adr = markdown("docs/reference/cli.md") lines 1834..1845 hash "462805bcdf503a78"
-source contract_sides_adr = markdown("docs/reference/cli.md") lines 1668..1677 hash "308d230c685914b3"
+source contract_report_adr = markdown("docs/reference/cli.md") lines 1581..1603 hash "12438b0449237454"
+source contract_store_adr = markdown("docs/reference/cli.md") lines 1838..1849 hash "462805bcdf503a78"
+source contract_sides_adr = markdown("docs/reference/cli.md") lines 1672..1681 hash "308d230c685914b3"
 source store_lock_adr = markdown("docs/adr/0012-store-write-lock-and-expect-version.md") lines 61..65
 source expect_hash_adr = markdown("docs/adr/0012-store-write-lock-and-expect-version.md") lines 144..151
 source read_version_adr = markdown("docs/adr/0012-store-write-lock-and-expect-version.md") lines 119..120
@@ -56,6 +56,7 @@ requirement spec_report_envelope_schema
   must spec_report.commands contains "lineage"
   must spec_report.commands contains "drift"
   must spec_report.commands contains "rank"
+  must spec_report.commands contains "show"
   must spec_report.schema == "raki.spec-report.v1"
 }
 
@@ -490,7 +491,7 @@ policy plugin_hook_refuses_raw_spec_edits
   must e.hook_message contains "apply"
   must e.edit_target_file == unchanged
 }
-source stderr_reference = markdown("docs/reference/cli.md") lines 2680..2686
+source stderr_reference = markdown("docs/reference/cli.md") lines 2684..2690
 
 policy stderr_failure_never_panics
   owner cli_crew
@@ -533,7 +534,7 @@ policy store_lock_never_waits_on_input
   forall w : raki.LockedStoreWrite
   must_not w.lock_held_during == stdin_read
 }
-source inactive_claims_reference = markdown("docs/reference/cli.md") lines 251..263
+source inactive_claims_reference = markdown("docs/reference/cli.md") lines 252..264
 
 policy solver_commands_list_inactive_claims
   owner cli_crew
@@ -544,7 +545,7 @@ policy solver_commands_list_inactive_claims
   where r.inactive_claim_count != zero
   must r.summary_keys contains "inactive_claims"
 }
-source help_flag_reference = markdown("docs/reference/cli.md") lines 1770..1775
+source help_flag_reference = markdown("docs/reference/cli.md") lines 1774..1779
 
 policy help_flag_prints_help
   owner cli_crew
@@ -557,7 +558,7 @@ policy help_flag_prints_help
   must h.help_stdout == help_text
   must h.files_created == 0
 }
-source extra_argument_reference = markdown("docs/reference/cli.md") lines 1763..1769
+source extra_argument_reference = markdown("docs/reference/cli.md") lines 1767..1773
 
 policy spec_command_refuses_trailing_argument
   owner cli_crew
@@ -605,7 +606,7 @@ policy approve_refuses_priority_above_cap
   must_not a.approve_exit_code == 0
   must a.approval_record == not_written
 }
-source require_test_reference = markdown("docs/reference/cli.md") lines 1384..1389
+source require_test_reference = markdown("docs/reference/cli.md") lines 1388..1393
 
 policy require_test_needs_test_span
   owner cli_crew
@@ -629,7 +630,7 @@ policy port_drift_legacy_envelope_refused
   must e.drift_read_exit_code == 2
   must_not e.parse_outcome == accepted
 }
-source lineage_block_reference = markdown("docs/reference/cli.md") lines 1455..1458
+source lineage_block_reference = markdown("docs/reference/cli.md") lines 1459..1462
 
 policy lineage_block_needs_attach_fields
   owner cli_crew
@@ -680,7 +681,7 @@ policy quote_hash_absent_salt_never_tampered
   must_not q.quote_verdict == tampered
 }
 
-source propose_overlay_words_reference = markdown("docs/reference/cli.md") lines 2811..2815
+source propose_overlay_words_reference = markdown("docs/reference/cli.md") lines 2820..2824
 
 policy propose_refuses_overlay_words
   owner cli_crew
@@ -694,7 +695,7 @@ policy propose_refuses_overlay_words
   must_not f.proposal_record == written
   must_not f.refusal_message == prints_words
 }
-source check_flagged_source_reference = markdown("docs/reference/cli.md") lines 2848..2852
+source check_flagged_source_reference = markdown("docs/reference/cli.md") lines 2857..2861
 
 policy check_flagged_source_fails
   owner cli_crew
@@ -708,7 +709,7 @@ policy check_flagged_source_fails
   must s.intent_json_status == drift
   must_not s.intent_ok_line == printed
 }
-source check_current_evidence_reference = markdown("docs/reference/cli.md") lines 2853..2856
+source check_current_evidence_reference = markdown("docs/reference/cli.md") lines 2862..2865
 
 policy check_only_verified_is_evidence
   owner cli_crew
@@ -720,7 +721,7 @@ policy check_only_verified_is_evidence
   must e.evidence_flag == false
   must_not e.current_count == includes_source
 }
-source strict_sources_reference = markdown("docs/reference/cli.md") lines 2857..2860
+source strict_sources_reference = markdown("docs/reference/cli.md") lines 2866..2869
 
 policy strict_sources_refuses_unsafe_source
   owner cli_crew
@@ -733,7 +734,7 @@ policy strict_sources_refuses_unsafe_source
   must u.strict_error_line == printed_on_stderr
   must_not u.strict_check_outcome == ok
 }
-source public_private_source_reference = markdown("docs/reference/cli.md") lines 2861..2866
+source public_private_source_reference = markdown("docs/reference/cli.md") lines 2870..2875
 
 policy public_refuses_private_source
   owner cli_crew
@@ -747,7 +748,7 @@ policy public_refuses_private_source
   must v.public_json_diagnostic_kind == private_in_public
   must_not v.public_check_outcome == ok
 }
-source require_attested_reference = markdown("docs/reference/cli.md") lines 2867..2872
+source require_attested_reference = markdown("docs/reference/cli.md") lines 2876..2881
 
 policy require_attested_refuses_unattested
   owner cli_crew
@@ -761,7 +762,7 @@ policy require_attested_refuses_unattested
   must_not a.attested_reading == yes
   must_not a.attested_check_outcome == ok
 }
-source trust_rev_signers_reference = markdown("docs/reference/cli.md") lines 2873..2878
+source trust_rev_signers_reference = markdown("docs/reference/cli.md") lines 2882..2887
 
 policy trust_rev_reads_signers_at_revision
   owner cli_crew
@@ -776,7 +777,7 @@ policy trust_rev_reads_signers_at_revision
   must_not t.allowed_signers_read_from == working_tree
   must_not t.trust_rev_check_outcome == ok
 }
-source overlay_collision_reference = markdown("docs/reference/cli.md") lines 3037..3043
+source overlay_collision_reference = markdown("docs/reference/cli.md") lines 3046..3052
 
 policy overlay_collision_refused
   owner cli_crew
@@ -790,7 +791,7 @@ policy overlay_collision_refused
   must_not c.redeclared_id_binding == bound
   must_not c.overlay_check_outcome == ok
 }
-source propose_private_source_reference = markdown("docs/reference/cli.md") lines 3044..3048
+source propose_private_source_reference = markdown("docs/reference/cli.md") lines 3053..3057
 
 policy propose_private_source_not_into_public
   owner cli_crew
@@ -803,7 +804,7 @@ policy propose_private_source_not_into_public
   must_not p.fragment_write_target == public_spec
 }
 
-source source_repair_reference = markdown("docs/reference/cli.md") lines 3343..3349
+source source_repair_reference = markdown("docs/reference/cli.md") lines 3352..3358
 
 policy source_repin_needs_approved_proposal
   owner cli_crew
@@ -816,7 +817,7 @@ policy source_repin_needs_approved_proposal
   must_not r.source_repair_spec_writer == bulk_or_single_repin_call
 }
 
-source approve_alias_reference = markdown("docs/reference/cli.md") lines 3440..3445
+source approve_alias_reference = markdown("docs/reference/cli.md") lines 3449..3454
 
 policy approve_records_alias_not_email
   owner cli_crew
@@ -829,7 +830,7 @@ policy approve_records_alias_not_email
   must_not a.approval_record_holds == declared_person_email
 }
 
-source supersedes_attested_reference = markdown("docs/reference/cli.md") lines 3532..3536
+source supersedes_attested_reference = markdown("docs/reference/cli.md") lines 3541..3545
 
 policy supersedes_needs_attested_successor
   owner cli_crew
@@ -842,7 +843,7 @@ policy supersedes_needs_attested_successor
   must_not s.superseded_target_reads == replaced_by_successor
 }
 
-source supersedes_errors_reference = markdown("docs/reference/cli.md") lines 3537..3542
+source supersedes_errors_reference = markdown("docs/reference/cli.md") lines 3546..3551
 
 policy supersedes_unknown_or_cycle_fails
   owner cli_crew
@@ -855,7 +856,7 @@ policy supersedes_unknown_or_cycle_fails
   must_not s.supersedes_cycle_error_lines == one_per_member
 }
 
-source superseded_only_reference = markdown("docs/reference/cli.md") lines 3543..3546
+source superseded_only_reference = markdown("docs/reference/cli.md") lines 3552..3555
 
 policy superseded_only_claim_reported
   owner cli_crew
@@ -868,7 +869,7 @@ policy superseded_only_claim_reported
   must_not c.superseded_only_report_changes == check_exit_code
 }
 
-source cite_successors_reference = markdown("docs/reference/cli.md") lines 3547..3552
+source cite_successors_reference = markdown("docs/reference/cli.md") lines 3556..3561
 
 policy successor_citation_edit_needs_approved_proposal
   owner cli_crew
@@ -904,7 +905,7 @@ policy write_with_key_creates_one_record
   where w.idempotency_key_state == record_write_failed
   must w.retry_created_records == one
 }
-source lineage_symbol_attach_reference = markdown("docs/reference/cli.md") lines 1010..1014
+source lineage_symbol_attach_reference = markdown("docs/reference/cli.md") lines 1014..1018
 
 policy lineage_symbol_attach_needs_one_definition
   owner cli_crew
@@ -942,7 +943,7 @@ policy claim_header_repeated_field_refused
   must_not h.later_header_value == accepted
 }
 
-source propose_unknown_base_reference = markdown("docs/reference/cli.md") lines 334..337
+source propose_unknown_base_reference = markdown("docs/reference/cli.md") lines 335..338
 
 policy propose_unknown_base_not_ok
   owner cli_crew
@@ -955,7 +956,7 @@ policy propose_unknown_base_not_ok
   must p.unknown_base_clean_fragment_exit_code == 1
 }
 
-source solver_overlay_spec_reference = markdown("docs/reference/cli.md") lines 3049..3053
+source solver_overlay_spec_reference = markdown("docs/reference/cli.md") lines 3058..3062
 
 policy solver_commands_read_overlay_spec
   owner cli_crew
@@ -1691,7 +1692,7 @@ policy check_without_url_source_is_unchanged
   must c.plain_check_output_and_exit == as_before
 }
 
-source check_state_lines_reference = markdown("docs/reference/cli.md") lines 2899..2904 hash "8329e626422cdbcc"
+source check_state_lines_reference = markdown("docs/reference/cli.md") lines 2908..2913 hash "8329e626422cdbcc"
 
 policy check_prints_one_state_line_per_url_source
   owner cli_crew
@@ -1741,7 +1742,7 @@ policy unflagged_intent_states_exit_0
   must s.unflagged_json_status == ok
 }
 
-source check_overlay_record_errors_reference = markdown("docs/reference/cli.md") lines 3273..3276 hash "84c4f89b3df7a0f9"
+source check_overlay_record_errors_reference = markdown("docs/reference/cli.md") lines 3282..3285 hash "84c4f89b3df7a0f9"
 
 policy malformed_or_unreadable_overlay_never_verifies
   owner cli_crew
@@ -1784,7 +1785,7 @@ policy strict_sources_error_codes
   must f.strict_codes contains "overlay-tracked"
 }
 
-source check_require_intent_reference = markdown("docs/reference/cli.md") lines 2886..2886 hash "40992aff8955a50f"
+source check_require_intent_reference = markdown("docs/reference/cli.md") lines 2895..2895 hash "40992aff8955a50f"
 
 policy require_intent_fails_every_lost_source
   owner cli_crew
@@ -1837,7 +1838,7 @@ policy only_a_self_statement_counts_toward_attestation
   must_not s.third_party_handle == counted_toward_attestation
 }
 
-source check_intent_json_reference = markdown("docs/reference/cli.md") lines 3278..3280 hash "6c2f8872b5ec000e"
+source check_intent_json_reference = markdown("docs/reference/cli.md") lines 3287..3289 hash "6c2f8872b5ec000e"
 
 policy check_intent_json
   owner cli_crew
@@ -2110,7 +2111,7 @@ policy approval_record_with_email_is_unattested_legacy
   must_not a.legacy_approval_counted_in == approvals_attested
 }
 
-source supersession_without_attestation_reference = markdown("docs/reference/cli.md") lines 3556..3559 hash "dbfc0e03ebf66352"
+source supersession_without_attestation_reference = markdown("docs/reference/cli.md") lines 3565..3568 hash "dbfc0e03ebf66352"
 
 policy supersession_is_unconditional_without_require_attested
   owner cli_crew
@@ -2158,7 +2159,7 @@ policy supersedes_errors_are_not_behind_a_flag
   must e.supersedes_error_new_status_values == 0
 }
 
-source supersedes_tombstone_reference = markdown("docs/reference/cli.md") lines 3569..3572 hash "235e8fb17b6a6505"
+source supersedes_tombstone_reference = markdown("docs/reference/cli.md") lines 3578..3581 hash "235e8fb17b6a6505"
 
 policy supersedes_is_not_matched_against_tombstones
   owner cli_crew
@@ -2171,7 +2172,7 @@ policy supersedes_is_not_matched_against_tombstones
   must t.purged_old_source_with_spec_line_state == "replaced by <alias>"
 }
 
-source replaced_source_counts_reference = markdown("docs/reference/cli.md") lines 3567..3569 hash "575fd4780839f046"
+source replaced_source_counts_reference = markdown("docs/reference/cli.md") lines 3576..3578 hash "575fd4780839f046"
 
 policy superseded_source_is_neither_evidence_nor_lost
   owner cli_crew
@@ -3692,7 +3693,7 @@ policy new_title_over_120_chars_is_refused
   must t.long_title_stderr contains "--title is too long"
 }
 
-source adr0011_l61_68 = markdown("docs/reference/cli.md") lines 1754..1761 hash "a5406697a974fb97"
+source adr0011_l61_68 = markdown("docs/reference/cli.md") lines 1758..1765 hash "966fd9000fd1d505"
 
 policy single_value_flag_given_twice_is_usage_error
   owner cli_crew
@@ -3706,7 +3707,7 @@ policy single_value_flag_given_twice_is_usage_error
   must c.closure_repeatable_flags == claim_and_callers
 }
 
-source adr0011_l69_72 = markdown("docs/reference/cli.md") lines 1762..1765 hash "15e79cd1db894407"
+source adr0011_l69_72 = markdown("docs/reference/cli.md") lines 1766..1769 hash "15e79cd1db894407"
 
 # Narrowed by issue #238: `must c.by_validation_rule ==
 # validate_email_of_hueraki_core` is cut. The original body is
@@ -3722,7 +3723,7 @@ policy by_value_must_be_an_email_address
   must c.non_email_by_exit_code == 2
 }
 
-source adr0011_l73_73 = markdown("docs/reference/cli.md") lines 1778..1779 hash "59430bcae99ce89f"
+source adr0011_l73_73 = markdown("docs/reference/cli.md") lines 1782..1783 hash "59430bcae99ce89f"
 
 policy unknown_command_prints_no_help_on_stdout
   owner cli_crew
@@ -3733,7 +3734,7 @@ policy unknown_command_prints_no_help_on_stdout
   must c.unknown_command_stdout == empty
 }
 
-source adr0011_l75_84 = markdown("docs/reference/cli.md") lines 1750..1750 hash "c94f1b986e186fe7"
+source adr0011_l75_84 = markdown("docs/reference/cli.md") lines 1754..1754 hash "c94f1b986e186fe7"
 
 # Narrowed by issue #238: `must c.exit_2_meanings == 1` is cut. The original
 # body is claim_exit_2_means_refused_one_meaning in raki-proposals.reqspec.
@@ -3747,7 +3748,7 @@ policy exit_2_means_refused
   must c.refusal_exit_code == 2
 }
 
-source adr0011_l90_92 = markdown("docs/reference/cli.md") lines 100..101 hash "d081ce229f752bb9"
+source adr0011_l90_92 = markdown("docs/reference/cli.md") lines 101..102 hash "d081ce229f752bb9"
 
 policy spec_report_has_six_top_level_keys_in_order
   owner cli_crew
@@ -3759,7 +3760,7 @@ policy spec_report_has_six_top_level_keys_in_order
   must e.envelope_key_order == schema_command_status_summary_items_diagnostics
 }
 
-source adr0011_l105_107 = markdown("docs/reference/cli.md") lines 1599..1600 hash "cd3256f94590e3bc"
+source adr0011_l105_107 = markdown("docs/reference/cli.md") lines 1603..1604 hash "cd3256f94590e3bc"
 
 # Narrowed by issue #238: `must_not t.text_output_role == parsing_surface` is
 # cut. The original body is claim_text_output_is_not_a_parsing_surface_role in
@@ -3773,7 +3774,7 @@ policy text_output_is_not_a_parsing_surface
   must t.text_enum_case == CamelCase
 }
 
-source adr0011_l125_131 = markdown("docs/reference/cli.md") lines 1841..1841 hash "9a30e308fab4bf94"
+source adr0011_l125_131 = markdown("docs/reference/cli.md") lines 1845..1845 hash "9a30e308fab4bf94"
 
 policy explicit_store_not_a_directory_is_refused
   owner cli_crew
@@ -3786,7 +3787,7 @@ policy explicit_store_not_a_directory_is_refused
   must c.missing_store_message == names_the_path
 }
 
-source adr0011_l132_135 = markdown("docs/reference/cli.md") lines 1842..1842 hash "a8f76e10f3efffe1"
+source adr0011_l132_135 = markdown("docs/reference/cli.md") lines 1846..1846 hash "a8f76e10f3efffe1"
 
 policy store_io_error_is_a_raki_error
   owner cli_crew
@@ -3798,7 +3799,7 @@ policy store_io_error_is_a_raki_error
   must c.store_io_exit_code == 2
 }
 
-source adr0011_l136_137 = markdown("docs/reference/cli.md") lines 1840..1840 hash "933eb4b82c3f1291"
+source adr0011_l136_137 = markdown("docs/reference/cli.md") lines 1844..1844 hash "933eb4b82c3f1291"
 
 policy malformed_store_is_a_raki_error
   owner cli_crew
@@ -3810,7 +3811,7 @@ policy malformed_store_is_a_raki_error
   must c.malformed_store_exit_code == 2
 }
 
-source adr0011_l139_139 = markdown("docs/reference/cli.md") lines 1736..1736 hash "f4c4675edfbd10da"
+source adr0011_l139_139 = markdown("docs/reference/cli.md") lines 1740..1740 hash "f4c4675edfbd10da"
 
 policy store_error_path_never_writes_store
   owner cli_crew
@@ -3822,7 +3823,7 @@ policy store_error_path_never_writes_store
   must c.store_error_path_store == unwritten
 }
 
-source adr0011_l143_145 = markdown("docs/reference/cli.md") lines 1827..1830 hash "013e5581f998bf32"
+source adr0011_l143_145 = markdown("docs/reference/cli.md") lines 1831..1834 hash "013e5581f998bf32"
 
 policy store_commands_accept_format_json
   owner cli_crew
@@ -3835,7 +3836,7 @@ policy store_commands_accept_format_json
   must c.json_exit_code == exit_code_of_text_mode
 }
 
-source adr0011_l147_156 = markdown("docs/reference/cli.md") lines 1864..1873 hash "9d2462ca20b1de0c"
+source adr0011_l147_156 = markdown("docs/reference/cli.md") lines 1868..1877 hash "9d2462ca20b1de0c"
 
 policy store_command_json_command_values
   owner cli_crew
@@ -3853,7 +3854,7 @@ policy store_command_json_command_values
   must e.command_values contains "lineage-detach"
 }
 
-source adr0011_l160_169 = markdown("docs/reference/cli.md") lines 1834..1845 hash "462805bcdf503a78"
+source adr0011_l160_169 = markdown("docs/reference/cli.md") lines 1838..1849 hash "462805bcdf503a78"
 
 policy store_command_status_values
   owner cli_crew
@@ -3871,7 +3872,7 @@ policy store_command_status_values
   must e.store_status_values contains "io_error"
 }
 
-source adr0011_l171_176 = markdown("docs/reference/cli.md") lines 1851..1856 hash "9431b6621e341eae"
+source adr0011_l171_176 = markdown("docs/reference/cli.md") lines 1855..1860 hash "9431b6621e341eae"
 
 policy store_command_json_fields_are_typed
   owner cli_crew
@@ -3885,7 +3886,7 @@ policy store_command_json_fields_are_typed
   must e.envelope_diagnostics == every_stderr_line_in_order
 }
 
-source adr0011_l178_181 = markdown("docs/reference/cli.md") lines 1839..1839 hash "9ebde3d3cc25e386"
+source adr0011_l178_181 = markdown("docs/reference/cli.md") lines 1843..1843 hash "9ebde3d3cc25e386"
 
 policy store_command_json_line_printed_for_usage_error
   owner cli_crew
@@ -3899,7 +3900,7 @@ policy store_command_json_line_printed_for_usage_error
   must c.bad_format_value_stdout == empty
 }
 
-source adr0011_l185_190 = markdown("docs/reference/cli.md") lines 1817..1823 hash "1bf6cd5b74c14e55"
+source adr0011_l185_190 = markdown("docs/reference/cli.md") lines 1821..1827 hash "1bf6cd5b74c14e55"
 
 policy non_envelope_commands_keep_their_json_shape
   owner cli_crew
@@ -3912,7 +3913,7 @@ policy non_envelope_commands_keep_their_json_shape
   must c.own_shape_store_errors == section_4_rule
 }
 
-source adr0011_l271_272 = markdown("docs/reference/cli.md") lines 1778..1779 hash "59430bcae99ce89f"
+source adr0011_l271_272 = markdown("docs/reference/cli.md") lines 1782..1783 hash "59430bcae99ce89f"
 
 policy unknown_command_points_to_raki_help_on_stderr
   owner cli_crew
@@ -4361,7 +4362,7 @@ policy refused_replace_never_removes_old_span
   must_not m.refused_replace_effect == old_span_removed
 }
 
-source adr0011_l272_273 = markdown("docs/reference/cli.md") lines 2000..2000 hash "377500f48a8c17d6"
+source adr0011_l272_273 = markdown("docs/reference/cli.md") lines 2004..2004 hash "377500f48a8c17d6"
 
 policy invariant_rename_rejects_empty_to_before_store
   owner cli_crew
@@ -5312,7 +5313,7 @@ policy rank_input_errors
   must r.rank_error_stdout == empty
 }
 
-source clidoc_l432_439 = markdown("docs/reference/cli.md") lines 452..459 hash "516130f275aee1fd"
+source clidoc_l432_439 = markdown("docs/reference/cli.md") lines 453..460 hash "516130f275aee1fd"
 
 policy rank_json_envelope_lists_tiers
   owner cli_crew
@@ -5400,7 +5401,7 @@ policy drift_from_to_ingest_input_errors
 # claimed). Built code with no claim: each claim states only what the code
 # does today (built code is the source of truth). ----
 
-source clidoc_l60_60 = markdown("docs/reference/cli.md") lines 50..50 hash "5c1c23d9eea1579a"
+source clidoc_l60_60 = markdown("docs/reference/cli.md") lines 51..51 hash "5c1c23d9eea1579a"
 
 policy extract_version_prints_or_writes_the_reqspec
   owner cli_crew
@@ -5429,7 +5430,7 @@ policy extract_version_error_exit_codes
   must e.extract_version_error_stdout == empty
 }
 
-source clidoc_l3028_3031 = markdown("docs/reference/cli.md") lines 2788..2790 hash "23133c76bbaebcd8"
+source clidoc_l3028_3031 = markdown("docs/reference/cli.md") lines 2797..2799 hash "23133c76bbaebcd8"
 
 policy ingest_presence_band_exit
   owner cli_crew
@@ -5458,7 +5459,7 @@ policy ingest_error_exit_codes
   must i.ingest_failed_emit_reqspec_write_stdout == the_report
 }
 
-source clidoc_l115_115 = markdown("docs/reference/cli.md") lines 117..117 hash "de82650a96ae0127"
+source clidoc_l115_115 = markdown("docs/reference/cli.md") lines 118..118 hash "de82650a96ae0127"
 
 policy ingest_table_or_single_line_json_report
   owner cli_crew
@@ -5574,7 +5575,7 @@ policy drift_gate_input_errors
 # Issue #316 reworded them for the `invariant` noun: `raki invariant promote`,
 # `raki invariant list --candidates` and `raki invariant list`. ----
 
-source clidoc_l63_63 = markdown("docs/reference/cli.md") lines 53..53 hash "9d5e0167466c4aeb"
+source clidoc_l63_63 = markdown("docs/reference/cli.md") lines 54..54 hash "9d5e0167466c4aeb"
 
 policy promote_checks_the_candidate_id_before_any_read
   owner cli_crew
@@ -5619,7 +5620,7 @@ policy promote_stores_proposed_with_provenance
   must p.promote_success_exit_code == 0
 }
 
-source clidoc_l674_676 = markdown("docs/reference/cli.md") lines 632..634 hash "adbb21a49a9fec56"
+source clidoc_l674_676 = markdown("docs/reference/cli.md") lines 636..638 hash "adbb21a49a9fec56"
 
 policy promote_repeat_is_noop_and_taken_id_conflicts
   owner cli_crew
@@ -5634,7 +5635,7 @@ policy promote_repeat_is_noop_and_taken_id_conflicts
   must p.promote_id_conflict_store_write == none
 }
 
-source clidoc_l64_64 = markdown("docs/reference/cli.md") lines 54..54 hash "aa98ce7144220732"
+source clidoc_l64_64 = markdown("docs/reference/cli.md") lines 55..55 hash "aa98ce7144220732"
 
 policy candidates_list_rows_from_port_drafts
   owner cli_crew
@@ -5663,7 +5664,7 @@ policy candidates_list_empty_and_error_exits
   must c.candidates_list_usage_error_exit_code == 2
 }
 
-source clidoc_l65_65 = markdown("docs/reference/cli.md") lines 55..55 hash "7c4a4884e1d3719f"
+source clidoc_l65_65 = markdown("docs/reference/cli.md") lines 56..56 hash "7c4a4884e1d3719f"
 
 policy invariants_list_rows_and_status_filter
   owner cli_crew
@@ -5692,7 +5693,7 @@ policy invariants_list_error_exits
   must i.invariants_list_error_stdout == empty
 }
 
-source clidoc_l3033_3037 = markdown("docs/reference/cli.md") lines 2792..2795 hash "8bebf6cc23d4ec06"
+source clidoc_l3033_3037 = markdown("docs/reference/cli.md") lines 2801..2804 hash "8bebf6cc23d4ec06"
 
 policy backlog_gates_on_backlog_findings_only
   owner cli_crew
@@ -5720,7 +5721,7 @@ policy backlog_error_exit_codes
   must b.backlog_error_stdout == empty
 }
 
-source clidoc_l116_116 = markdown("docs/reference/cli.md") lines 118..118 hash "8cc52b125a7e9415"
+source clidoc_l116_116 = markdown("docs/reference/cli.md") lines 119..119 hash "8cc52b125a7e9415"
 
 policy backlog_table_or_ingest_shaped_json
   owner cli_crew
@@ -5736,7 +5737,7 @@ policy backlog_table_or_ingest_shaped_json
   must b.backlog_exit_code_by_format == same
 }
 
-source clidoc_l77_77 = markdown("docs/reference/cli.md") lines 65..65 hash "1d162eae3d5eeb17"
+source clidoc_l77_77 = markdown("docs/reference/cli.md") lines 66..66 hash "1d162eae3d5eeb17"
 
 policy inbox_root_writes_bucket_files_and_index
   owner cli_crew
@@ -5752,7 +5753,7 @@ policy inbox_root_writes_bucket_files_and_index
   must d.inbox_root_stdout == one_status_line
 }
 
-source clidoc_l120_120 = markdown("docs/reference/cli.md") lines 122..122 hash "908fc1177de997b8"
+source clidoc_l120_120 = markdown("docs/reference/cli.md") lines 123..123 hash "908fc1177de997b8"
 
 policy inbox_root_exit_codes
   owner cli_crew
@@ -5773,7 +5774,7 @@ policy inbox_root_exit_codes
 # dashboard claims by #313). Built code with no claim: each claim states only
 # what the code does today (built code is the source of truth). ----
 
-source clidoc_l78_78 = markdown("docs/reference/cli.md") lines 66..66 hash "46cc69c8fc0936ea"
+source clidoc_l78_78 = markdown("docs/reference/cli.md") lines 67..67 hash "46cc69c8fc0936ea"
 
 policy help_command_prints_the_top_level_help
   owner cli_crew
@@ -6042,7 +6043,7 @@ policy ingest_finding_severity_and_kind_slugs
   must f.ingest_finding_fields == file_line_severity_kind_message_resolved_owner
 }
 
-source clidoc_l70_70 = markdown("docs/reference/cli.md") lines 60..60 hash "98532564528df49e"
+source clidoc_l70_70 = markdown("docs/reference/cli.md") lines 61..61 hash "98532564528df49e"
 
 policy ingest_frontmatter_readers_and_json_escape
   owner cli_crew
@@ -6274,7 +6275,7 @@ policy core_confidence_and_axis_weight_bounds
   must w.core_bounded_get == the_value_given
 }
 
-source b1_adr0011_l96_104 = markdown("docs/reference/cli.md") lines 1597..1600 hash "5332233bac1d321c"
+source b1_adr0011_l96_104 = markdown("docs/reference/cli.md") lines 1601..1604 hash "5332233bac1d321c"
 
 policy core_enum_stable_names_are_snake_case
   owner cli_crew
@@ -6541,7 +6542,7 @@ policy spec_duplicate_declaration_and_claim_header_name_readers
   must r.spec_claim_header_name_other == none
 }
 
-source s1_cliref_l66_69 = markdown("docs/reference/cli.md") lines 56..59 hash "a59ce90dcb049544"
+source s1_cliref_l66_69 = markdown("docs/reference/cli.md") lines 57..60 hash "a59ce90dcb049544"
 
 policy spec_invariant_record_labels
   owner cli_crew
@@ -6814,7 +6815,7 @@ policy export_guard_refuses_unallowed_identity
   must e.role_identity_source == configuration_not_code
 }
 
-source proposal_inputs_reference = markdown("docs/reference/cli.md") lines 3666..3671 hash "2ef65f591c73a15d"
+source proposal_inputs_reference = markdown("docs/reference/cli.md") lines 3675..3680 hash "2ef65f591c73a15d"
 
 policy proposal_inputs_are_regular_and_capped
   owner cli_crew
@@ -6825,4 +6826,34 @@ policy proposal_inputs_are_regular_and_capped
   must i.non_regular_spec_or_claims_file_is_read == false
   must i.non_regular_spec_or_claims_file_exit_code == 2
   must i.claims_text_over_8_mib_exit_code == 2
+}
+
+source show_item_adr = markdown("docs/adr/0032-show-prints-claim-fields-and-text.md") lines 37..46 hash "ac1674c621928030"
+source show_unknown_claim_adr = markdown("docs/adr/0032-show-prints-claim-fields-and-text.md") lines 50..54 hash "2d7f8c0ede690e4b"
+
+policy show_json_lists_claim_fields
+  owner cli_crew
+  priority P1
+  source show_item_adr
+{
+  forall s : raki.ShowJsonRun
+  must s.show_json_command == "show"
+  must s.show_json_status == ok
+  must s.show_json_exit_code == 0
+  must s.show_json_item_order == document_order
+  must s.show_json_inactive_claims == listed
+  must s.show_json_item_fields == id_kind_status_owner_priority_sources_assertions_span
+  must s.show_json_span_text == exact_lines_from_claim_header_to_closing_brace
+}
+
+policy show_unknown_claim_is_missing_input
+  owner cli_crew
+  priority P1
+  source show_unknown_claim_adr
+{
+  forall s : raki.ShowUnknownClaimRun
+  must s.show_unknown_claim_exit_code == 2
+  must s.show_unknown_claim_status == missing_input
+  must s.show_unknown_claim_diagnostic_kind == not_found
+  must s.show_unknown_claim_diagnostic_names_the_id == true
 }

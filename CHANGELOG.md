@@ -4,6 +4,11 @@ All notable changes to this project are recorded here.
 
 ## Unreleased
 
+- New command `raki show SPEC [--claim ID] [--format json|text]`: the id,
+  kind, status, owner, priority, sources, assertions and exact source text of
+  each claim of a spec, so that a tool does not have to scan the `.reqspec`
+  file. An unknown `--claim` is exit 2, status `missing_input`. The exit codes,
+  the envelope keys and its `status` values are unchanged.
 - `raki propose`, `raki approve` and `raki apply` refuse a spec, overlay spec
   or claims file that is not a regular file (a FIFO, a device, a directory):
   exit 2, status `missing_input`, without reading it. Before, `approve` and
