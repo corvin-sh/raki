@@ -57,7 +57,7 @@
 //!
 //! # Public entry point
 //!
-//! ```ignore
+//! ```no_run
 //! use std::path::Path;
 //! use hueraki_ingest::ingest_requirements_root;
 //!
@@ -1001,7 +1001,7 @@ impl DocType {
 /// Ingest a requirements root and produce an [`IngestReport`].
 ///
 /// `root` is the path to a requirements-repo checkout (e.g.
-/// `<requirements>`). Discovery is recursive under `root`.
+/// `../requirements`). Discovery is recursive under `root`.
 /// If `root/raki/alignment.toml` exists it is loaded into the owner
 /// directory and priority map; otherwise sensible defaults are used
 /// (`high|medium|low -> P1|P2|P3`, empty owner directory).
