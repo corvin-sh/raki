@@ -338,13 +338,14 @@ fn claim_unknown_format_marker_is_an_error_for_a_reqspec_file() {
     ws.write("fragment.reqspec", "policy cta_is_big\n  owner alice\n  priority P0\n  source note\n{\n  forall b : shop.Button\n  must b.size == \"big\"\n}\n");
     ws.write("store/store.txt", &format!("{MARKER}\n\n{RECORDS}"));
 
-    let spec_commands: [(&str, &[&str]); 8] = [
+    let spec_commands: [(&str, &[&str]); 9] = [
         ("check", &["check", "v2.reqspec", "--format", "json"]),
         (
             "conflicts",
             &["conflicts", "v2.reqspec", "--format", "json"],
         ),
         ("rank", &["rank", "v2.reqspec", "--format", "json"]),
+        ("show", &["show", "v2.reqspec", "--format", "json"]),
         (
             "lineage",
             &["lineage", "v2.reqspec", CLAIM_NODE, "--format", "json"],

@@ -1442,7 +1442,7 @@ fn claim_json_read_reports_version_holds_for_the_ten_spec_commands() {
     let fragment = tmp.path().join("empty.reqspec");
     let fragment = fragment.to_str().expect("utf8 path");
 
-    let calls: [(&str, Vec<&str>); 7] = [
+    let calls: [(&str, Vec<&str>); 8] = [
         ("check", vec!["check", spec]),
         ("conflicts", vec!["conflicts", spec]),
         ("propose", vec!["propose", spec, "--claims", fragment]),
@@ -1453,6 +1453,7 @@ fn claim_json_read_reports_version_holds_for_the_ten_spec_commands() {
         ),
         ("drift", vec!["drift", "--from", spec, "--to", next]),
         ("rank", vec!["rank", spec]),
+        ("show", vec!["show", spec]),
     ];
     for (command, args) in &calls {
         let mut args = args.clone();

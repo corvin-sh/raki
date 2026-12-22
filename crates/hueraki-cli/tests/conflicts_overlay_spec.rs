@@ -740,6 +740,7 @@ fn commands_that_read_one_spec_file_refuse_the_flag_and_do_not_read_the_variable
     let dir = TempDir::new();
     for args in [
         vec!["rank", "central.reqspec"],
+        vec!["show", "central.reqspec"],
         vec!["inbox", "central.reqspec", "fin@example.com"],
         vec![
             "lineage",

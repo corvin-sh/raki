@@ -63,6 +63,22 @@ pub struct ReqSpecDocument {
     /// The `enum` declarations, in the order written (ADR-0029). Empty for
     /// a spec with no `enum` line.
     pub enums: Vec<EnumDeclaration>,
+    /// The file lines of every claim, parallel to `claims` by position. A
+    /// claim id is no key: the parser accepts one name under two kinds
+    /// (`requirement x` and `api requirement x`), and both have the id
+    /// `claim_x`. Filled by [`parse_reqspec`]; empty for a document built
+    /// with [`ReqSpecDocument::new`] and the `push_*` methods.
+    pub claim_spans: Vec<ClaimSpan>,
+}
+
+/// The file lines of one claim, 1-based and inclusive: from its header line
+/// (`requirement <name>`, `soft policy <name>`, ...) to its closing `}`.
+/// Comments before the header are outside. A claim that the end of the file
+/// cuts off before its `}` ends at its last statement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClaimSpan {
+    pub line_start: usize,
+    pub line_end: usize,
 }
 
 /// The type of a term attribute (ADR-0029 section 1): one of the value
@@ -245,6 +261,7 @@ impl ReqSpecDocument {
             extends: None,
             terms: Vec::new(),
             enums: Vec::new(),
+            claim_spans: Vec::new(),
         }
     }
 
@@ -380,7 +397,8 @@ pub fn unknown_reqspec_format(input: &str) -> Option<SpecDiagnostic> {
 /// Parse a ReqSpec source file.
 ///
 /// The text may start with the format marker `reqspec 1`; a text without
-/// it is format 1 and parses to the same document. A marker with another
+/// it is format 1 and parses to the same document, but for `claim_spans`,
+/// which holds the lines of the file as it is. A marker with another
 /// version is refused with the one diagnostic of
 /// [`unknown_reqspec_format`].
 pub fn parse_reqspec(input: &str) -> Result<ReqSpecDocument, Vec<SpecDiagnostic>> {
@@ -479,6 +497,8 @@ struct Parser<'a> {
     /// two owners of one claim and stays legal.
     declared: BTreeMap<(DeclarationKind, String), usize>,
     claims: Vec<Claim>,
+    /// The file lines of each claim of `claims`, by position.
+    claim_spans: Vec<ClaimSpan>,
     objectives: Vec<Objective>,
     contributions: Vec<Contribution>,
     /// Non-fatal advisories collected during a successful parse (DEFER-TELEO-16).
@@ -573,6 +593,7 @@ impl<'a> Parser<'a> {
             sources: BTreeMap::new(),
             declared: BTreeMap::new(),
             claims: Vec::new(),
+            claim_spans: Vec::new(),
             objectives: Vec::new(),
             contributions: Vec::new(),
             warnings: Vec::new(),
@@ -691,6 +712,7 @@ impl<'a> Parser<'a> {
         document.extends = extends;
         document.terms = terms;
         document.enums = self.enums;
+        document.claim_spans = self.claim_spans;
         if let Err(err) = document.validate() {
             return Err(vec![SpecDiagnostic::new(1, err.to_string())]);
         }
@@ -1753,10 +1775,20 @@ impl<'a> Parser<'a> {
             }
         }
 
+        // The last line read is the closing `}`, or the last statement of
+        // the file when the claim has none.
+        let line_end = self.lines[self.idx - 1].0;
+
         self.note_enum_uses(&draft, &assertion_lines);
 
         match self.finish_claim(header_line, draft) {
-            Ok(claim) => self.claims.push(claim),
+            Ok(claim) => {
+                self.claims.push(claim);
+                self.claim_spans.push(ClaimSpan {
+                    line_start: header_line,
+                    line_end,
+                });
+            }
             Err(diag) => self.diagnostics.push(diag),
         }
     }
@@ -2703,6 +2735,30 @@ fn parse_binary_assertion(
         line_no,
         format!("could not parse assertion expression: {body}"),
     ))
+}
+
+/// Split what the parser stores in [`Assertion::condition`] into the
+/// modality of the assertion and the `forall` / `where` text of its block,
+/// lines joined with ` && ` (`None` for a block without such lines). The
+/// parser writes the modality of a non-`must` assertion as a
+/// `modality=<Name>` prefix of that text; no prefix means `must`.
+#[must_use]
+pub fn assertion_modality_and_scope(assertion: &Assertion) -> (Modality, Option<&str>) {
+    let Some(condition) = assertion.condition.as_deref() else {
+        return (Modality::Must, None);
+    };
+    for modality in [Modality::MustNot, Modality::Should, Modality::May] {
+        let Some(rest) = condition.strip_prefix(&format!("modality={modality:?}")) else {
+            continue;
+        };
+        if rest.is_empty() {
+            return (modality, None);
+        }
+        if let Some(scope) = rest.strip_prefix(" && ") {
+            return (modality, Some(scope));
+        }
+    }
+    (Modality::Must, Some(condition))
 }
 
 fn infer_profile(left: &str) -> Option<Profile> {
@@ -6717,6 +6773,70 @@ requirement plain
                 .collect();
             assert_eq!(conditions, vec![Some(expected)], "{line}");
         }
+    }
+
+    /// The modality and the block conditions come back out of the text the
+    /// parser stores for them, for every assertion keyword.
+    #[test]
+    fn assertion_modality_and_scope_undoes_the_stored_prefix() {
+        let scope = "forall b : design_ui.Button && where b.role == primary";
+        for (keyword, modality) in [
+            ("must", Modality::Must),
+            ("must_not", Modality::MustNot),
+            ("should", Modality::Should),
+            ("may", Modality::May),
+            ("post", Modality::Must),
+            ("pre", Modality::Must),
+            ("always", Modality::Must),
+        ] {
+            for (block, expected) in [
+                ("", None),
+                (
+                    "forall b : design_ui.Button\nwhere b.role == primary\n",
+                    Some(scope),
+                ),
+            ] {
+                let doc = parse_reqspec(&teleo_spec(&format!(
+                    "requirement r\nowner alice\npriority P1\nstatus proposed\n{{\n{block}{keyword} b.color == 1\n}}\n"
+                )))
+                .unwrap();
+                assert_eq!(
+                    assertion_modality_and_scope(&doc.claims[0].assertions[0]),
+                    (modality, expected),
+                    "{keyword}"
+                );
+            }
+        }
+    }
+
+    /// `claim_spans` has one range per claim, by position: comments, blank
+    /// lines and other declarations around a claim are outside, two claims
+    /// with one id have two ranges, and the lines are those of the file with
+    /// or without a format marker.
+    #[test]
+    fn claim_spans_are_the_file_lines_of_each_claim() {
+        let text = "module m\n\
+                    person al {\n  email = \"al@example.com\"\n}\n\
+                    priority P1 = 1\n\
+                    # before\n\
+                    requirement x\n  owner al\n  priority P1\n  status proposed\n\n{\n  # inside\n  must a.b == 1\n}\n\
+                    source s = pdf(\"a.pdf\") page 1\n\
+                    soft api requirement x\n  owner al\n  priority P1\n  status proposed\n{\n  must a.c == 1\n}\n";
+        let span = |line_start, line_end| ClaimSpan {
+            line_start,
+            line_end,
+        };
+        let doc = parse_reqspec(text).unwrap();
+        assert_eq!(doc.claims[0].id, doc.claims[1].id);
+        assert_eq!(doc.claim_spans, [span(7, 15), span(17, 23)]);
+
+        let marked = parse_reqspec(&format!("reqspec 1\n{text}")).unwrap();
+        assert_eq!(marked.claim_spans, [span(8, 16), span(18, 24)]);
+
+        // A claim the end of the file cuts off ends at its last statement.
+        let cut = text.strip_suffix("}\n").unwrap();
+        let doc = parse_reqspec(&format!("{cut}\n# after\n")).unwrap();
+        assert_eq!(doc.claim_spans, [span(7, 15), span(17, 22)]);
     }
 
     /// Back-compat proof: the representative pre-teleo SPEC parses with EMPTY
@@ -14154,11 +14274,19 @@ policy cta_is_red
         assert_eq!(plain.claims.len(), 1);
 
         // The same file with `reqspec 1` as its first line is the same
-        // document.
+        // document, whose claims stand one line further down in the file.
+        let one_line_down = |mut document: ReqSpecDocument| {
+            assert!(!document.claim_spans.is_empty());
+            for span in &mut document.claim_spans {
+                span.line_start += 1;
+                span.line_end += 1;
+            }
+            document
+        };
         let marked_text = format!("reqspec 1\n{FORMAT_MARKER_SPEC}");
         assert_eq!(reqspec_format_marker(&marked_text), Some((1, "1")));
         let marked = parse_reqspec(&marked_text).expect("a spec with `reqspec 1` parses");
-        assert_eq!(marked, plain);
+        assert_eq!(marked, one_line_down(plain));
         // That includes the assertion ids, which name a line: the line in
         // the file without its marker.
         assert_eq!(
@@ -14172,7 +14300,9 @@ policy cta_is_red
         assert_eq!(reqspec_format_marker(&commented), Some((3, "1")));
         assert_eq!(
             parse_reqspec(&commented).expect("parses"),
-            parse_reqspec(&format!("# shop spec\n\n{FORMAT_MARKER_SPEC}")).expect("parses")
+            one_line_down(
+                parse_reqspec(&format!("# shop spec\n\n{FORMAT_MARKER_SPEC}")).expect("parses")
+            )
         );
         let extending = parse_reqspec("reqspec 1\nextends \"shop\"\n").expect("extends parses");
         assert_eq!(extending.extends.as_deref(), Some("shop"));

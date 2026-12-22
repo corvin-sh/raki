@@ -1006,6 +1006,7 @@ fn spec_command_usage_error_is_an_envelope() {
             ],
         ),
         ("rank", &["rank", "--format", "json"]),
+        ("show", &["show", "--format", "json"]),
     ] {
         let v2 = run_in(&root, args);
         assert_eq!(v2.code, 2, "{command}: {}", v2.stderr);
@@ -1630,7 +1631,7 @@ fn claim_contract_report_names_are_stable_holds_for_the_ten_spec_commands() {
     let fragment_path = fragment.path().join("f.reqspec");
     let fragment_path = fragment_path.to_str().expect("utf8 path");
     // (command, arguments, status, exit code)
-    let cases: [(&str, Vec<&str>, &str, i32); 8] = [
+    let cases: [(&str, Vec<&str>, &str, i32); 9] = [
         ("check", vec!["check", spec], "ok", 0),
         ("conflicts", vec!["conflicts", spec], "conflicts", 1),
         (
@@ -1659,6 +1660,7 @@ fn claim_contract_report_names_are_stable_holds_for_the_ten_spec_commands() {
             1,
         ),
         ("rank", vec!["rank", spec], "ok", 0),
+        ("show", vec!["show", spec], "ok", 0),
     ];
     // The Debug names of the four enums whose values the envelope carries.
     let debug_names = [
@@ -1706,7 +1708,7 @@ fn claim_contract_report_names_are_stable_holds_for_the_ten_spec_commands() {
         }
         // `kind` (node, event, impact, conflict) and `relation` are
         // snake_case names.
-        // (`rank` prints the kebab-case claim kinds of the ReqSpec grammar.)
+        // (`rank` and `show` print the kebab-case claim kinds of the ReqSpec grammar.)
         let mut names = Vec::new();
         if matches!(*command, "lineage" | "drift") {
             values_of(&json, &["kind", "relation"], &mut names);
@@ -2022,7 +2024,7 @@ fn claim_contract_conflict_sides_pair_claim_with_owner_holds_for_the_six_command
 
     // No item of any of the eight spec commands has an `owners` key, and
     // the schema is the one schema.
-    let spec_commands: [(&str, Vec<&str>); 7] = [
+    let spec_commands: [(&str, Vec<&str>); 8] = [
         ("check", vec!["check", checkout]),
         ("conflicts", vec!["conflicts", checkout]),
         ("propose", vec!["propose", checkout, "--claims", blue]),
@@ -2033,6 +2035,7 @@ fn claim_contract_conflict_sides_pair_claim_with_owner_holds_for_the_six_command
         ),
         ("drift", vec!["drift", "--from", checkout, "--to", next]),
         ("rank", vec!["rank", checkout]),
+        ("show", vec!["show", checkout]),
     ];
     for (command, args) in &spec_commands {
         let run = run_in(&root, &with_format(args, "json"));
@@ -2889,6 +2892,7 @@ fn store_command_values_are_distinct() {
         "lineage",
         "drift",
         "rank",
+        "show",
     ] {
         assert!(!seen.iter().any(|c| c == spec_command), "{seen:?}");
     }

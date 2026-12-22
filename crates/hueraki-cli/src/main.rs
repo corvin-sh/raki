@@ -938,6 +938,11 @@ fn run() {
             refuse_overlay_spec_flag("rank", format, &remaining);
             rank(&remaining, format);
         }
+        Some("show") => {
+            let (format, rest) = take_spec_format("show", args.collect());
+            refuse_overlay_spec_flag("show", format, &rest);
+            show(rest, format);
+        }
         Some("conflicts") => {
             let args: Vec<String> = args.collect();
             refuse_help_flag("conflicts", &args);
@@ -4024,6 +4029,193 @@ fn print_rank(
             // 1-based rank; `{score}` uses the default f64 Display (so 2.0
             // prints as `2`), matching `desirability_weighted`'s f64 output.
             println!("  {}. {cid} score={score}", rank + 1);
+        }
+    }
+}
+
+/// `raki show <path> [--claim <id>]` (ADR-0032): the fields and the source
+/// text of every claim of a spec, or of the claims with one id, in document
+/// order and whatever their status.
+fn show(args: Vec<String>, format: SpecFormat) {
+    let usage_error = |message: String| -> ! {
+        eprintln!("raki show: {message}");
+        spec_fail("show", format, SpecStatus::UsageError, &[message]);
+    };
+    let mut wanted: Option<String> = None;
+    let mut positional: Vec<String> = Vec::new();
+    let mut iter = args.into_iter();
+    while let Some(arg) = iter.next() {
+        if arg == "--claim" {
+            if wanted.is_some() {
+                usage_error("--claim given more than once".to_owned());
+            }
+            match iter.next() {
+                Some(id) if !id.is_empty() && !id.starts_with('-') => wanted = Some(id),
+                _ => usage_error("--claim requires a value".to_owned()),
+            }
+        } else if arg.starts_with('-') {
+            usage_error(format!("unknown flag `{arg}`"));
+        } else {
+            positional.push(arg);
+        }
+    }
+    refuse_extra_argument("show", format, &positional, 1);
+    let (path, source, document) = read_document("show", positional.into_iter().next(), format);
+
+    // Claims and their line ranges are paired by position: two claims of
+    // different kinds can have one id.
+    let selected: Vec<(&hueraki_core::Claim, hueraki_spec::ClaimSpan)> = document
+        .claims
+        .iter()
+        .zip(document.claim_spans.iter().copied())
+        .filter(|(claim, _)| wanted.as_deref().is_none_or(|id| claim.id.as_str() == id))
+        .collect();
+    if let Some(id) = wanted.filter(|_| selected.is_empty()) {
+        let message = format!("unknown claim `{id}`: {path} declares no claim with that id");
+        eprintln!("raki show: {message}");
+        spec_fail("show", format, SpecStatus::MissingInput, &[message]);
+    }
+
+    let lines: Vec<&str> = source.split_inclusive('\n').collect();
+    if format == SpecFormat::Json {
+        let items: Vec<String> = selected
+            .iter()
+            .map(|(claim, span)| {
+                show_claim_json(&document, claim, &path, *span, span_text(&lines, *span))
+            })
+            .collect();
+        println!(
+            "{}",
+            render_spec_envelope(
+                "show",
+                SpecStatus::Ok,
+                &[("claims", items.len().to_string())],
+                &items,
+                &diagnostic_strings(&document.diagnostics),
+            )
+        );
+        return;
+    }
+    if selected.is_empty() {
+        println!("(none)");
+    }
+    for (index, (claim, span)) in selected.iter().enumerate() {
+        if index > 0 {
+            println!();
+        }
+        println!("{} {path}:{}-{}", claim.id, span.line_start, span.line_end);
+        println!("{}", span_text(&lines, *span));
+    }
+}
+
+/// The source text of `span`, byte for byte, without the newline that ends
+/// its last line. `lines` are the lines of the file with their newlines.
+fn span_text(lines: &[&str], span: hueraki_spec::ClaimSpan) -> String {
+    let mut text = lines[span.line_start - 1..span.line_end].concat();
+    if text.ends_with('\n') {
+        text.pop();
+        if text.ends_with('\r') {
+            text.pop();
+        }
+    }
+    text
+}
+
+/// One item of `raki show --format json`.
+fn show_claim_json(
+    document: &hueraki_spec::ReqSpecDocument,
+    claim: &hueraki_core::Claim,
+    path: &str,
+    span: hueraki_spec::ClaimSpan,
+    text: String,
+) -> String {
+    let sources: Vec<String> = claim
+        .source_spans
+        .iter()
+        .filter_map(|cited| {
+            let artifact = document
+                .artifacts
+                .iter()
+                .find(|artifact| artifact.id == cited.artifact_id)?;
+            let segment = document
+                .segments
+                .iter()
+                .find(|segment| segment.id == cited.segment_id)?;
+            let (line_start, line_end) = match &segment.locator {
+                hueraki_core::SourceLocator::Markdown {
+                    line_start,
+                    line_end,
+                    ..
+                } => (line_start.to_string(), line_end.to_string()),
+                _ => ("null".to_owned(), "null".to_owned()),
+            };
+            let id = artifact.id.as_str();
+            Some(json_object(&[
+                (
+                    "alias",
+                    json_string(id.strip_prefix("artifact_").unwrap_or(id)),
+                ),
+                ("path", json_string(&artifact.uri)),
+                ("line_start", line_start),
+                ("line_end", line_end),
+            ]))
+        })
+        .collect();
+    let assertions: Vec<String> = claim
+        .assertions
+        .iter()
+        .map(|assertion| {
+            let (modality, scope) = hueraki_spec::assertion_modality_and_scope(assertion);
+            json_object(&[
+                ("modality", json_string(modality.stable_name())),
+                ("subject", json_string(&assertion.property)),
+                ("operator", json_string(assertion.operator.stable_name())),
+                ("value", spec_value_json(&assertion.value)),
+                ("condition", json_opt_string(scope)),
+            ])
+        })
+        .collect();
+    json_object(&[
+        ("id", json_string(claim.id.as_str())),
+        ("kind", json_string(claim_kind_label(claim.kind))),
+        ("status", json_string(claim.status.stable_name())),
+        ("owner", json_string(&claim.owner.email)),
+        ("priority", json_string(claim.priority.label())),
+        ("sources", format!("[{}]", sources.join(","))),
+        ("assertions", format!("[{}]", assertions.join(","))),
+        (
+            "span",
+            json_object(&[
+                ("file", json_string(path)),
+                ("line_start", span.line_start.to_string()),
+                ("line_end", span.line_end.to_string()),
+                ("text", json_string(&text)),
+            ]),
+        ),
+    ])
+}
+
+/// The typed JSON value of a value of a spec. The parser reads the words
+/// `inf` and `nan` as numbers; JSON has no such number, so they are strings.
+fn spec_value_json(value: &hueraki_core::Value) -> String {
+    use hueraki_core::Value;
+    match value {
+        Value::Null => "null".to_owned(),
+        Value::Bool(value) => value.to_string(),
+        Value::Integer(value) => value.to_string(),
+        Value::Float(value) if value.is_finite() => json_number(*value),
+        Value::Float(value) => json_string(&value.to_string()),
+        Value::String(value) => json_string(value),
+        Value::List(values) => {
+            let values: Vec<String> = values.iter().map(spec_value_json).collect();
+            format!("[{}]", values.join(","))
+        }
+        Value::Map(values) => {
+            let fields: Vec<(&str, String)> = values
+                .iter()
+                .map(|(key, value)| (key.as_str(), spec_value_json(value)))
+                .collect();
+            json_object(&fields)
         }
     }
 }
@@ -12556,6 +12748,16 @@ fn parse_document(
     path: Option<String>,
     format: SpecFormat,
 ) -> hueraki_spec::ReqSpecDocument {
+    read_document(command, path, format).2
+}
+
+/// [`parse_document`] for a command that also needs the path and the text
+/// of the spec: `(path, text, document)`.
+fn read_document(
+    command: &str,
+    path: Option<String>,
+    format: SpecFormat,
+) -> (String, String, hueraki_spec::ReqSpecDocument) {
     let (path, source) = read_reqspec_path(command, path, format);
     match parse_spec(&source) {
         Ok(document) => {
@@ -12567,7 +12769,7 @@ fn parse_document(
             // failures. Distinct from `print_diagnostics`, which announces a
             // FATAL "invalid ReqSpec" on the Err path.
             print_advisories(&path, &document.diagnostics);
-            document
+            (path, source, document)
         }
         Err(diagnostics) => {
             let messages = diagnostic_strings(&diagnostics);
@@ -12793,7 +12995,7 @@ fn take_overlay_spec_flag(
     (overlay_spec, rest)
 }
 
-/// Issue #216: a spec command that reads one spec file (`rank`,
+/// Issue #216: a spec command that reads one spec file (`rank`, `show`,
 /// `lineage <path> <node>`, `inbox`, `drift --from A --to B`) refuses
 /// `--overlay-spec` wherever it stands, as [`refuse_extra_argument`] refuses
 /// a trailing argument, and never reads `$RAKI_OVERLAY_SPEC`: it must not
@@ -12809,7 +13011,7 @@ fn refuse_overlay_spec_flag(command: &str, format: SpecFormat, rest: &[String]) 
 // ---------------------------------------------------------------------------
 // Issue #51 — `--format json` on the spec commands (`check`,
 // `conflicts`, `inbox`, `lineage <path> <node>`,
-// `drift --from A --to B`, `rank`).
+// `drift --from A --to B`, `rank`, `show`).
 //
 // One envelope, `raki.spec-report.v1`, specified in
 // `docs/reference/cli.md` §"Spec-report JSON envelope". Text stays the
@@ -13290,7 +13492,7 @@ fn print_diagnostics(path: &str, diagnostics: Vec<hueraki_spec::SpecDiagnostic>)
 /// The commands of `raki`, one line each in the top-level help, in the
 /// order `raki help` lists them. `raki help <name>` prints the page of the
 /// command (see `command_help`).
-const HELP_INDEX: [(&str, &str); 21] = [
+const HELP_INDEX: [(&str, &str); 22] = [
     ("init", "create a starter ReqSpec project in a directory"),
     (
         "check",
@@ -13299,6 +13501,10 @@ const HELP_INDEX: [(&str, &str); 21] = [
     (
         "rank",
         "split claims into constraints and soft claims ranked by score",
+    ),
+    (
+        "show",
+        "print the fields and the text of the claims of a spec",
     ),
     (
         "conflicts",
@@ -13384,6 +13590,7 @@ fn command_help(topic: &str) -> Option<&'static str> {
         "init" => HELP_INIT,
         "check" => HELP_CHECK,
         "rank" => HELP_RANK,
+        "show" => HELP_SHOW,
         "conflicts" => HELP_CONFLICTS,
         "propose" => HELP_PROPOSE,
         "approve" => HELP_APPROVE,
@@ -13466,6 +13673,23 @@ scored), then an `optimized:` section ranks the soft claims by weighted
 score, highest first.
 Exit 0 on success; 2 for a usage error, a malformed fixture
 (`malformed_input`) or an unreadable one (`missing_input`).
+";
+
+const HELP_SHOW: &str = "usage: raki show <path> [--claim <id>] [--format json|text]
+
+Print every claim of <path> in document order, rejected, superseded and
+waived ones included. Text output has, per claim, a line
+`<claim id> <path>:<first line>-<last line>` and then the claim as it is
+written in the file, from its header to its closing `}`.
+  --claim <id>    only the claims with this id (`claim_<name>`, as
+                  `raki rank` prints it). Two claims of different kinds
+                  can share a name; then both are printed.
+  --format json   one JSON line; each item has the id, kind, status,
+                  owner, priority, sources (path and lines), the
+                  statements of the claim (`must`, `should`, ...) with
+                  typed values, and the span with the text
+Exit 0 on success; 1 for a spec that does not parse; 2 for a usage
+error, an unreadable spec or an unknown --claim (`missing_input`).
 ";
 
 const HELP_CONFLICTS: &str = "usage: raki conflicts <path> [--format json|text] [--explain]

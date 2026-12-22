@@ -729,8 +729,8 @@ module checkout
 - A file with the marker parses to the same document as the same file
   without the line. That includes the ids of assertions
   (`assertion_line_<n>`), which count the lines of the file without its
-  marker line, so adding the marker to a file changes no id. Diagnostics
-  name the lines of the file as it is.
+  marker line, so adding the marker to a file changes no id. Diagnostics and
+  the line ranges of `raki show` name the lines of the file as it is.
 - A marker with any other version (`reqspec 2`, `reqspec 1.0`, a bare
   `reqspec`) is an unknown format: every command that reads the file exits 2
   with status `malformed_input`, and the diagnostic names the file, the line

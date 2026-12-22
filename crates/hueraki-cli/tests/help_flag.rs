@@ -105,6 +105,7 @@ fn claim_contract_usage_error_is_a_raki_error_for_help_flag_of_spec_commands() {
         "extract-version",
         "check",
         "rank",
+        "show",
         "lineage",
     ];
     for command in commands {
@@ -123,10 +124,11 @@ fn claim_contract_usage_error_is_a_raki_error_for_help_flag_of_spec_commands() {
 }
 
 /// Every command of the top-level index, in its order.
-const COMMANDS: [&str; 21] = [
+const COMMANDS: [&str; 22] = [
     "init",
     "check",
     "rank",
+    "show",
     "conflicts",
     "propose",
     "approve",

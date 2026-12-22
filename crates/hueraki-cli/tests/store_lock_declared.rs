@@ -605,7 +605,7 @@ fn a_spec_command_prints_its_version_in_json_and_none_in_text() {
     write_file(tmp.path(), "empty.reqspec", "");
     let fragment = tmp.path().join("empty.reqspec");
     let fragment = fragment.to_str().expect("utf8 path");
-    let calls: [(&str, Vec<&str>); 7] = [
+    let calls: [(&str, Vec<&str>); 8] = [
         ("check", vec!["check", spec]),
         ("conflicts", vec!["conflicts", spec]),
         ("propose", vec!["propose", spec, "--claims", fragment]),
@@ -616,6 +616,7 @@ fn a_spec_command_prints_its_version_in_json_and_none_in_text() {
         ),
         ("drift", vec!["drift", "--from", spec, "--to", next]),
         ("rank", vec!["rank", spec]),
+        ("show", vec!["show", spec]),
     ];
     for (command, args) in &calls {
         let mut json_args = args.clone();

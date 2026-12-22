@@ -3,7 +3,7 @@ id: cli-reference
 title: "raki CLI reference"
 status: active
 created: 2026-06-22
-updated: 2026-12-13
+updated: 2026-12-23
 owner: "@hueraki-core-team"
 tags: [reference, cli, raki]
 ---
@@ -34,6 +34,7 @@ Extracted from the dispatch `match` of `fn run` at `crates/hueraki-cli/src/main.
 | `check REQSPEC-PATH [--format json\|text] [--strict-sources] [--public] [--require-intent] [--overlay DIR] [--overlay-spec FILE] [--require-approved --trust-rev REV]` | Parse and validate a `.reqspec` file and print the state of every `url(...)` source (`current`, `edited`, `unchecked` or `replaced`), read offline from the overlay; exit 0 on success, 1 on parse error, on an `edited` source and on an error of one of the three flags; with `--require-approved --trust-rev REV` also on a source line or an approval that no allowed signer vouches for (`unattested`, `tampered`) and on a changed signers file (`signers-tampered`); see [Intent states](#intent-states-raki-check) |
 | `check --coverage [--verbose] [--store DIR] [--format json\|table] [--strict] [--require-nonempty] [--spec REQSPEC-PATH [--claim ID]... [--all-claims] [--require-test]] [--upstream PATH] [--callers DIR]...` | coverage-check oracle over `.hueraki/store/` (L19-L20); flags in [`check --coverage` flags](#check---coverage-flags) |
 | `rank REQSPEC-PATH [--format json\|text]` or `rank --fixture FIXTURE-PATH [--format json\|text]` | Partition claims across the constraint wall; print `constraints:` + `optimized:` sections (L33-L44) |
+| `show REQSPEC-PATH [--claim CLAIM-ID] [--format json\|text]` | Print the fields and the source text of every claim, or of the claims with one id; exit 0 on success, 1 on parse error, 2 for an unknown `--claim` (`missing_input`); see [Claim fields and text](#claim-fields-and-text-raki-show) |
 | `conflicts REQSPEC-PATH [--format json\|text] [--explain] [--overlay-spec FILE]` | Do any claims contradict each other? Report all solver conflicts (L57): exit 0 for none, exit 1 for at least one conflict or when the solver could not decide (status `unknown`; the text is then `solver could not decide: N unsupported rule(s); run 'raki conflicts --explain'`, never `no conflicts`). `--explain`, in any position, adds to the text output the `status=`, `unsat_core=` and `diagnostic=` lines: the solver status (`Sat`, `Unsat` or `Unknown`), the conflicting rules (the unsat core, not guaranteed minimal) and each rule the solver could not model; it changes neither the exit code nor the JSON output, which always has these in `summary`. With an overlay spec (`--overlay-spec FILE`, else `$RAKI_OVERLAY_SPEC`) the claims of both files are solved as one spec; see [Two spec files](#two-spec-files---overlay-spec) |
 | `propose REQSPEC-PATH --claims FILE\|- [--max-priority LABEL] [--overlay-spec FILE] [--into public\|overlay] [--strict-names] [--format json\|text]` | Try before write (with an overlay spec, see [`propose` with an overlay spec](#propose-with-an-overlay-spec)): evaluate a candidate candidate (`-` = stdin) against the spec without writing anything; report candidate parse errors, introduced conflicts and their precedence outcome, and every candidate claim whose priority ranks above the cap; exit 0 clean, 1 parse error, introduced conflict or claim above the cap, 3 (`unknown`) when the spec without the candidate has solver status `Unknown` and the candidate could not be judged, 1 (`name_warnings`) with `--strict-names` when a candidate name reaches no claim of the spec (without the flag such a name is a stderr warning, see [Name check](#name-check-of-propose)), 2 (`refused`) when the candidate contains words held in the overlay, see [The quote overlay](#the-quote-overlay); `propose REQSPEC-PATH --cite-successors [--record]` offers the citation edits of `superseded-only` claims instead, see [Supersession](#supersession-supersedes) |
 | `propose REQSPEC-PATH --claims FILE\|- --record [--max-priority LABEL] [--overlay-spec FILE] [--into public\|overlay] [--store DIR] [--idempotency-key KEY] [--format json\|text]`, `approve --proposal PROPOSAL-ID --by WHO [--resolve CONFLICT-ID=CLAIM-ID]... [--allow-priority LABEL] [--store DIR] [--format json\|text]`, `apply --proposal PROPOSAL-ID (--token TOKEN \| --token-stdin) [--expect-hash V] [--store DIR] [--format json\|text]` | a spec write that goes through raki: store the checked candidate as a pending proposal, record who approved it (refused while an introduced conflict is open) and write the spec, only for an approved proposal with its single-use token and only while the spec has the version that was checked; `--token-stdin` reads the token from stdin so it is not in the process arguments; every JSON response names the allowed next commands in `next`; see [Proposals](#proposals) |
@@ -67,9 +68,9 @@ Extracted from the dispatch `match` of `fn run` at `crates/hueraki-cli/src/main.
 
 ## Spec-report JSON envelope (`raki.spec-report.v1`)
 
-The seven ReqSpec commands — `check`, `conflicts`,
+The eight ReqSpec commands — `check`, `conflicts`,
 `propose`, `inbox`, `lineage REQSPEC-PATH NODE-ID`, `drift --from A --to B`
-(two spec files) and `rank` — accept `--format json|text`. Text is the default.
+(two spec files), `rank` and `show` — accept `--format json|text`. Text is the default.
 With `--format json` the command prints **exactly one JSON object on one
 line** to stdout (newline-terminated) and nothing else. Everything text mode
 writes to stderr (parse advisories, error messages)
@@ -79,8 +80,8 @@ mode for the same input.
 Implementation: `render_spec_envelope`, `SpecStatus`, `SpecFormat`,
 `split_spec_format` and `spec_fail` in `crates/hueraki-cli/src/main.rs`;
 strings are escaped with the existing `json_escape_into`. Process tests:
-`crates/hueraki-cli/tests/format_json.rs`, and
-`crates/hueraki-cli/tests/propose.rs` for `propose`.
+`crates/hueraki-cli/tests/format_json.rs`,
+`crates/hueraki-cli/tests/propose.rs` for `propose` and `crates/hueraki-cli/tests/show.rs` for `show`.
 
 The eight store commands print the same envelope; see
 [Store commands with `--format json`](#store-commands-with---format-json).
@@ -126,7 +127,7 @@ everywhere else. The default is `table` for all of them except `inbox --root` (`
 
 ### The `--format` option
 
-This section is about the seven spec-report commands.
+This section is about the eight spec-report commands.
 
 
 - `--format json` selects the envelope; `--format text` is the same as giving
@@ -155,7 +156,7 @@ exit code is not a field: read the exit code of the process.
 | Field | JSON type | Meaning |
 |---|---|---|
 | `schema` | string | Always `"raki.spec-report.v1"`. |
-| `command` | string | The subcommand name: `check`, `conflicts`, `propose`, `inbox`, `lineage`, `drift` or `rank`. |
+| `command` | string | The subcommand name: `check`, `conflicts`, `propose`, `inbox`, `lineage`, `drift`, `rank` or `show`. |
 | `status` | string | One value of the closed set below. |
 | `summary` | object | Command-level scalars and lists; shape per command below, and as its last field the version of what the command read: `spec_hash` (see [Store lock and versions](#store-lock-and-versions)). `{}` for every error status. |
 | `items` | array of objects | The command's rows; shape per command below. `[]` for every error status. |
@@ -170,13 +171,13 @@ JSON arrays, never comma-joined strings.
 
 | `status` | Exit code | Commands | Meaning |
 |---|---|---|---|
-| `ok` | 0 | all | The command ran and found nothing that fails it. `rank` and `inbox` always report `ok` on a successful computation; `check` does unless a source is flagged or a source flag reports an error. For `propose`: the candidate parses and introduces no conflict, and the solver status of the base is not `Unknown`. |
+| `ok` | 0 | all | The command ran and found nothing that fails it. `rank`, `show` and `inbox` always report `ok` on a successful computation; `check` does unless a source is flagged or a source flag reports an error. For `propose`: the candidate parses and introduces no conflict, and the solver status of the base is not `Unknown`. |
 | `unknown` | 1 | `propose`, `conflicts` | Solver status `Unknown`: the solver could not decide. For `conflicts`: no conflict is listed. For `propose` (read-only form): the base, the spec without the candidate, has solver status `Unknown`, and the candidate introduces no conflict and no claim above the cap; see `propose` below. |
 | `conflicts` | 1 | `conflicts`, `propose` | At least one conflict. For `propose`: at least one conflict introduced by the candidate. |
 | `drift` | 1 | `drift --from A --to B`, `check` | At least one drift event. For `check`: a `url(...)` source is `edited` (its words changed or are gone at their origin). |
 | `not_found` | 1 | `lineage` | The node id is not in the lineage graph. |
 | `parse_error` | 1 | all | The ReqSpec has fatal parse diagnostics. For `propose`: the spec or the candidate has. |
-| `missing_input` | 2 | all | A file, directory, store, proposal or claim id that the call names is not there or cannot be opened: the ReqSpec, `--fixture` or `--claims` file. For `propose`, `approve` and `apply` also: a spec or claims file is not a regular file, or the claims text is over its cap (see [Input files](#input-files-of-propose-approve-and-apply)). For `drift --from A --to B` also: a pinned source could not be verified, or `--source-root` is not a directory. |
+| `missing_input` | 2 | all | A file, directory, store, proposal or claim id that the call names is not there or cannot be opened: the ReqSpec, `--fixture` or `--claims` file, or for `show` the `--claim` id. For `propose`, `approve` and `apply` also: a spec or claims file is not a regular file, or the claims text is over its cap (see [Input files](#input-files-of-propose-approve-and-apply)). For `drift --from A --to B` also: a pinned source could not be verified, or `--source-root` is not a directory. |
 | `malformed_input` | 2 | all | An input that raki must read to do the work does not parse: the `--fixture` file, the store, a proposal file, a drift input. For `check`: a record of the overlay does not parse. |
 | `usage_error` | 2 | all | The arguments are wrong: a required argument is missing, an argument is unknown, a flag has no value or is given twice. Printed only when `--format json` itself was valid. |
 | `io_error` | 2 | all | A read or a write failed for another reason. |
@@ -457,6 +458,9 @@ order, told apart by `tier`:
 |---|---|
 | `constraint` | `id` (string), `hardness` (string or null: `hard`, `soft`), `kind` (string or null: the claim kind label, e.g. `requirement`, `regulatory`) |
 | `optimized` | `id` (string), `rank` (number, 1-based), `score` (number or null; the weighted desirability) |
+
+**`show`** — `summary`: `claims` (number of items). `items`: one object per
+claim; see [Claim fields and text](#claim-fields-and-text-raki-show).
 
 ### Examples
 
@@ -1571,7 +1575,7 @@ raki --help   # exit 0
 
 ### The envelope
 
-The seven spec commands print the envelope
+The eight spec commands print the envelope
 `raki.spec-report.v1`, and so do the eight store commands listed under
 [Store commands with `--format json`](#store-commands-with---format-json).
 Key order is fixed as listed. All six fields are always present.
@@ -1579,7 +1583,7 @@ Key order is fixed as listed. All six fields are always present.
 | Field | JSON type | Meaning |
 |---|---|---|
 | `schema` | string | Always `"raki.spec-report.v1"`. |
-| `command` | string | The command: one of the seven spec command names, or one of the eight store command values. |
+| `command` | string | The command: one of the eight spec command names, or one of the eight store command values. |
 | `status` | string | One value of the command's closed set. For a spec command the set and its exit codes are those of [`status` values and exit codes](#status-values-and-exit-codes). |
 | `summary` | object | Per command, and as its last field the version of what the command read: `spec_hash` (see [Store lock and versions](#store-lock-and-versions)). `{}` for every error status. |
 | `items` | array of objects | Per command. `[]` for every error status. |
@@ -1686,7 +1690,7 @@ is in two sides. For `drift --from A --to B`, a claim both baselines declare has
 | `inbox` | `sides` after `kind` in the `type: conflict` items: one side per claim of the conflict. |
 | `drift --from A --to B` | One side per impacted claim (`impacts[].kind` = `claim`) whose owner the current baseline declares, or else the previous one (a removed claim). |
 
-`check`, `lineage` and `rank` have no such item.
+`check`, `lineage` and `rank` have no such item. An item of `show` is one claim, and its `owner` is the email of that claim's owner.
 Text output has no `sides`. For an
 escalated conflict the owners a decision is required from are the owners of
 its sides.
@@ -1755,8 +1759,8 @@ Details:
   (`--store`, `--spec`, `--upstream`, `--format`), `lineage --invariant|--file`,
   `lineage attach`, `lineage attach --remove`, `port`, `invariant promote`, `invariant list --candidates`,
   `invariant list`, `invariant add|defer|remove|rename` and `drift`,
-  `--claims` and `--max-priority` of `propose`, and
-  `--format` of the seven spec commands. Stderr reads
+  `--claims` and `--max-priority` of `propose`,
+  `--claim` of `show`, and `--format` of the eight spec commands. Stderr reads
   `FLAG given more than once`; nothing is read or written. `--claim` and
   `--callers` of `check --coverage` are repeatable.
 - **`--by`.** `lineage attach` and `invariant defer` accept what
@@ -1986,7 +1990,7 @@ the envelope `summary`. Text output carries none.
 
 | JSON read | Version |
 |---|---|
-| `check`, `conflicts`, `propose`, `inbox`, `lineage REQSPEC-PATH NODE-ID`, `rank` | `summary.spec_hash` |
+| `check`, `conflicts`, `propose`, `inbox`, `lineage REQSPEC-PATH NODE-ID`, `rank`, `show` | `summary.spec_hash` |
 | `drift --from A --to B` (two spec files) | `summary.previous_spec_hash` and `summary.spec_hash` (the current file) |
 | `invariant list`, `lineage --invariant`, `lineage --file` | `summary.store_hash` |
 | `port`, `invariant promote`, `lineage attach`, `lineage attach --remove` (status `ok`) | `summary.store_hash`: the store after the command |
@@ -2784,6 +2788,11 @@ in the envelope's `diagnostics` array even when stderr rejects the write.
   `--format` value or `--format=json`, which prints nothing on stdout
 - 2 = the spec or the candidate file could not be read or is not a regular file, or the candidate is over 8 MiB (status `missing_input`)
 
+**`raki show REQSPEC-PATH`** (`fn show` in `crates/hueraki-cli/src/main.rs`):
+- 0 = the claims are on stdout
+- 1 = the spec does not parse (`parse_error`)
+- 2 = missing path, an extra argument, an unknown flag, `--claim` without a value or given twice (`usage_error`); the spec cannot be read, or no claim has the `--claim` id (`missing_input`)
+
 **`raki ingest`** (`crates/hueraki-cli/src/main.rs#L1695-L1712` in `print_help`):
 - 0 = no diagnostics
 - 1 = diagnostics present
@@ -3100,7 +3109,7 @@ start with `extends` or that extends another module (exit 1) and one that
 cannot be read (exit 2) have the wording and the exit codes of `check`, and
 nothing is solved. `--overlay-spec` without a value or given twice is a
 usage error, exit 2. Without an overlay spec the command prints what
-it printed. `rank`, `lineage REQSPEC-PATH NODE-ID`, `inbox`
+it printed. `rank`, `show`, `lineage REQSPEC-PATH NODE-ID`, `inbox`
 and `drift --from A --to B` read one spec file: they refuse `--overlay-spec` with
 exit 2 and do not read the variable. The line number in an assertion label
 (`claim_x::assertion_line_N`) of an overlay claim counts the lines of the
@@ -3844,7 +3853,7 @@ raki check shop.reqspec --format json   # exit 0
 
 A declaration error, and an assertion that compares an enum-typed attribute
 with a value outside the enum, are parse errors like any other: `check`,
-`conflicts`, `rank` and `propose` print
+`conflicts`, `rank`, `show` and `propose` print
 `line M: <message>` on stderr and exit 1 with the status `parse_error`
 (an empty `summary`, the lines in `diagnostics`), and
 `raki check --coverage --spec` exits 2. The value error carries a
@@ -4010,3 +4019,75 @@ raki invariant list: failed to open store at s: store parse error: invariant par
 
 raki writes `seams.yaml` and does not read it; a reader of that file (for
 example an external hook) checks its marker by the same rule.
+
+## Claim fields and text: `raki show`
+
+`raki show REQSPEC-PATH [--claim CLAIM-ID] [--format json|text]` prints the
+claims of a spec with their fields and their source text, so that a tool does
+not have to scan the `.reqspec` file. The command is recorded in
+[ADR-0032](../adr/0032-show-prints-claim-fields-and-text.md).
+
+- Without `--claim` every claim is printed, in document order. Claims that are
+  `rejected`, `superseded` or `waived` are included: read `status`.
+- `--claim CLAIM-ID` keeps the claims with exactly that id, the
+  `claim_<name>` id that `rank` prints. The parser accepts one name under two
+  kinds (`requirement x` and `api requirement x`); then two items have the
+  same id, each with its own fields and `span`.
+- An id that no claim has is exit 2, status `missing_input`, with a
+  `not_found` diagnostic that names the id.
+- The command reads one spec file and refuses `--overlay-spec`.
+
+Text mode prints for each claim a line `CLAIM-ID FILE:FIRST-LAST` and then the
+text of the claim, with an empty line between two claims, and `(none)` for a
+spec without claims:
+
+```sh
+raki show docs/examples/checkout.reqspec --claim claim_checkout_red_center_cta   # exit 0
+```
+
+```text
+claim_checkout_red_center_cta docs/examples/checkout.reqspec:35-43
+requirement checkout_red_center_cta
+  owner alice
+  priority P1
+  source product_note
+{
+  subject checkout.primary_cta
+  must design_ui.color == design_ui.Color.red_600
+  must design_ui.position == design_ui.Position.center
+}
+```
+
+With `--format json`, `summary` has `claims` (number of items) and
+`spec_hash`. Each item has these keys, in this order:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id` | string | The claim id, `claim_<name>`. |
+| `kind` | string | The claim kind label, as in `rank`: `requirement`, `policy`, `regulatory`, `api-contract`, `data-lineage`, `code-contract` or `temporal-workflow`. |
+| `status` | string | `proposed`, `accepted`, `rejected`, `superseded` or `waived`. |
+| `owner` | string | Email of the owner. |
+| `priority` | string | `P0`, `P1`, `P2` or `P3`. |
+| `sources` | array of objects | The sources the claim cites, `[]` when it cites none. |
+| `sources[].alias` | string | The name of the `source` declaration. |
+| `sources[].path` | string | The path or URI as declared. |
+| `sources[].line_start`, `sources[].line_end` | number or null | The declared line range; `null` for a source without one (`pdf`, `openapi`, `url`, `code`). |
+| `assertions` | array of objects | One object per `must`, `must_not`, `should`, `may`, `post`, `pre` or `always` line, in document order. |
+| `assertions[].modality` | string | `must`, `must_not`, `should` or `may`. A `post`, `pre` or `always` line is `must`. |
+| `assertions[].subject` | string | The property the line is about, such as `design_ui.color`. For a `pre` or `always` line it is the word `pre` or `always`. |
+| `assertions[].operator` | string | `equals`, `not_equals`, `greater_than`, `greater_than_or_equal`, `less_than`, `less_than_or_equal`, `contains`, `derives_from`, `matches` (a `pre` line) or `always`. |
+| `assertions[].value` | number, boolean or string | The value with its type. For a `pre` or `always` line it is the rest of the line. `inf` and `nan`, which JSON cannot write as numbers, are the strings `"inf"` and `"NaN"`. |
+| `assertions[].condition` | string or null | The `forall` and `where` lines that limit the assertion, joined with ` && `; `null` when the claim has none. |
+| `span.file` | string | The spec path as given. |
+| `span.line_start`, `span.line_end` | number | 1-based and inclusive: the claim header line and its closing `}`. |
+| `span.text` | string | The exact source lines of that range, without the last line break. A comment before the header is not part of it. |
+
+The `subject` line of a claim is not a field of its own; it is in `span.text`.
+
+```sh
+raki show docs/examples/checkout.reqspec --claim claim_checkout_red_center_cta --format json   # exit 0
+```
+
+```json
+{"schema":"raki.spec-report.v1","command":"show","status":"ok","summary":{"claims":1,"spec_hash":"8212e4133fea8c36"},"items":[{"id":"claim_checkout_red_center_cta","kind":"requirement","status":"accepted","owner":"alice@example.com","priority":"P1","sources":[{"alias":"product_note","path":"docs/checkout.md","line_start":42,"line_end":49}],"assertions":[{"modality":"must","subject":"design_ui.color","operator":"equals","value":"design_ui.Color.red_600","condition":null},{"modality":"must","subject":"design_ui.position","operator":"equals","value":"design_ui.Position.center","condition":null}],"span":{"file":"docs/examples/checkout.reqspec","line_start":35,"line_end":43,"text":"requirement checkout_red_center_cta\n  owner alice\n  priority P1\n  source product_note\n{\n  subject checkout.primary_cta\n  must design_ui.color == design_ui.Color.red_600\n  must design_ui.position == design_ui.Position.center\n}"}}],"diagnostics":[]}
+```

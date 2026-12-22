@@ -720,6 +720,7 @@ fn cli_reference_examples_match_the_binary() {
         ("lineage", "ok", 0),
         ("drift", "drift", 1),
         ("rank", "ok", 0),
+        ("show", "ok", 0),
     ] {
         let run = envelope_run(&report, command, status).unwrap_or_else(|| {
             panic!("cli.md has no verbatim `{command}` example with status `{status}`")

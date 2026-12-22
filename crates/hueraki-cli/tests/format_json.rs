@@ -1,6 +1,7 @@
 //! Process tests for `--format json` on the spec commands (issue #51):
 //! `check`, `solve`, `conflicts`, `inbox`,
-//! `lineage <path> <node>`, `drift --from A --to B` and `rank`.
+//! `lineage <path> <node>`, `drift --from A --to B`, `rank` and
+//! `show`.
 //!
 //! Each test runs the compiled `raki` binary (`env!("CARGO_BIN_EXE_raki")`),
 //! parses stdout with the dependency-free JSON parser defined below, and
@@ -764,13 +765,14 @@ fn json_escapes_user_controlled_paths_in_error_envelopes() {
 
 /// `(command, args-before-the-path, args-after-the-path)` for the ReqSpec
 /// input mode of every command.
-const REQSPEC_FORMS: [(&str, &[&str]); 6] = [
+const REQSPEC_FORMS: [(&str, &[&str]); 7] = [
     ("check", &[]),
     ("conflicts", &[]),
     ("inbox", &["alice@example.com"]),
     ("lineage", &["claim:claim_checkout_red_center_cta"]),
     ("drift", &["__SAME__"]),
     ("rank", &[]),
+    ("show", &[]),
 ];
 
 fn form_args<'a>(command: &'a str, path: &'a str, trailing: &[&'a str]) -> Vec<&'a str> {
@@ -849,11 +851,12 @@ fn fixture_errors_yield_error_envelopes_with_exit_65_and_66() {
 #[test]
 fn missing_arguments_yield_usage_error_envelope_with_exit_64() {
     let path = example("checkout.reqspec");
-    let cases: [(&str, Vec<&str>); 4] = [
+    let cases: [(&str, Vec<&str>); 5] = [
         ("conflicts", vec!["conflicts"]),
         ("lineage", vec!["lineage", &path]),
         ("inbox", vec!["inbox", &path]),
         ("rank", vec!["rank"]),
+        ("show", vec!["show"]),
     ];
     for (command, args) in cases {
         let (out, json) = envelope(command, &args);
@@ -1107,7 +1110,7 @@ fn check_closure_keeps_its_own_json_shape() {
 }
 
 #[test]
-fn help_lists_the_format_option_on_all_six_commands() {
+fn help_lists_the_format_option_on_all_seven_commands() {
     for (topic, line) in [
         ("check", "check <path> [--format json|text]"),
         ("conflicts", "conflicts <path> [--format json|text]"),
@@ -1118,6 +1121,7 @@ fn help_lists_the_format_option_on_all_six_commands() {
             "drift --from <A> --to <B> [--source-root <dir>] [--require-pinned] [--format json|text]",
         ),
         ("rank", "rank <path> | --fixture <path> [--format json|text]"),
+        ("show", "show <path> [--claim <id>] [--format json|text]"),
     ] {
         let out = run(&["help", topic]);
         assert_eq!(out.code, 0);
