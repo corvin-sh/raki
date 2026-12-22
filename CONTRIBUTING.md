@@ -27,9 +27,9 @@ it is not merged.
 
 ## AI-assisted changes
 
-A commit made with help from an AI tool carries an `Assisted-by:` trailer
-naming the tool. It never includes a link to an AI session or transcript. A
-human signs off on the commit and takes responsibility for it.
+A commit made with help from an AI tool never includes a link to an AI
+session or transcript. A human signs off on the commit and takes
+responsibility for it.
 
 ## Single-file crates
 

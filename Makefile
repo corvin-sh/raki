@@ -86,7 +86,7 @@ help:
 	@echo "  plugin-test      Build raki, then run every plugin/tests/*.sh smoke script"
 	@echo "  raki-gate        Strict coverage of every claim of SPEC (raki.reqspec) against STORE, then the implemented-invariant ratchet"
 	@echo "  verify           ci, then doc-lint, then raki-gate, then the strict coverage with --require-test, then raki conflicts on SPEC,"
-	@echo "                   then the unclaimed-code check, then tools/export-public-selftest.sh (export of HEAD, leak guard, verify of the export)"
+	@echo "                   then the unclaimed-code check, then the self-tests of scripts/public-check.sh and scripts/raki-checkout.sh (where present), then tools/export-public-selftest.sh (export of HEAD, leak guard, verify of the export)"
 	@echo "  export-public COMMIT=... TARGET=... [NAMES=...] (default \$$HOME/.config/publish-guard/names.txt; missing = exit 2)"
 	@echo "                   Build the public export of COMMIT in the empty directory TARGET, run the leak guard and make verify there; never pushes"
 	@echo "  install          Install raki release binary for the current user (~/.cargo/bin)"
@@ -191,10 +191,13 @@ raki-gate: build
 # with --require-test: every claim of $(SPEC) also has a test span.
 # 4. `raki conflicts` on $(SPEC). 5. `sh tools/unclaimed-check.sh`: every
 # unclaimed public item is on the approved allow-list and no entry is stale.
-# 6. `sh tools/export-public-selftest.sh`: the public export of HEAD builds in
+# 6. The self-tests of scripts/public-check.sh and scripts/raki-checkout.sh,
+# passed over where those files do not exist (an export has no scripts/).
+# 7. `sh tools/export-public-selftest.sh`: the public export of HEAD builds in
 # a temporary directory, passes the leak guard and its own `make verify`, and
 # the guard fails on a planted home path and a planted private name. Inside
-# an export this step prints that it is skipped.
+# an export, or a clone of one (no .git, or no tools/export-denylist.txt), this
+# step prints that it is skipped.
 verify:
 	$(MAKE) ci
 	$(MAKE) doc-lint
@@ -202,6 +205,8 @@ verify:
 	$(RELEASE_BIN) check --coverage --strict --store $(STORE) --spec $(SPEC) --all-claims --require-test
 	$(RELEASE_BIN) conflicts $(SPEC)
 	sh tools/unclaimed-check.sh
+	@[ ! -f scripts/public-check.sh ] || bash scripts/public-check-selftest.sh scripts/public-check.sh
+	@[ ! -f scripts/raki-checkout.sh ] || bash scripts/raki-checkout-selftest.sh scripts/raki-checkout.sh
 	sh tools/export-public-selftest.sh
 
 # Build the public export (tools/export-public.sh): `git archive` of COMMIT
