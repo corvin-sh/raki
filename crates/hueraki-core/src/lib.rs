@@ -1457,9 +1457,9 @@ impl Contribution {
 /// Return the active contribution edges for a claim as `(objective, force)`
 /// pairs, in the order they appear in `contributions`.
 ///
-/// This is the explanation primitive behind the planned `raki why` command
-/// (Wave 2): it lets a caller render *which* objectives a claim currently
-/// touches and *how*, without re-deriving guard activity.
+/// An edge whose guard is inactive under `statuses` is left out.
+/// [`resolve_conflict_weighted`] uses the result to compare the active
+/// objectives of two claims before it lets the greater contribution win.
 pub fn explain(
     claim: &ClaimId,
     statuses: &BTreeMap<ClaimId, ClaimStatus>,

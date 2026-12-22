@@ -5417,21 +5417,21 @@ fn drift_snapshot(
 // ---------------------------------------------------------------------------
 // Issue #125 / ADR-0016 §7 — idempotency keys of the write commands.
 //
-// `task start`, `task finish`, `propose --record`, `approve` and `apply`
-// accept `--idempotency-key K`. A call that created a create-once record
-// (a task, a proposal, an approval, an applied spec, a done record) records
-// its key in `idempotency/<sha256 of K>.key` of the store directory, in the
-// locked section of that write. The same key with the same command and
-// arguments is then a replay: nothing is written and the stored response is
-// printed again. The same key with anything else is refused. `store.txt` is
-// never written for a key, and the key as given is never part of a path.
+// `propose --record`, `approve` and `apply` accept `--idempotency-key K`.
+// A call that created a create-once record (a proposal, an approval or an
+// applied spec) records its key in `idempotency/<sha256 of K>.key` of the
+// store directory, in the locked section of that write. The same key with
+// the same command and arguments is then a replay: nothing is written and
+// the stored response is printed again. The same key with anything else is
+// refused. `store.txt` is never written for a key, and the key as given is
+// never part of a path.
 //
-// Issue #140: `task start` and `propose --record` draw a new id, so they
-// write the record before the task or the proposal, as a pending record
-// ([`WriteKey::pend`]), and finalise it after the write
-// ([`WriteKey::record`]). A retry that finds a pending record whose task or
-// proposal exists is a replay; a pending record whose task or proposal does
-// not exist counts as absent.
+// Issue #140: `propose --record` draws a new id, so it writes the record
+// before the proposal, as a pending record ([`WriteKey::pend`]), and
+// finalises it after the write ([`WriteKey::record`]). A retry that finds a
+// pending record whose proposal exists is a replay; a pending record whose
+// proposal does not exist counts as absent.
+// `approve` and `apply` write no pending record.
 // ---------------------------------------------------------------------------
 
 /// `schema` of an idempotency record.
@@ -5493,10 +5493,10 @@ fn idempotency_request_digest(command: &str, args: &[String], extra: Option<&[u8
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct IdempotencyRecord {
     key_sha256: String,
-    /// `task-start`, `task-finish`, `propose`, `approve` or `apply`.
+    /// `propose`, `approve` or `apply`.
     command: String,
     request_sha256: String,
-    /// The task id or the proposal id of the call.
+    /// The proposal id of the call.
     handle: String,
     status: String,
     exit: i32,
@@ -5505,8 +5505,8 @@ struct IdempotencyRecord {
     /// The JSON response of the call, on one line. For `approve` its
     /// `token` is `null`: a token is never stored (ADR-0015 §3).
     response: String,
-    /// True for the record `task start` and `propose --record` create
-    /// before their write (`state: pending`). It holds the drawn id and the
+    /// True for the record `propose --record` creates
+    /// before its write (`state: pending`). It holds the drawn id and the
     /// whole answer of the call, and is finalised after the write.
     pending: bool,
 }
@@ -5619,7 +5619,7 @@ enum IdempotencyLookup {
     /// never made names it: the call runs.
     Fresh,
     /// The same call recorded the key, as a finished record or as a pending
-    /// one whose task or proposal exists: the call is a replay.
+    /// one whose proposal exists: the call is a replay.
     Replay(IdempotencyRecord),
     /// Another call recorded the key. The value says which.
     Reused(String),
@@ -5635,7 +5635,7 @@ struct WriteKey {
     /// `idempotency/<key_sha256>.key` of the store directory. Only the
     /// digest of the key names the file.
     file: PathBuf,
-    /// The store directory: where the task or the proposal a pending
+    /// The store directory: where the proposal a pending
     /// record names is looked for.
     store_dir: PathBuf,
 }
@@ -5686,7 +5686,7 @@ impl WriteKey {
     /// True when the write `record` stands for was made (ADR-0016 §7). A
     /// record without a `state` line is written after its write. A pending
     /// record is written before it: its write was made exactly when the
-    /// task record or the proposal record of its handle exists.
+    /// proposal record of its handle exists.
     fn write_was_made(&self, record: &IdempotencyRecord) -> bool {
         if !record.pending {
             return true;
@@ -5757,7 +5757,7 @@ impl WriteKey {
     }
 
     /// Create the pending record of a call that drew the id `answer.handle`
-    /// and is about to write its task or proposal (ADR-0016 §7). The caller
+    /// and is about to write its proposal (ADR-0016 §7). The caller
     /// holds `store.lock` and has looked the key up. A pending record is
     /// replaced: it is the one of an earlier id of this run, or one whose
     /// write was never made. A record without a `state` line stands for a
@@ -5781,7 +5781,7 @@ impl WriteKey {
     /// Remove the pending record of a write that was not made, so that the
     /// key is as it was before the call. A record without a `state` line is
     /// left alone. A pending record that cannot be removed names an id with
-    /// no task or proposal and counts as absent.
+    /// no proposal and counts as absent.
     fn drop_pending(&self) {
         if matches!(self.pending_on_disk(), Ok(Some(_))) {
             let _ = std::fs::remove_file(&self.file);
@@ -5816,7 +5816,7 @@ impl WriteKey {
 }
 
 /// What a keyed write answers, as its key record holds it (ADR-0016 §7):
-/// the task id or proposal id, the status, the exit code, `next` and the
+/// the proposal id, the status, the exit code, `next` and the
 /// JSON response on one line.
 struct KeyedAnswer<'a> {
     handle: &'a str,
@@ -5849,10 +5849,10 @@ fn print_replay(record: &IdempotencyRecord, name: &str, json: bool) -> ! {
     process_exit(record.exit);
 }
 
-/// The key check of `task start` and `propose --record` that comes before
+/// The key check of `propose --record` that comes before
 /// the spec is read, the checker runs or an id is drawn (ADR-0016 §7): a
 /// call whose key is recorded for it, as a finished or as a pending record
-/// whose task or proposal exists, is answered from the record alone and
+/// whose proposal exists, is answered from the record alone and
 /// ends here. `lock` takes `store.lock`; it is called only when the key has
 /// a file, and the lock is released again when the call is no replay, so
 /// the inputs of a first call are still read with no lock held. A key of
@@ -5871,7 +5871,7 @@ fn replay_before_inputs(key: Option<&WriteKey>, name: &str, json: bool, lock: im
     release_locks();
 }
 
-/// Create the pending key record of `task start` or `propose --record`
+/// Create the pending key record of `propose --record`
 /// before its first file is written (ADR-0016 §7). `Err` is the message of
 /// the `io_error` the call ends with: nothing was written for it.
 fn pend_key(key: Option<&WriteKey>, answer: &KeyedAnswer) -> Result<(), String> {
@@ -5887,7 +5887,7 @@ fn pend_key(key: Option<&WriteKey>, answer: &KeyedAnswer) -> Result<(), String> 
 }
 
 /// Record the key of the call that just made its write, before the lock is
-/// released (ADR-0016 §7); for `task start` and `propose --record` this
+/// released (ADR-0016 §7); for `propose --record` this
 /// finalises the pending record. `Err` is the message of the `io_error` the
 /// call ends with: `written` names the write that was made and is not
 /// undone.
@@ -5904,7 +5904,7 @@ fn record_key(key: Option<&WriteKey>, answer: &KeyedAnswer, written: &str) -> Re
 }
 
 /// The key check of a write call (ADR-0016 §7), made after the lock is taken
-/// and before the state of the task or proposal is looked at. A replay ends
+/// and before the state of the proposal is looked at. A replay ends
 /// the process here: nothing is written, the stored response is printed
 /// again and the exit code is the recorded one. `Err` is the refusal of a
 /// key that another call recorded, or of a record that cannot be used: the
@@ -20369,7 +20369,7 @@ fn store_hygiene_problems(
 fn check_closure_impl(args: &[String]) -> i32 {
     let mut verbose = false;
     let mut store_dir: Option<String> = None;
-    let mut saw_closure_flag = false;
+    let mut saw_coverage_flag = false;
     let mut format = ClosureFormat::Table;
     let mut upstream_flag: Option<String> = None;
     let mut strict = false;
@@ -20392,7 +20392,7 @@ fn check_closure_impl(args: &[String]) -> i32 {
     let mut iter = args.iter();
     while let Some(flag) = iter.next() {
         match flag.as_str() {
-            "--coverage" => saw_closure_flag = true,
+            "--coverage" => saw_coverage_flag = true,
             "--callers" => match iter.next() {
                 Some(v) => caller_dirs.push(v.clone()),
                 None => {
@@ -20471,7 +20471,7 @@ fn check_closure_impl(args: &[String]) -> i32 {
             }
         }
     }
-    if !saw_closure_flag {
+    if !saw_coverage_flag {
         eprintln!(
             "raki check: only --coverage is supported in flag-mode (got flags but not --coverage)"
         );
@@ -20690,8 +20690,8 @@ fn check_closure_impl(args: &[String]) -> i32 {
             );
         }
         // ADR-0030 (V4-006, V4-007): orphan invariants and untagged `tests/`
-        // spans. Only `--strict --all-claims`; never `--claim ID` alone nor
-        // `task finish`, so one unrelated record cannot fail those gates.
+        // spans. Only `--strict --all-claims`; never `--claim ID` alone,
+        // so one unrelated record cannot fail the gate of a single claim.
         if strict && all_claims {
             let problems = store_hygiene_problems(&store, &document);
             for line in &problems {
@@ -32333,13 +32333,13 @@ def check():
         let key = "a".repeat(64);
         let request = "b".repeat(64);
         let nine = format!(
-            "schema: raki.idempotency.v1\nkey-sha256: {key}\ncommand: task-start\n\
-             request-sha256: {request}\nhandle: task-0123456789abcdef\nstatus: started\n\
-             exit: 0\nnext: task finish\nresponse: {{\"status\":\"started\",\"next\":[\"task finish\"]}}\n"
+            "schema: raki.idempotency.v1\nkey-sha256: {key}\ncommand: propose\n\
+             request-sha256: {request}\nhandle: prop-0123456789abcdef0123456789abcdef\nstatus: ok\n\
+             exit: 0\nnext: approve\nresponse: {{\"status\":\"ok\",\"next\":[\"approve\"]}}\n"
         );
         let record = IdempotencyRecord::parse(&nine, &key).expect("the nine-line form");
         assert!(!record.pending);
-        assert_eq!(record.handle, "task-0123456789abcdef");
+        assert_eq!(record.handle, "prop-0123456789abcdef0123456789abcdef");
         assert_eq!(record.exit, 0);
         assert_eq!(record.render(), nine, "a finished record has no state line");
 
