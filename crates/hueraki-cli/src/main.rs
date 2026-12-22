@@ -5675,7 +5675,7 @@ impl WriteKey {
     /// The text of the key file: `None` when there is none, which is also
     /// the case when the store has no directory of key records.
     fn read(&self) -> std::io::Result<Option<String>> {
-        match std::fs::read_to_string(&self.file) {
+        match read_regular_text(&self.file) {
             Ok(text) => Ok(Some(text)),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(_) if !self.file.parent().is_some_and(Path::is_dir) => Ok(None),
@@ -6991,14 +6991,71 @@ fn fragment_label(fragment_arg: &str) -> String {
     }
 }
 
+/// The most bytes of claims text `raki propose` accepts, from a file or
+/// from standard input: 8 MiB.
+const CLAIMS_TEXT_CAP: u64 = 8 * 1024 * 1024;
+
+/// Open a file the proposal commands (`propose`, `approve`, `apply`) read,
+/// a key record or an overlay text included. It must be a regular file once
+/// symlinks are followed. The path is checked before it is opened, because
+/// opening a FIFO waits for a writer; the opened file is checked again, in
+/// case the path was replaced in between.
+fn open_regular_file(path: &Path) -> std::io::Result<std::fs::File> {
+    let require_regular = |meta: std::fs::Metadata| {
+        if meta.is_file() {
+            Ok(())
+        } else {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "not a regular file",
+            ))
+        }
+    };
+    require_regular(std::fs::metadata(path)?)?;
+    let file = std::fs::File::open(path)?;
+    require_regular(file.metadata()?)?;
+    Ok(file)
+}
+
+/// The bytes of a regular file, see [`open_regular_file`].
+fn read_regular_file(path: &Path) -> std::io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(&mut open_regular_file(path)?, &mut bytes)?;
+    Ok(bytes)
+}
+
+/// The text of a regular file, see [`open_regular_file`].
+fn read_regular_text(path: &Path) -> std::io::Result<String> {
+    std::io::read_to_string(open_regular_file(path)?)
+}
+
+/// Read claims text of at most [`CLAIMS_TEXT_CAP`] bytes. One byte more is
+/// read, to tell a text of exactly the cap from a longer one, which is an
+/// error and never a shortened text. The length is checked before the
+/// encoding: the read may stop inside a character.
+fn read_claims_text(input: impl std::io::Read) -> std::io::Result<String> {
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(
+        &mut std::io::Read::take(input, CLAIMS_TEXT_CAP + 1),
+        &mut bytes,
+    )?;
+    if bytes.len() as u64 > CLAIMS_TEXT_CAP {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("the claims text is longer than {CLAIMS_TEXT_CAP} bytes"),
+        ));
+    }
+    std::io::read_to_string(bytes.as_slice())
+}
+
 /// Read the fragment of `raki propose`: standard input for `-`, else the
-/// file. Returns its label with what was read.
+/// file, which must be a regular one. Both are capped, see
+/// [`read_claims_text`]. Returns its label with what was read.
 fn read_fragment(fragment_arg: &str) -> (String, std::io::Result<String>) {
     let read = if fragment_arg == "-" {
-        let mut text = String::new();
-        std::io::Read::read_to_string(&mut std::io::stdin(), &mut text).map(|_| text)
+        read_claims_text(std::io::stdin().lock())
     } else {
-        std::fs::read_to_string(fragment_arg)
+        open_regular_file(Path::new(fragment_arg)).and_then(read_claims_text)
     };
     (fragment_label(fragment_arg), read)
 }
@@ -7055,7 +7112,7 @@ fn propose_check(
     // read so `store.lock` is never held while reading `<spec>`.
     let spec_read = match spec_read {
         Some(read) => read,
-        None => std::fs::read_to_string(&spec_path),
+        None => read_regular_text(Path::new(&spec_path)),
     };
     let spec_source = match spec_read {
         Ok(source) => source,
@@ -7101,12 +7158,14 @@ fn propose_check(
     let mut layered: Option<(CheckInput, String)> = None;
     let mut base = base;
     if let Some(overlay_path) = overlay_spec {
+        let overlay_read =
+            overlay_read.unwrap_or_else(|| read_regular_text(Path::new(&overlay_path)));
         let (input, overlay_source) = layered_input(
             "propose",
             spec_path.clone(),
             &spec_source,
             overlay_path.clone(),
-            overlay_read,
+            Some(overlay_read),
         )
         .map_err(|failure| ProposeFailure::new(failure.status, failure.messages))?;
         let before = input.overlay.as_ref().map_or(0, |(_, before)| *before);
@@ -8597,7 +8656,7 @@ impl ProposalCall {
         files: &ProposalFiles,
         id: &ProposalId,
     ) -> (ProposalRecord, Option<RecordedOverlay>, bool) {
-        let text = match std::fs::read_to_string(&files.record) {
+        let text = match read_regular_text(&files.record) {
             Ok(text) => text,
             Err(err) => self.fail(
                 SpecStatus::IoError,
@@ -8627,7 +8686,7 @@ impl ProposalCall {
     /// spec that changed: nothing is written and the proposal is not
     /// consumed.
     fn read_unchanged_overlay(&mut self, overlay: &RecordedOverlay, path: &Path) -> Vec<u8> {
-        let bytes = match std::fs::read(path) {
+        let bytes = match read_regular_file(path) {
             Ok(bytes) => bytes,
             Err(err) => self.fail(
                 SpecStatus::MissingInput,
@@ -8707,7 +8766,7 @@ impl ProposalCall {
     }
 
     fn read_unchanged_spec_at(&mut self, record: &ProposalRecord, path: &Path) -> Vec<u8> {
-        let bytes = match std::fs::read(path) {
+        let bytes = match read_regular_file(path) {
             Ok(bytes) => bytes,
             Err(err) => self.fail(
                 SpecStatus::MissingInput,
@@ -8993,7 +9052,7 @@ fn propose_record(args: &[String]) -> ! {
         ),
     };
     // ADR-0015 §4 & ADR-0016 §7: read and buffer the fragment and spec before
-    // taking `store.lock`, so a slow or held-open stdin or FIFO never blocks
+    // taking `store.lock`, so a slow or held-open stdin never blocks
     // other writers; hand the buffered results once to the checker and the
     // fragment to the idempotency digest.
     let fragment_read = read_fragment(&fragment_arg).1;
@@ -9012,9 +9071,12 @@ fn propose_record(args: &[String]) -> ! {
         });
     }
     let mut id = random_id(&mut call);
-    let spec_read = std::fs::read_to_string(&spec);
+    let spec_read = read_regular_text(Path::new(&spec));
     // The overlay spec is read before the lock as well.
-    layer.overlay_read = layer.overlay_spec.as_deref().map(std::fs::read_to_string);
+    layer.overlay_read = layer
+        .overlay_spec
+        .as_deref()
+        .map(|path| read_regular_text(Path::new(path)));
     call.lock(&store_dir, RETRY);
     // A fragment that cannot be read has no digest to compare: the checker
     // reports it below and nothing is stored.
@@ -9702,7 +9764,7 @@ fn apply(args: &[String]) -> ! {
         ProposalState::Approved => {}
     }
     let (record, routed, rewrite) = call.read_stored_form(&files, &id);
-    let approval = match std::fs::read_to_string(&files.approval) {
+    let approval = match read_regular_text(&files.approval) {
         Ok(text) => ApprovalRecord::parse(&text, &id),
         Err(err) => call.fail(
             SpecStatus::IoError,
@@ -9768,7 +9830,7 @@ fn apply(args: &[String]) -> ! {
     let malformed = |call: &mut ProposalCall, message: String| -> ! {
         call.fail(SpecStatus::MalformedInput, &[NEXT_PROPOSE], &message)
     };
-    let fragment = match std::fs::read(&files.fragment) {
+    let fragment = match read_regular_file(&files.fragment) {
         Ok(bytes) => bytes,
         Err(err) => malformed(
             &mut call,
@@ -10989,7 +11051,7 @@ fn propose_cite_successors(args: &[String]) -> i32 {
             "--into overlay needs an overlay spec: give --overlay-spec <file> or set ${OVERLAY_SPEC_ENV}"
         ));
     }
-    let public = match std::fs::read_to_string(&spec) {
+    let public = match read_regular_text(Path::new(&spec)) {
         Ok(text) => text,
         Err(err) => {
             eprintln!("{CITE_COMMAND}: failed to read {spec}: {err}");
@@ -11007,10 +11069,13 @@ fn propose_cite_successors(args: &[String]) -> i32 {
             },
             None,
         ),
-        Some(path) => match layered_input("propose", spec.clone(), &public, path.clone(), None) {
-            Ok((input, text)) => (input, Some((path, text))),
-            Err(failure) => return failure.status.exit_code(),
-        },
+        Some(path) => {
+            let read = read_regular_text(Path::new(&path));
+            match layered_input("propose", spec.clone(), &public, path.clone(), Some(read)) {
+                Ok((input, text)) => (input, Some((path, text))),
+                Err(failure) => return failure.status.exit_code(),
+            }
+        }
     };
     let document = match input.parse_layered(None) {
         Ok(document) => document,
@@ -12454,7 +12519,7 @@ fn overlay_words_refusal(fragment: &str) -> Option<String> {
                 continue;
             };
             let path = overlay.join(dir).join(&name);
-            let Ok(text) = std::fs::read_to_string(&path) else {
+            let Ok(text) = read_regular_text(&path) else {
                 return Some(format!(
                     "the overlay cannot be checked: cannot read {}",
                     path.display()
@@ -12471,7 +12536,7 @@ fn overlay_words_refusal(fragment: &str) -> Option<String> {
             }
             let id = stem.split('.').next().unwrap_or(stem);
             let meta = overlay.join("snap").join(format!("{id}.meta"));
-            let named = std::fs::read_to_string(&meta)
+            let named = read_regular_text(&meta)
                 .ok()
                 .and_then(|text| SnapRecord::parse(id, &text))
                 .map_or_else(

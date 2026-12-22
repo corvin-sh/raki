@@ -176,7 +176,7 @@ JSON arrays, never comma-joined strings.
 | `drift` | 1 | `drift --from A --to B`, `check` | At least one drift event. For `check`: a `url(...)` source is `edited` (its words changed or are gone at their origin). |
 | `not_found` | 1 | `lineage` | The node id is not in the lineage graph. |
 | `parse_error` | 1 | all | The ReqSpec has fatal parse diagnostics. For `propose`: the spec or the candidate has. |
-| `missing_input` | 2 | all | A file, directory, store, proposal or claim id that the call names is not there or cannot be opened: the ReqSpec, `--fixture` or `--claims` file. For `drift --from A --to B` also: a pinned source could not be verified, or `--source-root` is not a directory. |
+| `missing_input` | 2 | all | A file, directory, store, proposal or claim id that the call names is not there or cannot be opened: the ReqSpec, `--fixture` or `--claims` file. For `propose`, `approve` and `apply` also: a spec or claims file is not a regular file, or the claims text is over its cap (see [Input files](#input-files-of-propose-approve-and-apply)). For `drift --from A --to B` also: a pinned source could not be verified, or `--source-root` is not a directory. |
 | `malformed_input` | 2 | all | An input that raki must read to do the work does not parse: the `--fixture` file, the store, a proposal file, a drift input. For `check`: a record of the overlay does not parse. |
 | `usage_error` | 2 | all | The arguments are wrong: a required argument is missing, an argument is unknown, a flag has no value or is given twice. Printed only when `--format json` itself was valid. |
 | `io_error` | 2 | all | A read or a write failed for another reason. |
@@ -2205,7 +2205,7 @@ raki apply   --proposal PROPOSAL-ID (--token TOKEN | --token-stdin) [--expect-ha
 | Flag | Meaning |
 |---|---|
 | `--record` | `propose`: store the result as a pending proposal. Without it `propose` is the read-only command and writes nothing; its stdout, stderr and exit code are unchanged, and `--store` is an unknown argument. |
-| `--claims FILE\|-` | `propose`: the candidate, `-` for stdin. |
+| `--claims FILE\|-` | `propose`: the candidate, `-` for stdin: a regular file, at most 8 MiB, see [Input files](#input-files-of-propose-approve-and-apply). |
 | `--proposal PROPOSAL-ID` | `approve`, `apply`: the proposal. Required. |
 | `--by WHO` | `approve`: who approves. Required: the alias of a `person` of the spec, or an email address. For a declared person the record holds the alias; a value that names no declared person is recorded as given, with a `warning:` line. See [Approver identity](#approver-identity---by-the-alias-and-verified). |
 | `--resolve CONFLICT-ID=CLAIM-ID` | `approve`: for an open conflict of the proposal, the claim of that conflict that the approver lets win. Repeatable, once per conflict. |
@@ -2387,7 +2387,7 @@ nothing on stdout and ends stderr with a `next:` line.
 | 1 | `conflicts`, `priority_above_cap`, `parse_error` | `propose --record`: a proposal with conflicts, or with a claim above the priority cap, was stored; the spec or the candidate does not parse (nothing stored). |
 | 2 | `usage_error` | `propose --record`: a usage error. `approve`, `apply`: a missing or unknown flag, a flag without its value or given twice, a malformed proposal id, a `--resolve` that does not name an open conflict of the proposal and a claim of it. `apply`: neither `--token` nor `--token-stdin`, both, or a stdin for `--token-stdin` that is empty, too long, not UTF-8 or more than one line. |
 | 2 | `not_permitted` | The call was understood and the state of the proposal does not permit it. `approve`: an introduced conflict is open; a claim is above the priority cap; the proposal is approved or applied. `apply`: the proposal is pending or applied; the token is not the token of its approval. Any of the three: the idempotency key is recorded for another call. The message says which. |
-| 2 | `missing_input` | The store holds no proposal with that id. The spec or the candidate cannot be read. |
+| 2 | `missing_input` | The store holds no proposal with that id. The spec or the candidate cannot be read or is not a regular file, or the candidate is over 8 MiB; see [Input files](#input-files-of-propose-approve-and-apply). |
 | 2 | `malformed_input` | A proposal file is malformed or does not have its recorded digest. |
 | 2 | `hash_mismatch` | `approve`, `apply`: the spec changed since `propose`. `apply`: `--expect-hash` names another version. The proposal is not consumed. |
 | 2 | `busy` | `store.lock` is held by a running command. |
@@ -2782,7 +2782,7 @@ in the envelope's `diagnostics` array even when stderr rejects the write.
   `--claims` given twice,
   unknown or extra argument (status `usage_error`); also an invalid
   `--format` value or `--format=json`, which prints nothing on stdout
-- 2 = the spec or the candidate file could not be read (status `missing_input`)
+- 2 = the spec or the candidate file could not be read or is not a regular file, or the candidate is over 8 MiB (status `missing_input`)
 
 **`raki ingest`** (`crates/hueraki-cli/src/main.rs#L1695-L1712` in `print_help`):
 - 0 = no diagnostics
@@ -3660,6 +3660,35 @@ approval given through MCP is not approved.": the record says `via: pipe`,
 the `by` value is a claim of the caller, and the applied line counts as
 approved only when an allowed signer signs the commit that applies it (see
 [Approver identity](#approver-identity---by-the-alias-and-verified)).
+
+## Input files of `propose`, `approve` and `apply`
+
+A spec, overlay spec or claims file that is not a regular file is not read:
+`raki propose` (with or without `--record`), `raki approve` and `raki apply`
+exit 2 with status `missing_input` and a message that says `not a regular
+file`. Claims text longer than 8 MiB (8388608 bytes), from a file or from
+standard input, is exit 2 with status `missing_input`, and is never cut short
+and used.
+
+The check follows symlinks: a symlink to a regular file is read, and a
+FIFO, a device, a directory or a symlink to one is refused before it is
+opened. So a command that holds `store.lock` does not wait for a writer that
+never comes. A shell process substitution (`--claims <(...)`) is a FIFO too:
+pipe the text to `--claims -` instead. `--claims -` reads standard input of
+any kind, up to the same cap; the message names the cap.
+
+A refused `propose` stores no proposal. A refused `approve` writes no
+approval record and prints no token, and a refused `apply` does not consume
+the proposal. The files under `proposals/` that `approve` and `apply` read
+must be regular files as well; one that is not gives the status of a
+proposal file that cannot be read: `io_error` for the proposal record and
+the approval record, `malformed_input` for the stored candidate.
+
+The same holds for the other files these commands read while they hold
+`store.lock`. A key record (see [Idempotency keys](#idempotency-keys)) that is
+not a regular file is `malformed_input`. A text of the overlay that is not a
+regular file cannot be checked, so `propose` is `refused`
+(see [The quote overlay](#the-quote-overlay)).
 
 ## Name check of `propose`
 

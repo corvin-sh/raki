@@ -6813,3 +6813,16 @@ policy export_guard_refuses_unallowed_identity
   must e.identity_gate_cannot_run_exit_code == 2
   must e.role_identity_source == configuration_not_code
 }
+
+source proposal_inputs_reference = markdown("docs/reference/cli.md") lines 3666..3671 hash "2ef65f591c73a15d"
+
+policy proposal_inputs_are_regular_and_capped
+  owner cli_crew
+  priority P0
+  source proposal_inputs_reference
+{
+  forall i : raki.ProposalInput
+  must i.non_regular_spec_or_claims_file_is_read == false
+  must i.non_regular_spec_or_claims_file_exit_code == 2
+  must i.claims_text_over_8_mib_exit_code == 2
+}

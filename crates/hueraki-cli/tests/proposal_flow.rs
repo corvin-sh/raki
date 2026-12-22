@@ -3532,164 +3532,375 @@ fn propose_rejects_bad_idempotency_key_before_reading_fragment() {
     }
 }
 
-/// Issue #138: `propose --record` also reads `<spec>` before taking
-/// `store.lock`, so a FIFO passed as `<spec>` cannot hold `store.lock` and
-/// starve concurrent store writers. The writer side of the FIFO writes more
-/// than the pipe buffer while staying open: `write_all` can only return once
-/// `raki propose` has begun draining the FIFO, which synchronizes without
-/// sleeps. A regular path is used rather than `/dev/stdin` because the
-/// proposal record keeps the canonical path of `<spec>`.
+/// The cap on the claims text of `raki propose`, in bytes.
+const CLAIMS_CAP: usize = 8_388_608;
+
+/// What a refused input file is called in a message.
+const NOT_REGULAR: &str = "not a regular file";
+
+/// An overlay spec of the base spec with nothing but its header.
+#[cfg(unix)]
+const OVERLAY: &str = "overlay.reqspec";
+
+/// Run raki with a deadline: a call that blocks is killed and fails the
+/// test. `stdin` is written from a thread, because raki may stop reading.
+/// Text over the claims cap is not followed by an end of input: raki must
+/// return without one, which proves that its read is bounded.
+fn run_with_deadline(ws: &Workspace, args: &[&str], stdin: Option<Vec<u8>>) -> Run {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_raki"));
+    command
+        .args(args)
+        .current_dir(&ws.root)
+        .stdin(if stdin.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = ChildGuard(Some(command.spawn().expect("spawn raki")));
+    let writer = stdin.map(|bytes| {
+        let mut pipe = child.as_mut().stdin.take().expect("stdin is piped");
+        // An early exit of raki closes the pipe: not an error here.
+        std::thread::spawn(move || {
+            let _ = pipe.write_all(&bytes);
+            // Held open until the thread is joined, after raki exited.
+            (bytes.len() > CLAIMS_CAP).then_some(pipe)
+        })
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while child.as_mut().try_wait().expect("poll raki").is_none() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "raki {args:?} did not return before the deadline"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let output = child.take().wait_with_output().expect("wait for raki");
+    if let Some(writer) = writer {
+        writer.join().expect("stdin writer thread");
+    }
+    Run {
+        code: output.status.code().expect("raki exited with a code"),
+        stdout: String::from_utf8(output.stdout).expect("stdout is UTF-8"),
+        stderr: String::from_utf8(output.stderr).expect("stderr is UTF-8"),
+    }
+}
+
+/// Put a FIFO with no writer at `path`, in place of a file that is there.
+#[cfg(unix)]
+fn replace_with_fifo(path: &Path) {
+    if path.exists() {
+        std::fs::remove_file(path).expect("remove the file the FIFO replaces");
+    }
+    let mkfifo = Command::new("mkfifo")
+        .arg(path)
+        .status()
+        .expect("run mkfifo");
+    assert!(mkfifo.success(), "mkfifo {}", path.display());
+}
+
+/// Exit 2 with `status` in the JSON envelope and `message` on stderr, and
+/// no lock file left.
+fn assert_input_refused(ws: &Workspace, run: &Run, status: &str, message: &str) {
+    assert_eq!(run.code, EXIT_ERROR, "{run:?}");
+    let doc = parse_json(&run.stdout).expect("a refusal is JSON");
+    assert_eq!(doc.get("status").str(), status, "{run:?}");
+    assert!(run.stderr.contains(message), "{run:?}");
+    assert!(
+        !ws.store_dir().join("store.lock").exists(),
+        "store.lock left behind: {run:?}"
+    );
+}
+
+/// `propose` of `spec` and `claims` is refused with and without `--record`
+/// as `missing_input` with `message`, and no proposal is stored.
+fn assert_propose_refused(
+    ws: &Workspace,
+    spec: &str,
+    claims: &str,
+    extra: &[&str],
+    stdin: Option<&[u8]>,
+    message: &str,
+) {
+    for record in [&[][..], &["--record", "--store", STORE][..]] {
+        let mut args = vec!["propose", spec, "--claims", claims, "--format", "json"];
+        args.extend_from_slice(extra);
+        args.extend_from_slice(record);
+        let run = run_with_deadline(ws, &args, stdin.map(<[u8]>::to_vec));
+        assert_input_refused(ws, &run, "missing_input", message);
+        assert!(
+            !ws.store_dir().join("proposals").exists(),
+            "a refused propose stored something: {args:?}"
+        );
+    }
+}
+
+/// A claims file that is a FIFO, a device, a directory or a symlink to a
+/// FIFO is refused before it is read; a symlink to a regular file is read.
 #[cfg(unix)]
 #[test]
-fn propose_does_not_hold_store_lock_while_reading_spec() {
-    {
-        let ws = Workspace::new("propose-spec-fifo-no-lock");
-        let setup = ws.raki(&[
-            "invariant",
-            "add",
-            "--id",
-            "REQ-INV-001",
-            "--claim",
-            "claim_cta_brand_green",
-            "--title",
-            "seed store for concurrent store write",
-            "--spec",
-            SPEC,
-            "--store",
-            STORE,
-        ]);
-        assert_eq!(setup.code, 0, "seed store: {}", setup.stderr);
-        assert!(!ws.store_dir().join("store.lock").exists());
+fn propose_refuses_claims_that_are_not_a_regular_file() {
+    let ws = Workspace::new("claims-not-regular");
+    replace_with_fifo(&ws.root.join("claims.fifo"));
+    std::fs::create_dir(ws.root.join("claims.dir")).expect("make a directory");
+    std::os::unix::fs::symlink("claims.fifo", ws.root.join("fifo.link")).expect("symlink");
+    std::os::unix::fs::symlink("clean.frag", ws.root.join("clean.link")).expect("symlink");
+    for claims in ["claims.fifo", "/dev/null", "claims.dir", "fifo.link"] {
+        assert_propose_refused(&ws, SPEC, claims, &[], None, NOT_REGULAR);
+    }
+    let linked = run_with_deadline(&ws, &["propose", SPEC, "--claims", "clean.link"], None);
+    assert_eq!(linked.code, 0, "{linked:?}");
+}
 
-        let fifo_path = ws.root.join("spec.fifo");
-        let mkfifo = Command::new("mkfifo")
-            .arg(&fifo_path)
-            .status()
-            .expect("run mkfifo");
-        assert!(mkfifo.success(), "mkfifo {}", fifo_path.display());
+/// Claims text over the cap is refused with the cap in the message, from a
+/// file and from stdin. The text is made of two-byte characters, so that
+/// the capped read ends inside one: the size is reported, not the encoding.
+/// Stdin gets cap + 1 bytes and stays open: raki reads no further. A text of exactly the cap is accepted.
+#[test]
+fn propose_caps_the_claims_text() {
+    let ws = Workspace::new("claims-cap");
+    let over = "\u{e9}".repeat(CLAIMS_CAP / 2 + 1);
+    let cap = CLAIMS_CAP.to_string();
+    ws.write("over.frag", &over);
+    assert_propose_refused(&ws, SPEC, "over.frag", &[], None, &cap);
+    let one_over = &over.as_bytes()[..CLAIMS_CAP + 1];
+    assert_propose_refused(&ws, SPEC, "-", &[], Some(one_over), &cap);
 
-        let mut command = Command::new(env!("CARGO_BIN_EXE_raki"));
-        command
-            .args([
+    let mut exact = CLEAN_FRAGMENT.to_owned();
+    exact.push_str(&" ".repeat(CLAIMS_CAP - exact.len()));
+    ws.write("exact.frag", &exact);
+    let from_file = run_with_deadline(&ws, &["propose", SPEC, "--claims", "exact.frag"], None);
+    assert_eq!(from_file.code, 0, "{from_file:?}");
+    let from_stdin = run_with_deadline(
+        &ws,
+        &["propose", SPEC, "--claims", "-"],
+        Some(exact.into_bytes()),
+    );
+    assert_eq!(from_stdin.code, 0, "{from_stdin:?}");
+}
+
+/// A FIFO as the spec or as the overlay spec is refused by `propose`, with
+/// and without `--record`, and nothing is recorded.
+#[cfg(unix)]
+#[test]
+fn propose_record_refuses_a_fifo_spec() {
+    let ws = Workspace::new("propose-fifo-spec");
+    replace_with_fifo(&ws.root.join("spec.fifo"));
+    assert_propose_refused(&ws, "spec.fifo", "clean.frag", &[], None, NOT_REGULAR);
+    let overlay = ["--overlay-spec", "spec.fifo"];
+    assert_propose_refused(&ws, SPEC, "clean.frag", &overlay, None, NOT_REGULAR);
+}
+
+/// `propose --cite-successors` reads its spec files under the same rule.
+#[cfg(unix)]
+#[test]
+fn propose_cite_successors_refuses_a_fifo_spec() {
+    let ws = Workspace::new("cite-fifo-spec");
+    replace_with_fifo(&ws.root.join("spec.fifo"));
+    for files in [
+        &["spec.fifo"][..],
+        &[SPEC, "--overlay-spec", "spec.fifo"][..],
+    ] {
+        let mut args = vec!["propose"];
+        args.extend_from_slice(files);
+        args.push("--cite-successors");
+        let run = run_with_deadline(&ws, &args, None);
+        assert_eq!(run.code, EXIT_ERROR, "{run:?}");
+        assert!(run.stderr.contains(NOT_REGULAR), "{run:?}");
+    }
+}
+
+/// A workspace with one pending proposal, for the public spec or routed to
+/// the overlay spec, and the id of the proposal.
+#[cfg(unix)]
+fn pending_proposal(tag: &str, overlay: bool) -> (Workspace, String) {
+    let ws = Workspace::new(tag);
+    let mut args = vec!["propose", SPEC, "--claims", "clean.frag", "--record"];
+    if overlay {
+        let module = BASE_SPEC
+            .lines()
+            .find_map(|line| line.strip_prefix("module "))
+            .expect("the base spec has a module line");
+        ws.write(OVERLAY, &format!("extends \"{module}\"\n"));
+        args.extend_from_slice(&["--overlay-spec", OVERLAY, "--into", "overlay"]);
+    }
+    let run = ws.run(&args);
+    assert_eq!(run.code, 0, "{run:?}");
+    let id = text_value(&run.stdout, "proposal")
+        .expect("a proposal id")
+        .to_owned();
+    (ws, id)
+}
+
+/// [`pending_proposal`], approved; the approval token is the last value.
+#[cfg(unix)]
+fn approved_proposal(tag: &str, overlay: bool) -> (Workspace, String, String) {
+    let (ws, id) = pending_proposal(tag, overlay);
+    let run = ws.run(&["approve", "--proposal", &id, "--by", BY]);
+    assert_eq!(run.code, 0, "{run:?}");
+    let token = run.stdout.lines().next().expect("a token line").to_owned();
+    assert!(is_approval_token(&token), "{run:?}");
+    (ws, id, token)
+}
+
+/// `approve` of a proposal whose spec or overlay spec became a FIFO returns
+/// with a refusal instead of waiting with `store.lock` held; a later writer
+/// of the same store is not `busy`.
+#[cfg(unix)]
+#[test]
+fn approve_refuses_a_fifo_spec_and_frees_the_store_lock() {
+    for (replaced, overlay) in [(SPEC, false), (SPEC, true), (OVERLAY, true)] {
+        let (ws, id) = pending_proposal("approve-fifo-spec", overlay);
+        ws.write("other.reqspec", BASE_SPEC);
+        replace_with_fifo(&ws.root.join(replaced));
+        let before = ws.store();
+        let args = ["approve", "--proposal", &id, "--by", BY, "--format", "json"];
+        let run = run_with_deadline(&ws, &args, None);
+        assert_input_refused(&ws, &run, "missing_input", NOT_REGULAR);
+        assert!(!run.stdout.contains("appr-"), "a token was printed");
+        assert_eq!(ws.store(), before, "approve wrote to the store");
+
+        let later = run_with_deadline(
+            &ws,
+            &[
                 "propose",
-                "spec.fifo",
+                "other.reqspec",
                 "--claims",
                 "clean.frag",
                 "--record",
-                "--store",
-                STORE,
-                "--format",
-                "json",
-            ])
-            .current_dir(&ws.root)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut child = ChildGuard(Some(command.spawn().expect("spawn raki propose")));
-
-        let fifo = ws.root.join("spec.fifo");
-        let valid_spec = ws.spec();
-        let (draining, drained) = std::sync::mpsc::channel::<()>();
-        let (finish, finished) = std::sync::mpsc::channel::<()>();
-        let writer = std::thread::spawn(move || {
-            // Blocks until `raki propose` opens the FIFO for reading.
-            let mut pipe = std::fs::OpenOptions::new()
-                .write(true)
-                .open(&fifo)
-                .expect("open the spec FIFO for writing");
-            let mut padding = vec![b' '; 512 * 1024];
-            padding.push(b'\n');
-            pipe.write_all(&padding)
-                .expect("write sync padding to the spec FIFO");
-            draining.send(()).expect("report that the FIFO is drained");
-            // Stay open until the test lets the read finish.
-            finished.recv().expect("be told to finish the spec");
-            // The spec follows the padding so `propose_check` consumes the
-            // buffered `spec_read`: a buffered reuse records the proposal
-            // (exit 0), whereas re-reading the drained FIFO would see an
-            // empty file and fail with exit 1 (`parse_error`).
-            pipe.write_all(&valid_spec)
-                .expect("write valid spec to the spec FIFO");
-            drop(pipe);
-        });
-        drained
-            .recv_timeout(std::time::Duration::from_secs(30))
-            .expect("raki propose did not start reading the spec FIFO");
-
-        assert!(
-            child
-                .as_mut()
-                .try_wait()
-                .expect("poll propose child")
-                .is_none(),
-            "propose exited before the spec FIFO was closed"
+            ],
+            None,
         );
-        assert!(
-            !ws.store_dir().join("store.lock").exists(),
-            "store.lock must not be held while reading <spec>"
-        );
+        assert_eq!(later.code, 0, "{later:?}");
+    }
+}
 
-        let concurrent = ws.run(&[
-            "invariant",
-            "add",
-            "--id",
-            "REQ-INV-002",
-            "--claim",
-            "claim_cta_brand_green",
-            "--title",
-            "concurrent store write",
-            "--spec",
+/// `apply` of an approved proposal whose spec or overlay spec became a FIFO
+/// returns with a refusal, and the proposal is not consumed.
+#[cfg(unix)]
+#[test]
+fn apply_refuses_a_fifo_spec_and_keeps_the_proposal() {
+    for (replaced, overlay) in [(SPEC, false), (SPEC, true), (OVERLAY, true)] {
+        let (ws, id, token) = approved_proposal("apply-fifo-spec", overlay);
+        let path = ws.root.join(replaced);
+        let text = std::fs::read_to_string(&path).expect("read the file to replace");
+        replace_with_fifo(&path);
+        let before = ws.store();
+        let args = [
+            "apply",
+            "--proposal",
+            &id,
+            "--token",
+            &token,
+            "--format",
+            "json",
+        ];
+        let run = run_with_deadline(&ws, &args, None);
+        assert_input_refused(&ws, &run, "missing_input", NOT_REGULAR);
+        assert_eq!(ws.store(), before, "apply changed the store");
+
+        // With the file back, the same proposal and token still apply.
+        std::fs::remove_file(&path).expect("remove the FIFO");
+        ws.write(replaced, &text);
+        let applied = run_with_deadline(&ws, &args, None);
+        assert_eq!(applied.code, 0, "{applied:?}");
+    }
+}
+
+/// A FIFO in place of a proposal file that `approve` or `apply` reads with
+/// `store.lock` held gives the status of an unreadable file there.
+#[cfg(unix)]
+#[test]
+fn approve_and_apply_refuse_a_fifo_proposal_file() {
+    let file = |ws: &Workspace, id: &str, kind: &str| {
+        ws.store_dir()
+            .join("proposals")
+            .join(format!("{id}.{kind}"))
+    };
+    let (ws, id) = pending_proposal("approve-fifo-record", false);
+    replace_with_fifo(&file(&ws, &id, "proposal"));
+    let args = ["approve", "--proposal", &id, "--by", BY, "--format", "json"];
+    let run = run_with_deadline(&ws, &args, None);
+    assert_input_refused(&ws, &run, "io_error", NOT_REGULAR);
+
+    for (kind, status) in [
+        ("proposal", "io_error"),
+        ("approval", "io_error"),
+        ("fragment", "malformed_input"),
+    ] {
+        let (ws, id, token) = approved_proposal("apply-fifo-file", false);
+        replace_with_fifo(&file(&ws, &id, kind));
+        let spec = ws.spec();
+        let args = [
+            "apply",
+            "--proposal",
+            &id,
+            "--token",
+            &token,
+            "--format",
+            "json",
+        ];
+        let run = run_with_deadline(&ws, &args, None);
+        assert_input_refused(&ws, &run, status, NOT_REGULAR);
+        assert_eq!(ws.spec(), spec, "apply changed the spec");
+    }
+}
+
+/// A FIFO in place of the key record, which is read with `store.lock` held,
+/// is refused like a record that cannot be used.
+#[cfg(unix)]
+#[test]
+fn a_fifo_key_record_is_refused() {
+    let (ws, id) = pending_proposal("fifo-key-record", false);
+    let key = ["--idempotency-key", "fifo-key-1", "--format", "json"];
+    let propose = ["propose", SPEC, "--claims", "clean.frag", "--record"];
+    let approve = ["approve", "--proposal", &id, "--by", BY];
+    let first = ws.run(&[&propose[..], &key[..]].concat());
+    assert_eq!(first.code, 0, "{first:?}");
+    let records: Vec<PathBuf> = std::fs::read_dir(ws.store_dir().join("idempotency"))
+        .expect("the directory of key records")
+        .map(|entry| entry.expect("a directory entry").path())
+        .collect();
+    assert_eq!(records.len(), 1, "{records:?}");
+    replace_with_fifo(&records[0]);
+    let proposals = ws.store_dir().join("proposals");
+    let before = snapshot(&proposals);
+    for call in [&propose[..], &approve[..]] {
+        let run = run_with_deadline(&ws, &[call, &key[..]].concat(), None);
+        assert_input_refused(&ws, &run, "malformed_input", NOT_REGULAR);
+        assert_eq!(snapshot(&proposals), before, "{call:?} wrote a proposal");
+    }
+}
+
+/// A FIFO in place of an overlay file that `propose --record` reads with
+/// `store.lock` held refuses the claims: a text cannot be checked, and a
+/// snapshot record only names the text whose words were found.
+#[cfg(unix)]
+#[test]
+fn propose_record_refuses_a_fifo_overlay_file() {
+    for (fifo, held, message) in [
+        ("snap/a.txt", "", "cannot read"),
+        ("refetch/a.txt", "", "cannot read"),
+        ("snap/a.meta", CLEAN_FRAGMENT, "snapshot a"),
+    ] {
+        let ws = Workspace::new("fifo-overlay-file");
+        let overlay = ws.root.join(".raki/overlay");
+        ws.write(".raki/overlay/snap/a.txt", held);
+        ws.write(".raki/overlay/refetch/b.txt", "");
+        replace_with_fifo(&overlay.join(fifo));
+        let args = [
+            "propose",
             SPEC,
-            "--store",
-            STORE,
-        ]);
-        assert_eq!(
-            concurrent.code, 0,
-            "concurrent store write should exit 0 (not `busy`): {}",
-            concurrent.stderr
-        );
-        assert!(
-            !ws.store_dir().join("store.lock").exists(),
-            "store.lock left behind after concurrent store write"
-        );
-        assert!(
-            child
-                .as_mut()
-                .try_wait()
-                .expect("poll propose child after the concurrent write")
-                .is_none(),
-            "propose exited while the spec FIFO was still open"
-        );
-
-        finish.send(()).expect("let the spec read finish");
-        drop(drained);
-        writer.join().expect("spec FIFO writer thread");
-        let output = child
-            .take()
-            .wait_with_output()
-            .expect("wait for propose child");
-        let run = Run {
-            code: output.status.code().expect("propose exit code"),
-            stdout: String::from_utf8(output.stdout).expect("stdout UTF-8"),
-            stderr: String::from_utf8(output.stderr).expect("stderr UTF-8"),
-        };
-        assert_eq!(
-            run.code, 0,
-            "propose must exit 0 and reuse the buffered spec (stderr: {})",
-            run.stderr
-        );
-        let doc = checked_response(&run, "propose", "ok", &["approve"]);
-        let id = doc.get("proposal").str();
-        assert!(is_proposal_id(id), "bad proposal id {id:?}");
-        assert_eq!(
-            ws.proposal_files(id),
-            vec!["fragment", "proposal"],
-            "proposal files"
-        );
-        assert!(
-            !ws.store_dir().join("store.lock").exists(),
-            "store.lock left behind after propose finished"
-        );
+            "--claims",
+            "clean.frag",
+            "--record",
+            "--format",
+            "json",
+        ];
+        let run = run_with_deadline(&ws, &args, None);
+        assert_input_refused(&ws, &run, "refused", message);
+        assert!(!ws.store_dir().join("proposals").exists(), "{run:?}");
     }
 }
 
