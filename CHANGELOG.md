@@ -4,6 +4,17 @@ All notable changes to this project are recorded here.
 
 ## Unreleased
 
+- New MCP tool `show`, the tenth: an agent can read one claim by id, the claims
+  on one subject, or with `names` the subjects, `forall` types and attributes a
+  spec uses. A result has at most `limit` items (default 50, at most 200) and
+  says in `summary.truncated` and `summary.next_after` how to get the rest.
+- `raki show` has the options behind it: `--subject NAME`, `--names`,
+  `--limit N` and `--after N`. For example
+  `raki show docs/examples/checkout.reqspec --names --limit 3`. Without them the
+  output is unchanged.
+- The MCP tool `propose` has an optional `strict_names`: with `true` a name the
+  spec does not use gives the status `name_warnings`, and the call only checks
+  and stores no proposal.
 - New command `raki show SPEC [--claim ID] [--format json|text]`: the id,
   kind, status, owner, priority, sources, assertions and exact source text of
   each claim of a spec, so that a tool does not have to scan the `.reqspec`

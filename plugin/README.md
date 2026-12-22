@@ -15,9 +15,12 @@ command `raki` with the arguments `["mcp"]`:
 
 Claude Code loads `.mcp.json` from the plugin root with the plugin, so the
 server starts when the plugin is enabled. `raki` must be on `PATH`
-(`make install`). Its nine tools (`check`, `conflicts`, `rank`,
-`backlog`, `inbox`, `lineage`, `propose`, `approve`, `apply`) are
-described in `docs/adr/0016-raki-mcp-stdio-server.md`. Each result carries the JSON
+(`make install`). Its ten tools (`check`, `conflicts`, `rank`,
+`backlog`, `inbox`, `lineage`, `propose`, `approve`, `apply`, `show`) are
+described in `docs/adr/0016-raki-mcp-stdio-server.md` and
+`docs/adr/0033-mcp-show-tool-and-strict-names.md`. `show` reads claims with
+their text and the names a spec uses; `propose` with `strict_names` only checks
+a candidate against those names and stores nothing. Each result carries the JSON
 envelope and a `next` array; a command that fails is a tool error. The gates
 live in raki: `apply` writes only an approved proposal, `approve` refuses
 open conflicts.

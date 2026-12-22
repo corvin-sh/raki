@@ -16,6 +16,9 @@
 //! | `claim_plugin_hook_refuses_raw_spec_edits` | [`claim_plugin_hook_refuses_raw_spec_edits`] |
 //! | `claim_plugin_hook_fails_closed` | [`claim_plugin_hook_fails_closed`] |
 //! | `claim_mcp_approve_description_says_unattested` | [`claim_mcp_approve_description_says_unattested`] |
+//! | `claim_mcp_show_result_is_bounded` | [`claim_mcp_show_result_is_bounded`] |
+//! | `claim_show_names_lists_spec_vocabulary` | [`claim_show_names_lists_spec_vocabulary`] |
+//! | `claim_mcp_propose_strict_names_records_nothing` | [`claim_mcp_propose_strict_names_records_nothing`] |
 //!
 //! plus the tool table, the protocol errors, the gates (apply before
 //! approve, replayed key, wrong `expect_hash`, held lock, malformed
@@ -332,9 +335,9 @@ const BY: &str = "dev@example.com";
 const STORE: &str = ".hueraki/store";
 const UNKNOWN_PROPOSAL: &str = "prop-0123456789abcdef0123456789abcdef";
 
-/// The nine tools of ADR-0016 §4 (the task tools were cut by issue #309,
-/// the quote tool by issue #310).
-const TOOLS: [&str; 9] = [
+/// The ten tools of ADR-0033 §1: those of ADR-0016 §4 (the task tools were
+/// cut by issue #309, the quote tool by issue #310) and `show`.
+const TOOLS: [&str; 10] = [
     "check",
     "conflicts",
     "rank",
@@ -344,6 +347,7 @@ const TOOLS: [&str; 9] = [
     "propose",
     "approve",
     "apply",
+    "show",
 ];
 
 /// The tools that write: they require `idempotency_key`.
@@ -990,7 +994,7 @@ fn claim_mcp_stdout_is_jsonrpc_only() {
 // ---------------------------------------------------------------------------
 
 /// `claim_mcp_tool_result_carries_envelope_and_next`: the text of every
-/// `tools/call` result, for each of the nine tools, is one JSON object
+/// `tools/call` result, for each of the ten tools, is one JSON object
 /// on one line with top-level `schema`, `status` and a `next` array of tool
 /// names, without `exit_code`, that holds unchanged the envelope the same
 /// command prints under `--format json`. `next` follows the
@@ -1047,6 +1051,11 @@ fn claim_mcp_tool_result_carries_envelope_and_next() {
     );
     assert_holds_cli_envelope(&ws, &lineage, &["lineage", SPEC_FILE, "claim:claim_a"]);
     assert_eq!(lineage.status(), "ok");
+
+    let show = call(&mut server, "show", &spec_arg);
+    assert_holds_cli_envelope(&ws, &show, &["show", SPEC_FILE, "--limit", "50"]);
+    assert_eq!(show.status(), "ok");
+    assert!(show.next().is_empty());
 
     // `backlog` prints a report without `status`: it is derived.
     ws.write("reqs/README.md", "nothing here\n");
@@ -1555,12 +1564,12 @@ fn claim_mcp_write_replay_writes_once() {
 // The tool table
 // ---------------------------------------------------------------------------
 
-/// `tools/list` returns exactly the nine tools, each with a description
+/// `tools/list` returns exactly the ten tools, each with a description
 /// of at most 120 characters and an `inputSchema` of type object that lists
 /// its required arguments and sets `additionalProperties` false; the write
 /// tools, and only they, require a string `idempotency_key`.
 #[test]
-fn tools_list_names_the_nine_tools_with_closed_schemas() {
+fn tools_list_names_the_ten_tools_with_closed_schemas() {
     let ws = Workspace::new("list");
     let mut server = ws.server();
     // No `initialize` was sent.
@@ -1579,6 +1588,7 @@ fn tools_list_names_the_nine_tools_with_closed_schemas() {
         ("propose", vec!["spec", "fragment", "idempotency_key"]),
         ("approve", vec!["proposal", "by", "idempotency_key"]),
         ("apply", vec!["proposal", "token", "idempotency_key"]),
+        ("show", vec!["spec"]),
     ]
     .into_iter()
     .collect();
@@ -1609,10 +1619,11 @@ fn tools_list_names_the_nine_tools_with_closed_schemas() {
         }
         for key in properties.keys() {
             let kind = properties.get(key).get("type").str();
-            let expected = if matches!(key, "claims" | "resolve") {
-                "array"
-            } else {
-                "string"
+            let expected = match key {
+                "claims" | "resolve" => "array",
+                "names" | "strict_names" => "boolean",
+                "limit" | "after" => "integer",
+                _ => "string",
             };
             assert_eq!(kind, expected, "{name}.{key}");
         }
@@ -1632,6 +1643,17 @@ fn tools_list_names_the_nine_tools_with_closed_schemas() {
         .map(|tool| tool.get("name").str())
         .collect();
     assert_eq!(with_version, ["apply"]);
+    let show = tools.last().expect("a last tool").get("inputSchema");
+    assert_eq!(
+        show.get("properties").keys(),
+        ["spec", "claim", "subject", "names", "limit", "after"]
+    );
+    let limit = show.get("properties").get("limit");
+    assert_eq!(limit.get("minimum").num(), 1.0);
+    assert_eq!(limit.get("maximum").num(), 200.0);
+    let after = show.get("properties").get("after");
+    assert_eq!(after.get("minimum").num(), 0.0);
+    assert_eq!(after.find("maximum"), None);
     assert_eq!(server.finish().0, 0);
 }
 
@@ -3371,5 +3393,486 @@ fn claim_mcp_approve_description_says_unattested() {
             );
         }
     }
+    assert_eq!(server.finish().0, 0);
+}
+
+// ---------------------------------------------------------------------------
+// ADR-0033: the `show` tool
+// ---------------------------------------------------------------------------
+
+/// `count` claims named `c1`, `c2`, ...: the odd ones on subject `shop.odd`,
+/// the even ones on `shop.even`. The last claim has the name of the first
+/// under another kind, so two claims share an id.
+fn many_claims(count: usize) -> String {
+    let mut text = SPEC
+        .split_once("requirement a")
+        .expect("SPEC has claim_a")
+        .0
+        .to_owned();
+    for number in 1..=count {
+        let (header, subject) = match (number == count, number % 2) {
+            (true, _) => ("api requirement c1".to_owned(), "shop.last"),
+            (false, 1) => (format!("requirement c{number}"), "shop.odd"),
+            (false, _) => (format!("requirement c{number}"), "shop.even"),
+        };
+        text.push_str(&format!(
+            "{header}\n  owner al\n  priority P1\n  source pol\n{{\n  subject {subject}\n  must x.v{number} == {number}\n}}\n"
+        ));
+    }
+    text
+}
+
+/// `{"spec":"s.reqspec"<more>}`.
+fn show_args(more: &str) -> String {
+    format!("{{\"spec\":\"{SPEC_FILE}\"{more}}}")
+}
+
+/// The items of every part of a `show` call, following `next_after` until
+/// it is `null`, and the number of calls. No part has more than `bound`
+/// items and each states the same total.
+fn all_parts(server: &mut Server, more: &str, bound: usize) -> (Vec<Json>, usize) {
+    let mut items: Vec<Json> = Vec::new();
+    let mut after = String::new();
+    let mut matched = None;
+    for calls in 1..1000 {
+        let part = server.call("show", &show_args(&format!("{more}{after}")));
+        assert_eq!(part.status(), "ok", "{}", part.raw);
+        let summary = part.envelope().get("summary");
+        let got = part.envelope().get("items").arr();
+        assert!(got.len() <= bound, "{} items: {}", got.len(), part.raw);
+        items.extend(got.iter().cloned());
+        let total = summary.get("matched").num();
+        assert_eq!(*matched.get_or_insert(total), total, "{}", part.raw);
+        if summary.get("truncated").bool() {
+            assert_eq!(got.len(), bound, "a part that is cut off is full");
+            after = format!(",\"after\":{}", summary.get("next_after").num());
+        } else {
+            assert_eq!(summary.get("next_after"), &Json::Null);
+            assert_eq!(items.len() as f64, total);
+            return (items, calls);
+        }
+    }
+    panic!("`next_after` never became null");
+}
+
+/// The text of each item.
+fn texts(items: &[Json]) -> Vec<&str> {
+    items
+        .iter()
+        .map(|item| item.get("span").get("text").str())
+        .collect()
+}
+
+/// The claims of a text of [`many_claims`], in document order.
+fn blocks(spec: &str) -> Vec<&str> {
+    let at = spec.find("requirement c1\n").expect("the first claim");
+    spec[at..]
+        .split_inclusive("\n}\n")
+        .map(str::trim_end)
+        .collect()
+}
+
+/// One claim by id: its fields and text and no other claim. An unknown id
+/// is a tool error that names the id.
+#[test]
+fn show_returns_one_claim_and_names_an_unknown_id() {
+    let ws = Workspace::new("show-one");
+    let mut server = ws.server();
+    let one = server.call("show", &show_args(",\"claim\":\"claim_a\""));
+    assert_eq!((one.status(), one.is_error), ("ok", false), "{}", one.raw);
+    assert_holds_cli_envelope(
+        &ws,
+        &one,
+        &["show", SPEC_FILE, "--limit", "50", "--claim", "claim_a"],
+    );
+    let items = one.envelope().get("items").arr();
+    assert_eq!(items.len(), 1, "{}", one.raw);
+    let item = &items[0];
+    assert_eq!(
+        item.keys(),
+        [
+            "id",
+            "kind",
+            "status",
+            "owner",
+            "priority",
+            "sources",
+            "assertions",
+            "span"
+        ]
+    );
+    assert_eq!(item.get("id").str(), "claim_a");
+    assert_eq!(item.get("kind").str(), "requirement");
+    assert!(!item.get("status").str().is_empty());
+    assert_eq!(item.get("owner").str(), "al@example.com");
+    assert_eq!(item.get("priority").str(), "P0");
+    assert_eq!(item.get("sources").arr()[0].get("alias").str(), "pol");
+    assert_eq!(item.get("assertions").arr()[0].get("subject").str(), "x.y");
+    assert_eq!(
+        item.get("span").get("text").str(),
+        "requirement a\n  owner al\n  priority P0\n  source pol\n{\n  subject s.t\n  must x.y == 1\n}"
+    );
+    assert!(!one.raw.contains("claim_b") && !one.raw.contains("requirement b"));
+
+    let unknown = server.call("show", &show_args(",\"claim\":\"claim_nope\""));
+    assert!(unknown.is_error, "{}", unknown.raw);
+    assert_eq!(unknown.status(), "missing_input");
+    let diagnostic = &unknown.envelope().get("diagnostics").arr()[0];
+    assert_eq!(diagnostic.get("kind").str(), "not_found");
+    assert!(diagnostic.get("message").str().contains("`claim_nope`"));
+    assert_eq!(server.finish().0, 0);
+}
+
+/// The subject filter returns every claim on the subject and no other, also
+/// in parts; a subject of no claim is an empty answer, and equality is
+/// exact.
+#[test]
+fn show_filters_by_exact_subject() {
+    let ws = Workspace::new("show-subject");
+    let spec = many_claims(8);
+    ws.write(SPEC_FILE, &spec);
+    let mut server = ws.server();
+    for subject in ["shop.odd", "shop.even", "shop.last"] {
+        let line = format!("\n  subject {subject}\n");
+        let expected: Vec<&str> = blocks(&spec)
+            .into_iter()
+            .filter(|block| block.contains(&line))
+            .collect();
+        assert!(!expected.is_empty());
+        for (limit, bound) in [("", 50), (",\"limit\":1", 1), (",\"limit\":2", 2)] {
+            let more = format!(",\"subject\":\"{subject}\"{limit}");
+            let (items, _) = all_parts(&mut server, &more, bound);
+            assert_eq!(texts(&items), expected, "{more}");
+        }
+    }
+    for subject in ["shop", "shop.od", "shop.Odd", "x.v1"] {
+        let more = format!(",\"subject\":\"{subject}\"");
+        let (items, calls) = all_parts(&mut server, &more, 50);
+        assert_eq!((items.len(), calls), (0, 1), "{subject}");
+    }
+    assert_eq!(server.finish().0, 0);
+}
+
+/// `claim_mcp_show_result_is_bounded`: a call without `limit` returns at
+/// most 50 items, no call returns more than its `limit`, a cut-off result
+/// says so with the total and the next `after`, and following it gives every
+/// claim once in document order, two claims with one id included. A `limit`
+/// outside 1 to 200 or that is no integer is a -32602.
+#[test]
+fn claim_mcp_show_result_is_bounded() {
+    let ws = Workspace::new("show-bound");
+    let spec = many_claims(203);
+    ws.write(SPEC_FILE, &spec);
+    let expected = blocks(&spec);
+    assert_eq!(expected.len(), 203);
+    let mut server = ws.server();
+
+    let first = server.call("show", &show_args(""));
+    let summary = first.envelope().get("summary");
+    assert_eq!(first.envelope().get("items").arr().len(), 50);
+    assert_eq!(summary.get("claims").num(), 50.0);
+    assert_eq!(summary.get("matched").num(), 203.0);
+    assert_eq!(summary.get("truncated"), &Json::Bool(true));
+    assert_eq!(summary.get("next_after").num(), 50.0);
+
+    for (more, bound, calls) in [
+        ("", 50, 5),
+        (",\"limit\":7", 7, 29),
+        (",\"limit\":200", 200, 2),
+    ] {
+        let (items, called) = all_parts(&mut server, more, bound);
+        assert_eq!(texts(&items), expected, "{more}");
+        assert_eq!(called, calls, "{more}");
+    }
+    // The shared id: both claims, one per part, and `after` past the end.
+    let (both, calls) = all_parts(&mut server, ",\"claim\":\"claim_c1\",\"limit\":1", 1);
+    assert_eq!(texts(&both), [expected[0], expected[202]]);
+    assert_eq!(calls, 2);
+    let past = server.call("show", &show_args(",\"after\":203"));
+    assert_eq!(past.status(), "ok");
+    assert!(past.envelope().get("items").arr().is_empty());
+    assert_eq!(
+        past.envelope().get("summary").get("truncated"),
+        &Json::Bool(false)
+    );
+
+    for bad in [
+        "\"limit\":0",
+        "\"limit\":201",
+        "\"limit\":-1",
+        "\"limit\":1.5",
+        "\"limit\":1e1",
+        "\"limit\":99999999999999999999999",
+        "\"limit\":\"5\"",
+        "\"limit\":null",
+        "\"after\":-1",
+        "\"after\":\"x\"",
+        "\"names\":\"true\"",
+        "\"names\":1",
+        "\"claim\":\"--names\"",
+        "\"subject\":\"\"",
+        "\"store\":\"s\"",
+    ] {
+        server.refused("show", &show_args(&format!(",{bad}")));
+    }
+    let mixed = server.call("show", &show_args(",\"names\":true,\"claim\":\"claim_c1\""));
+    assert!(mixed.is_error);
+    assert_eq!(mixed.status(), "usage_error");
+    assert_eq!(server.finish().0, 0);
+}
+
+/// A spec with every way to use a name: a claim with a subject, one with a
+/// `forall`, one with both, one with neither.
+fn names_spec() -> String {
+    let head = SPEC.split_once("requirement a").expect("claim_a").0;
+    let claim = |name: &str, body: &str| {
+        format!("requirement {name}\n  owner al\n  priority P1\n  source pol\n{{\n{body}}}\n")
+    };
+    [
+        head.to_owned(),
+        claim("a", "  subject shop.cart\n  must shop.max_items <= 50\n"),
+        claim(
+            "b",
+            "  subject shop.badge\n  must shop.max_items <= 9\n  must shop.color == red\n",
+        ),
+        claim("c", "  forall o : shop.Order\n  must o.state == open\n"),
+        claim(
+            "d",
+            "  subject shop.desk\n  forall o : shop.Order\n  must o.owner == al\n",
+        ),
+        claim("e", "  must shop.currency == eur\n"),
+    ]
+    .concat()
+}
+
+/// `claim_show_names_lists_spec_vocabulary`: the list has the subjects, the
+/// `forall` types and the attributes the claims use, no more and no less,
+/// whole or in parts; a fragment in listed names has no unknown-name warning
+/// from `propose`, and a name outside the list has one.
+#[test]
+fn claim_show_names_lists_spec_vocabulary() {
+    let ws = Workspace::new("show-names");
+    ws.write(SPEC_FILE, &names_spec());
+    let mut server = ws.server();
+    let line = |item: &Json| -> String {
+        let (kind, name) = (item.get("kind").str(), item.get("name").str());
+        if kind != "attribute" {
+            assert_eq!(item.keys(), ["kind", "name"]);
+            return format!("{kind} {name}");
+        }
+        assert_eq!(item.keys(), ["kind", "name", "alias", "subjects"]);
+        let alias = match item.get("alias") {
+            Json::Null => "-",
+            alias => alias.str(),
+        };
+        let subjects = item.get("subjects").strings().join(",");
+        format!("{kind} {name} {alias} [{subjects}]")
+    };
+    let expected = [
+        "subject shop.badge",
+        "subject shop.cart",
+        "subject shop.desk",
+        "forall shop.Order",
+        "attribute shop.Order.owner shop.owner [shop.desk]",
+        "attribute shop.Order.state shop.state []",
+        "attribute shop.color - [shop.badge]",
+        "attribute shop.currency - []",
+        "attribute shop.max_items - [shop.badge,shop.cart]",
+    ];
+    for (more, bound) in [(",\"names\":true", 50), (",\"names\":true,\"limit\":2", 2)] {
+        let (items, _) = all_parts(&mut server, more, bound);
+        assert_eq!(items.iter().map(line).collect::<Vec<_>>(), expected);
+    }
+    let names = server.call("show", &show_args(",\"names\":true"));
+    assert_holds_cli_envelope(
+        &ws,
+        &names,
+        &["show", SPEC_FILE, "--limit", "50", "--names"],
+    );
+    assert_eq!(names.envelope().get("summary").get("names").num(), 9.0);
+    // `false` is the same as no argument.
+    let claims = server.call("show", &show_args(",\"names\":false"));
+    assert_eq!(claims.raw, server.call("show", &show_args("")).raw);
+
+    let mut warned = |body: &str| -> Vec<String> {
+        let fragment =
+            format!("requirement z\n  owner al\n  priority P1\n  source pol\n{{\n{body}}}\n");
+        let result = server.call("propose", &strict_args(&fragment, "names-key-0001"));
+        match result.envelope().get("summary").find("name_warnings") {
+            None => Vec::new(),
+            Some(warnings) => warnings
+                .arr()
+                .iter()
+                .map(|w| format!("{} {}", w.get("kind").str(), w.get("name").str()))
+                .collect(),
+        }
+    };
+    for known in [
+        "  subject shop.cart\n  must shop.max_items <= 40\n",
+        "  subject shop.badge\n  must shop.color == red\n",
+        "  forall o : shop.Order\n  must o.state == open\n",
+        "  subject shop.desk\n  forall o : shop.Order\n  must o.owner == al\n",
+        "  subject shop.cart\n  must shop.state == open\n",
+        "  must shop.currency == eur\n",
+    ] {
+        assert_eq!(warned(known), Vec::<String>::new(), "{known}");
+    }
+    for (unknown, expected) in [
+        (
+            "  subject shop.till\n  must shop.currency == eur\n",
+            "unknown_entity shop.till",
+        ),
+        (
+            "  forall o : shop.Refund\n  must shop.currency == eur\n",
+            "unknown_entity shop.Refund",
+        ),
+        (
+            "  subject shop.cart\n  must shop.min_items >= 1\n",
+            "unknown_attribute shop.min_items",
+        ),
+    ] {
+        assert_eq!(warned(unknown), [expected], "{unknown}");
+    }
+    assert_eq!(server.finish().0, 0);
+}
+
+// ---------------------------------------------------------------------------
+// ADR-0033: `strict_names` of `propose`
+// ---------------------------------------------------------------------------
+
+/// [`propose_args`] with `"strict_names":true`.
+fn strict_args(fragment: &str, key: &str) -> String {
+    let mut args = propose_args(fragment, key);
+    args.pop();
+    args.push_str(",\"strict_names\":true}");
+    args
+}
+
+/// `claim_mcp_propose_strict_names_records_nothing`: with `strict_names` a
+/// name warning is the status `name_warnings`, which lists the name and is
+/// no tool error, and the store is untouched, for a clean fragment too. The
+/// key stays free: the same call without `strict_names` records a proposal
+/// and is not a replay, with the status it had before.
+#[test]
+fn claim_mcp_propose_strict_names_records_nothing() {
+    let known = "requirement k\n  owner al\n  priority P1\n  source pol\n{\n  subject s.t\n  must x.y == 1\n}\n";
+    for (fragment, status) in [(CLEAN_FRAGMENT, "name_warnings"), (known, "ok")] {
+        let ws = Workspace::new("strict-names");
+        ws.link("REQ-INV-001", "claim_a", "alpha");
+        let before = ws.everything();
+        assert!(before.contains_key(&format!("{STORE}/store.txt")));
+        let mut server = ws.server();
+        let key = "strict-key-0001";
+        let mut with_store = strict_args(fragment, key);
+        with_store.pop();
+        with_store.push_str(&format!(",\"store\":\"{STORE}\"}}"));
+        for arguments in [strict_args(fragment, key), with_store] {
+            let strict = server.call("propose", &arguments);
+            assert_eq!(
+                (strict.status(), strict.is_error),
+                (status, false),
+                "{}",
+                strict.raw
+            );
+            assert_result_shape(&strict, "strict_names");
+            assert_eq!(strict.field("schema"), "raki.spec-report.v1");
+            assert_eq!(ws.everything(), before, "a strict_names call wrote");
+            let warnings = strict.envelope().get("summary").find("name_warnings");
+            let diagnostics = strict.envelope().get("diagnostics").messages().join("\n");
+            if status == "ok" {
+                assert!(warnings.is_none(), "{}", strict.raw);
+                continue;
+            }
+            let names: Vec<&str> = warnings
+                .expect("name_warnings")
+                .arr()
+                .iter()
+                .map(|warning| warning.get("name").str())
+                .collect();
+            assert_eq!(names, ["s.v", "x.w"]);
+            assert!(diagnostics.contains("name=s.v:") && diagnostics.contains("name=x.w:"));
+        }
+
+        // Without the argument, or with `false`: recorded, as before.
+        let mut plain = strict_args(fragment, key);
+        if status == "ok" {
+            plain = plain.replace("\"strict_names\":true", "\"strict_names\":false");
+        } else {
+            plain = plain.replace(",\"strict_names\":true", "");
+        }
+        let recorded = server.call("propose", &plain);
+        assert_eq!(recorded.status(), "ok", "{}", recorded.raw);
+        assert!(recorded.envelope().find("replayed").is_none());
+        let proposal = recorded.field("proposal");
+        assert!(is_proposal_id(proposal));
+        assert_eq!(
+            ws.read(&format!("{STORE}/proposals/{proposal}.fragment")),
+            fragment
+        );
+        let diagnostics = recorded.envelope().get("diagnostics").messages().join("\n");
+        assert_eq!(diagnostics.contains("name=s.v:"), status != "ok");
+        assert_eq!(server.finish().0, 0);
+    }
+}
+
+/// A conflict and a claim above the priority cap are reported before a name
+/// warning; a value that is not a boolean, and a call without the required
+/// key, are refused before any command runs.
+#[test]
+fn strict_names_keeps_the_order_of_findings_and_checks_its_value() {
+    let ws = Workspace::new("strict-order");
+    let mut server = ws.server();
+    let before = ws.everything();
+    let unknown_name = "  must x.unknown == 1\n}\n";
+    let conflicting = TYING_AT_CAP_FRAGMENT.replace("}\n", unknown_name);
+    let above_cap = CLEAN_FRAGMENT.replace("priority P1", "priority P0");
+    for (fragment, status) in [
+        (&conflicting, "conflicts"),
+        (&above_cap, "priority_above_cap"),
+    ] {
+        let result = server.call("propose", &strict_args(fragment, "order-key-0001"));
+        assert_eq!(result.status(), status, "{}", result.raw);
+        assert!(!result.is_error);
+        assert!(result
+            .envelope()
+            .get("summary")
+            .find("name_warnings")
+            .is_some());
+    }
+    let good = strict_args(CLEAN_FRAGMENT, "order-key-0001");
+    for bad in ["\"true\"", "1", "null", "[true]", "\"\""] {
+        let arguments = good.replace("\"strict_names\":true", &format!("\"strict_names\":{bad}"));
+        let message = server.refused("propose", &arguments);
+        assert!(message.contains("`strict_names`"), "{message}");
+    }
+    let no_key = good.replace(",\"idempotency_key\":\"order-key-0001\"", "");
+    assert!(server
+        .refused("propose", &no_key)
+        .contains("idempotency_key"));
+    assert_eq!(ws.everything(), before);
+    assert_eq!(server.finish().0, 0);
+}
+
+/// The description of `propose` says that a `strict_names` call stores
+/// nothing.
+#[test]
+fn propose_description_says_strict_names_stores_no_proposal() {
+    let ws = Workspace::new("propose-description");
+    let mut server = ws.server();
+    let response = server.request("tools/list", "{}");
+    let description = response
+        .get("result")
+        .get("tools")
+        .arr()
+        .iter()
+        .find(|tool| tool.get("name").str() == "propose")
+        .expect("tools/list has `propose`")
+        .get("description")
+        .str();
+    assert!(
+        description.contains("With strict_names: only checks, stores no proposal."),
+        "{description}"
+    );
+    assert!(description.chars().count() <= 120);
     assert_eq!(server.finish().0, 0);
 }
