@@ -27,6 +27,14 @@
     `raki conflicts <spec>` (or `--format json`) shows each new conflict; its explanation has the word
     `permits`. To keep a line as a wish that yields to the obligation, write `should` (a soft conflict); to
     drop it from solving, set `status waived` on the claim or remove the line.
+- **Existing specs can become invalid: a repeated claim header line is now a parse error (#219).** A second
+  `owner`, `priority`, `source` or `status` line in the header of one claim is refused, whatever the two values
+  are. Before, the later line silently replaced the first. A spec that has such repeated lines is invalid as a
+  whole, so every command that parses it fails until they are removed.
+  - To find them: `raki check <spec>` prints every repeated line as
+    `line M: duplicate <field> in claim header (first at line N)`.
+  - To repair them: keep one line per field in each header. For `source`, keep the one that is the authority for
+    the claim. The value in effect before was that of the last line.
 - `raki --version` / `raki -V` now prints `raki <semver> [(<git-sha>)]` and exits 0 (#32).
 - Fixed `cargo:rerun-if-changed` in `build.rs` to use `git rev-parse --git-path` for worktree-safe HEAD resolution and to also rerun on the resolved branch ref (#34).
 - Refactored the `--version` / `-V` handler to a pure `format_version()` helper with inline `#[cfg(test)] mod version_tests` covering the tarball (empty-sha) branch (#34).

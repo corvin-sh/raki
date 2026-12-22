@@ -21,6 +21,11 @@ Never edit a `.reqspec` file or `.hueraki/` directly: the plugin's hook
 refuses it. Without the MCP server, run `raki propose --record`,
 `raki approve` and `raki apply` with `--format json`.
 
+Give each claim header exactly one `source` line. raki refuses the whole spec
+or fragment when a header has a second one. When a claim rests on two sources,
+name the one that is the authority for it; if the conversation does not settle
+which, ask the person.
+
 ## Tone
 
 Talk about the feature, not the syntax. Ask one plain question per thing
