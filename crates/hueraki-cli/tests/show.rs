@@ -483,3 +483,84 @@ fn a_parse_advisory_is_carried_in_diagnostics() {
         run.stdout
     );
 }
+
+/// The options of ADR-0033 on the command line: `summary` tells where a
+/// part stands, text mode says so on stderr, and without a bound nothing is
+/// cut off.
+#[test]
+fn a_bounded_run_says_what_is_left() {
+    let (a, b) = (plain_claim("requirement a"), plain_claim("policy b"));
+    let on = plain_claim("requirement c").replace("{\n", "{\n  subject shop.cart\n");
+    let dir = Dir::with_spec(&format!("{HEAD}{a}\n{b}\n{on}\n"));
+    let summary = |args: &[&str]| {
+        let run = dir.raki(&[&["show", "s.reqspec", "--format", "json"], args].concat());
+        assert_eq!((run.code, run.stderr.as_str()), (0, ""), "{args:?}");
+        let (_, rest) = run.stdout.split_once(r#""summary":{"#).expect("summary");
+        rest.split_once(r#","spec_hash""#)
+            .expect("spec_hash")
+            .0
+            .to_owned()
+    };
+    for (args, expected) in [
+        (&[][..], r#""claims":3"#),
+        (&["--claim", "claim_a"], r#""claims":1"#),
+        (
+            &["--limit", "2"],
+            r#""claims":2,"matched":3,"truncated":true,"next_after":2"#,
+        ),
+        (
+            &["--limit", "2", "--after", "2"],
+            r#""claims":1,"matched":3,"truncated":false,"next_after":null"#,
+        ),
+        (
+            &["--after", "0"],
+            r#""claims":3,"matched":3,"truncated":false,"next_after":null"#,
+        ),
+        (
+            &["--subject", "shop.cart"],
+            r#""claims":1,"matched":1,"truncated":false,"next_after":null"#,
+        ),
+        (
+            &["--subject", "shop.cart", "--claim", "claim_a"],
+            r#""claims":0,"matched":0,"truncated":false,"next_after":null"#,
+        ),
+        (
+            &["--names"],
+            r#""names":2,"matched":2,"truncated":false,"next_after":null"#,
+        ),
+    ] {
+        assert_eq!(summary(args), expected, "{args:?}");
+    }
+
+    let cut = dir.raki(&["show", "s.reqspec", "--limit", "1"]);
+    assert_eq!(cut.code, 0);
+    assert_eq!(cut.stdout, format!("claim_a s.reqspec:10-16\n{a}\n"));
+    assert_eq!(
+        cut.stderr,
+        "raki show: cut off: 1 of 3 matching items printed; continue with --after 1\n"
+    );
+    let names = dir.raki(&["show", "s.reqspec", "--names"]);
+    assert_eq!(
+        (names.stdout.as_str(), names.stderr.as_str()),
+        ("subject shop.cart\nattribute x.y subjects=shop.cart\n", "")
+    );
+
+    for bad in [
+        &["--limit"][..],
+        &["--limit", "0"],
+        &["--limit", "201"],
+        &["--limit", "+5"],
+        &["--limit", "x"],
+        &["--limit", "1", "--limit", "1"],
+        &["--after", "-1"],
+        &["--after", "x"],
+        &["--subject"],
+        &["--names", "--names"],
+        &["--names", "--claim", "claim_a"],
+        &["--names", "--subject", "shop.cart"],
+    ] {
+        let run = dir.raki(&[&["show", "s.reqspec"], bad].concat());
+        assert_eq!((run.code, run.stdout.as_str()), (2, ""), "{bad:?}");
+        assert!(run.stderr.starts_with("raki show: "), "{}", run.stderr);
+    }
+}

@@ -34,11 +34,11 @@ Extracted from the dispatch `match` of `fn run` at `crates/hueraki-cli/src/main.
 | `check REQSPEC-PATH [--format json\|text] [--strict-sources] [--public] [--require-intent] [--overlay DIR] [--overlay-spec FILE] [--require-approved --trust-rev REV]` | Parse and validate a `.reqspec` file and print the state of every `url(...)` source (`current`, `edited`, `unchecked` or `replaced`), read offline from the overlay; exit 0 on success, 1 on parse error, on an `edited` source and on an error of one of the three flags; with `--require-approved --trust-rev REV` also on a source line or an approval that no allowed signer vouches for (`unattested`, `tampered`) and on a changed signers file (`signers-tampered`); see [Intent states](#intent-states-raki-check) |
 | `check --coverage [--verbose] [--store DIR] [--format json\|table] [--strict] [--require-nonempty] [--spec REQSPEC-PATH [--claim ID]... [--all-claims] [--require-test]] [--upstream PATH] [--callers DIR]...` | coverage-check oracle over `.hueraki/store/` (L19-L20); flags in [`check --coverage` flags](#check---coverage-flags) |
 | `rank REQSPEC-PATH [--format json\|text]` or `rank --fixture FIXTURE-PATH [--format json\|text]` | Partition claims across the constraint wall; print `constraints:` + `optimized:` sections (L33-L44) |
-| `show REQSPEC-PATH [--claim CLAIM-ID] [--format json\|text]` | Print the fields and the source text of every claim, or of the claims with one id; exit 0 on success, 1 on parse error, 2 for an unknown `--claim` (`missing_input`); see [Claim fields and text](#claim-fields-and-text-raki-show) |
+| `show REQSPEC-PATH [--claim CLAIM-ID] [--subject NAME] [--limit N] [--after N] [--format json\|text]` or `show REQSPEC-PATH --names [--limit N] [--after N] [--format json\|text]` | Print the fields and the source text of every claim, or of the claims with one id or on one subject; with `--names` the names the claims use; exit 0 on success, 1 on parse error, 2 for an unknown `--claim` (`missing_input`); see [Claim fields and text](#claim-fields-and-text-raki-show) |
 | `conflicts REQSPEC-PATH [--format json\|text] [--explain] [--overlay-spec FILE]` | Do any claims contradict each other? Report all solver conflicts (L57): exit 0 for none, exit 1 for at least one conflict or when the solver could not decide (status `unknown`; the text is then `solver could not decide: N unsupported rule(s); run 'raki conflicts --explain'`, never `no conflicts`). `--explain`, in any position, adds to the text output the `status=`, `unsat_core=` and `diagnostic=` lines: the solver status (`Sat`, `Unsat` or `Unknown`), the conflicting rules (the unsat core, not guaranteed minimal) and each rule the solver could not model; it changes neither the exit code nor the JSON output, which always has these in `summary`. With an overlay spec (`--overlay-spec FILE`, else `$RAKI_OVERLAY_SPEC`) the claims of both files are solved as one spec; see [Two spec files](#two-spec-files---overlay-spec) |
 | `propose REQSPEC-PATH --claims FILE\|- [--max-priority LABEL] [--overlay-spec FILE] [--into public\|overlay] [--strict-names] [--format json\|text]` | Try before write (with an overlay spec, see [`propose` with an overlay spec](#propose-with-an-overlay-spec)): evaluate a candidate candidate (`-` = stdin) against the spec without writing anything; report candidate parse errors, introduced conflicts and their precedence outcome, and every candidate claim whose priority ranks above the cap; exit 0 clean, 1 parse error, introduced conflict or claim above the cap, 3 (`unknown`) when the spec without the candidate has solver status `Unknown` and the candidate could not be judged, 1 (`name_warnings`) with `--strict-names` when a candidate name reaches no claim of the spec (without the flag such a name is a stderr warning, see [Name check](#name-check-of-propose)), 2 (`refused`) when the candidate contains words held in the overlay, see [The quote overlay](#the-quote-overlay); `propose REQSPEC-PATH --cite-successors [--record]` offers the citation edits of `superseded-only` claims instead, see [Supersession](#supersession-supersedes) |
 | `propose REQSPEC-PATH --claims FILE\|- --record [--max-priority LABEL] [--overlay-spec FILE] [--into public\|overlay] [--store DIR] [--idempotency-key KEY] [--format json\|text]`, `approve --proposal PROPOSAL-ID --by WHO [--resolve CONFLICT-ID=CLAIM-ID]... [--allow-priority LABEL] [--store DIR] [--format json\|text]`, `apply --proposal PROPOSAL-ID (--token TOKEN \| --token-stdin) [--expect-hash V] [--store DIR] [--format json\|text]` | a spec write that goes through raki: store the checked candidate as a pending proposal, record who approved it (refused while an introduced conflict is open) and write the spec, only for an approved proposal with its single-use token and only while the spec has the version that was checked; `--token-stdin` reads the token from stdin so it is not in the process arguments; every JSON response names the allowed next commands in `next`; see [Proposals](#proposals) |
-| `mcp` | MCP server over stdio: JSON-RPC 2.0, one message per line; nine stateless tools over the spec commands and the proposal flow, write tools with an `idempotency_key`; see [MCP server](#mcp-server) |
+| `mcp` | MCP server over stdio: JSON-RPC 2.0, one message per line; ten stateless tools over the spec commands and the proposal flow, write tools with an `idempotency_key`; see [MCP server](#mcp-server) |
 | `lineage REQSPEC-PATH NODE-ID [--format json\|text]` | Graph-lineage query for the claim graph (L714-L754) |
 | `lineage REQSPEC-PATH claim:CLAIM-ID [--store DIR] [--format json\|text]` | Same query for a claim node, plus the invariants and code spans linked to that claim with `--claim`, read from the spec store at `--store DIR` (default `./.hueraki/store`); see [Claim link](#claim-link) |
 | `lineage --invariant STORE-ID` | Forward query: invariant id → enforcing code spans (L714-L754) |
@@ -459,8 +459,8 @@ order, told apart by `tier`:
 | `constraint` | `id` (string), `hardness` (string or null: `hard`, `soft`), `kind` (string or null: the claim kind label, e.g. `requirement`, `regulatory`) |
 | `optimized` | `id` (string), `rank` (number, 1-based), `score` (number or null; the weighted desirability) |
 
-**`show`** — `summary`: `claims` (number of items). `items`: one object per
-claim; see [Claim fields and text](#claim-fields-and-text-raki-show).
+**`show`** — `summary`: `claims` (number of items; `names` with `--names`). `items`: one object per
+claim or name; see [Claim fields and text](#claim-fields-and-text-raki-show).
 
 ### Examples
 
@@ -2461,7 +2461,7 @@ raki check spec.reqspec   # exit 0
 
 `raki mcp` serves the Model Context Protocol over the standard streams
 . A host starts it as a child process and reaches the
-spec commands and the proposal flow as nine tools.
+spec commands and the proposal flow as ten tools.
 
 ```
 raki mcp
@@ -2518,12 +2518,16 @@ the repository whose `.hueraki/store` and spec paths the calls name.
 | `backlog` | `backlog --root ROOT [--severity S]` | `root`*, `severity` | no |
 | `inbox` | `inbox SPEC EMAIL` | `spec`*, `email`* | no |
 | `lineage` | `lineage SPEC NODE [--store DIR]` | `spec`*, `node`*, `store` | no |
-| `propose` | `propose SPEC --claims - --record` | `spec`*, `fragment`* (the candidate text, not a path), `store`, `idempotency_key`* | yes |
+| `propose` | `propose SPEC --claims - --record`; with `strict_names` `propose SPEC --claims - --strict-names` | `spec`*, `fragment`* (the candidate text, not a path), `store`, `idempotency_key`*, `strict_names` (boolean) | yes; no with `strict_names` |
 | `approve` | `approve --proposal P --by WHO [--resolve C=CLAIM]...` | `proposal`*, `by`*, `resolve` (array), `store`, `idempotency_key`* | yes |
 | `apply` | `apply --proposal P --token-stdin` (the token on stdin) | `proposal`*, `token`*, `expect_hash`, `store`, `idempotency_key`* | yes |
+| `show` | `show SPEC --limit N [--claim ID] [--subject NAME] [--after N] [--names]` | `spec`*, `claim`, `subject`, `names` (boolean), `limit` (integer, 1 to 200, default 50), `after` (integer) | no |
 
 Every `inputSchema` is an object schema with `additionalProperties: false`;
-every argument is a string, except `claims` and `resolve` (arrays of strings).
+every argument is a string, except `resolve` (an array of strings), `names` and
+`strict_names` (booleans, `false` is the same as no argument) and `limit` and
+`after` (integers in plain digits). A value of another type or out of range is
+a -32602.
 Beyond the schema, a string argument (and an array item) must not be empty,
 hold a NUL character or begin with `-`; `fragment` and `text` are exempt: they are text for the
 standard input of the command. `store` defaults to `.hueraki/store` of the working directory of the server.
@@ -2537,6 +2541,26 @@ The `token` of `apply` is never an argument of the child: the server
 runs `apply --token-stdin` and writes the token to the stdin of the
 child, because the arguments of a process can be read by every local
 user.
+
+#### `show`: read claims and names
+
+`show` returns claims with their fields and text, or with `names` the names
+the spec uses; see [Claim fields and text](#claim-fields-and-text-raki-show).
+A call returns at most `limit` items, 50 without the argument. When
+`summary.truncated` is `true`, repeat the call with `after` set to
+`summary.next_after`; when it is `false` nothing is left. An unknown `claim`
+is a tool error with status `missing_input` that names the id. The names are
+those of the one spec file, also when the server has `$RAKI_OVERLAY_SPEC`.
+
+#### `propose` with `strict_names`
+
+With `"strict_names": true` the call only checks and stores no proposal. A
+name that reaches no claim of the spec gives the status `name_warnings`
+(`isError` is false) and is listed in `summary.name_warnings` and
+`diagnostics`; `conflicts` and `priority_above_cap` come first, see
+[Name check](#name-check-of-propose). `idempotency_key` is still required but
+is not used up, and `store` is not read. To record the proposal, repeat the
+call without `strict_names`; the same key is fine.
 
 ### Tool result
 
@@ -2791,7 +2815,7 @@ in the envelope's `diagnostics` array even when stderr rejects the write.
 **`raki show REQSPEC-PATH`** (`fn show` in `crates/hueraki-cli/src/main.rs`):
 - 0 = the claims are on stdout
 - 1 = the spec does not parse (`parse_error`)
-- 2 = missing path, an extra argument, an unknown flag, `--claim` without a value or given twice (`usage_error`); the spec cannot be read, or no claim has the `--claim` id (`missing_input`)
+- 2 = missing path, an extra argument, an unknown flag, a flag without its value or given twice, a `--limit` outside 1 to 200, an `--after` that is not a number, `--names` with `--claim` or `--subject` (`usage_error`); the spec cannot be read, or no claim has the `--claim` id (`missing_input`)
 
 **`raki ingest`** (`crates/hueraki-cli/src/main.rs#L1695-L1712` in `print_help`):
 - 0 = no diagnostics
@@ -4022,10 +4046,12 @@ example an external hook) checks its marker by the same rule.
 
 ## Claim fields and text: `raki show`
 
-`raki show REQSPEC-PATH [--claim CLAIM-ID] [--format json|text]` prints the
+`raki show REQSPEC-PATH [--claim CLAIM-ID] [--subject NAME] [--limit N] [--after N] [--format json|text]` prints the
 claims of a spec with their fields and their source text, so that a tool does
 not have to scan the `.reqspec` file. The command is recorded in
-[ADR-0032](../adr/0032-show-prints-claim-fields-and-text.md).
+[ADR-0032](../adr/0032-show-prints-claim-fields-and-text.md), the subject filter,
+the bound and the names list in
+[ADR-0033](../adr/0033-mcp-show-tool-and-strict-names.md).
 
 - Without `--claim` every claim is printed, in document order. Claims that are
   `rejected`, `superseded` or `waived` are included: read `status`.
@@ -4035,6 +4061,12 @@ not have to scan the `.reqspec` file. The command is recorded in
   same id, each with its own fields and `span`.
 - An id that no claim has is exit 2, status `missing_input`, with a
   `not_found` diagnostic that names the id.
+- `--subject NAME` keeps the claims with exactly that subject: the name on the
+  `subject` line of the claim. A subject no claim uses prints no claim and is
+  exit 0.
+- `--limit N` prints at most N items, 1 to 200; without it nothing is cut off.
+  `--after N` leaves out everything up to place N. See
+  [Reading in parts](#reading-in-parts).
 - The command reads one spec file and refuses `--overlay-spec`.
 
 Text mode prints for each claim a line `CLAIM-ID FILE:FIRST-LAST` and then the
@@ -4090,4 +4122,61 @@ raki show docs/examples/checkout.reqspec --claim claim_checkout_red_center_cta -
 
 ```json
 {"schema":"raki.spec-report.v1","command":"show","status":"ok","summary":{"claims":1,"spec_hash":"8212e4133fea8c36"},"items":[{"id":"claim_checkout_red_center_cta","kind":"requirement","status":"accepted","owner":"alice@example.com","priority":"P1","sources":[{"alias":"product_note","path":"docs/checkout.md","line_start":42,"line_end":49}],"assertions":[{"modality":"must","subject":"design_ui.color","operator":"equals","value":"design_ui.Color.red_600","condition":null},{"modality":"must","subject":"design_ui.position","operator":"equals","value":"design_ui.Position.center","condition":null}],"span":{"file":"docs/examples/checkout.reqspec","line_start":35,"line_end":43,"text":"requirement checkout_red_center_cta\n  owner alice\n  priority P1\n  source product_note\n{\n  subject checkout.primary_cta\n  must design_ui.color == design_ui.Color.red_600\n  must design_ui.position == design_ui.Position.center\n}"}}],"diagnostics":[]}
+```
+
+### Reading in parts
+
+A run with `--subject`, `--names`, `--limit` or `--after` has three more keys in
+`summary`:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `matched` | number | How many items match in total, printed or not. |
+| `truncated` | boolean | `true` when matching items are left after the last one printed. |
+| `next_after` | number or null | The `--after` value of the next part; `null` when nothing is left. |
+
+Repeat the run with `--after` set to `next_after` until it is `null`: every
+matching item is then printed once, in order. The place of a claim is its
+position among all claims of the file, not its id, because two claims can share
+an id. If `spec_hash` changes between two parts, the spec changed: start again.
+Text mode prints the next place on stderr.
+
+```sh
+raki show docs/examples/checkout.reqspec --subject mart.current_claims.owner_email   # exit 0
+```
+
+```text
+claim_current_claims_owner_lineage docs/examples/checkout.reqspec:55-62
+lineage requirement current_claims_owner_lineage
+  owner alice
+  priority P2
+  source lineage_note
+{
+  subject mart.current_claims.owner_email
+  must lineage.column("mart.current_claims.owner_email") derives_from lineage.column("attr_Person_email.value")
+}
+```
+
+### The names of a spec: `--names`
+
+`raki show REQSPEC-PATH --names` prints the names the claims use, whatever their
+status, instead of the claims: every subject, then every `forall` type, then
+every full attribute id, each group sorted. These are the names the
+[name check of `propose`](#name-check-of-propose) knows. `--names` cannot be
+used with `--claim` or `--subject`; `--limit` and `--after` count places in this
+list. `summary` has `names` (number of items) in place of `claims`.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `kind` | string | `subject`, `forall` or `attribute`. |
+| `name` | string | The subject, the type or the full attribute id. |
+| `alias` | string or null | Attributes only. For an attribute of a `forall` type, the id by which a claim without that `forall` names the same attribute. |
+| `subjects` | array of strings | Attributes only. The subjects the attribute is used under; `[]` when it is used only in claims without a subject. |
+
+```sh
+raki show docs/examples/checkout.reqspec --names --limit 3 --format json   # exit 0
+```
+
+```json
+{"schema":"raki.spec-report.v1","command":"show","status":"ok","summary":{"names":3,"matched":14,"truncated":true,"next_after":3,"spec_hash":"8212e4133fea8c36"},"items":[{"kind":"subject","name":"api.POST(\"/checkout\")"},{"kind":"subject","name":"checkout.primary_cta"},{"kind":"subject","name":"conflict.lifecycle"}],"diagnostics":[]}
 ```

@@ -699,7 +699,7 @@ fn the_four_methods_are_answered_and_initialize_names_each_of_the_four_versions(
     );
     let listed = Json::parse(&lines[1]);
     assert_eq!(listed.get("result").keys(), ["tools"]);
-    assert_eq!(listed.get("result").get("tools").arr().len(), 9);
+    assert_eq!(listed.get("result").get("tools").arr().len(), 10);
     let checked = ToolResult::of(&lines[2]);
     assert_eq!(checked.status(), "ok");
     assert!(!checked.is_error);
@@ -759,7 +759,7 @@ fn an_answer_is_the_same_with_and_without_initialize() {
 // ADR-0016 section 4: the tool table
 // ---------------------------------------------------------------------------
 
-/// The ten tools with the command each one runs (ADR-0016 section 4)
+/// The ten tools with the command each one runs (ADR-0016 section 4, ADR-0033)
 /// and arguments that fit the schema and make that command fail.
 fn tools_and_commands() -> Vec<(&'static str, &'static str, String)> {
     let key = "\"idempotency_key\":\"names-key-0001\"";
@@ -798,12 +798,13 @@ fn tools_and_commands() -> Vec<(&'static str, &'static str, String)> {
             "apply",
             format!("{{\"proposal\":\"{UNKNOWN_PROPOSAL}\",\"token\":\"appr-0\",{key}}}"),
         ),
+        ("show", "show", format!("{{{spec}}}")),
     ]
 }
 
 /// `tools/list` gives each tool exactly the keys `name`, `description` and
 /// `inputSchema`, and an `inputSchema` exactly the keys `type`,
-/// `properties`, `required` and `additionalProperties`. There are nine
+/// `properties`, `required` and `additionalProperties`. There are ten
 /// tools. A name is the name of the command the tool runs with `-` and the
 /// space written as `_`, and has no prefix: the command of each tool is the
 /// one that writes `raki <command>:` to the standard error of the server
@@ -818,8 +819,8 @@ fn each_tool_has_three_keys_and_the_name_of_its_command() {
     );
     let listed = Json::parse(&lines[0]);
     let tools = listed.get("result").get("tools").arr();
-    assert_eq!(tools.len(), 9);
-    assert_eq!(table.len(), 9);
+    assert_eq!(tools.len(), 10);
+    assert_eq!(table.len(), 10);
     for (tool, (name, command, _)) in tools.iter().zip(&table) {
         assert_eq!(tool.keys(), ["name", "description", "inputSchema"]);
         assert_eq!(tool.get("name").str(), *name);
@@ -902,7 +903,13 @@ fn the_proposal_tools_have_no_argument_for_the_priority_cap() {
     };
     assert_eq!(
         properties("propose"),
-        ["spec", "fragment", "store", "idempotency_key"]
+        [
+            "spec",
+            "fragment",
+            "store",
+            "idempotency_key",
+            "strict_names"
+        ]
     );
     assert_eq!(
         properties("approve"),

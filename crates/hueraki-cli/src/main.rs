@@ -4033,52 +4033,283 @@ fn print_rank(
     }
 }
 
-/// `raki show <path> [--claim <id>]` (ADR-0032): the fields and the source
-/// text of every claim of a spec, or of the claims with one id, in document
-/// order and whatever their status.
+/// The largest `--limit` of `raki show` (ADR-0033 section 2).
+const SHOW_MAX_LIMIT: usize = 200;
+
+/// The options of `raki show` beside `--format`.
+#[derive(Default)]
+struct ShowOptions {
+    claim: Option<String>,
+    subject: Option<String>,
+    names: bool,
+    limit: Option<usize>,
+    after: Option<usize>,
+}
+
+impl ShowOptions {
+    /// Split the arguments into the options and the positional arguments.
+    /// Pure. `Err` is the message of a usage error.
+    fn parse(args: Vec<String>) -> Result<(Self, Vec<String>), String> {
+        let mut options = ShowOptions::default();
+        let mut positional: Vec<String> = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
+        let mut iter = args.into_iter();
+        while let Some(arg) = iter.next() {
+            if !arg.starts_with('-') {
+                positional.push(arg);
+                continue;
+            }
+            if !matches!(
+                arg.as_str(),
+                "--claim" | "--subject" | "--names" | "--limit" | "--after"
+            ) {
+                return Err(format!("unknown flag `{arg}`"));
+            }
+            if !seen.insert(arg.clone()) {
+                return Err(format!("{arg} given more than once"));
+            }
+            if arg == "--names" {
+                options.names = true;
+                continue;
+            }
+            let value = iter
+                .next()
+                .filter(|value| !value.is_empty() && !value.starts_with('-'))
+                .ok_or_else(|| format!("{arg} requires a value"))?;
+            match arg.as_str() {
+                "--claim" => options.claim = Some(value),
+                "--subject" => options.subject = Some(value),
+                "--limit" => {
+                    let limit = parse_plain_digits(&value)
+                        .filter(|limit| (1..=SHOW_MAX_LIMIT).contains(limit))
+                        .ok_or_else(|| {
+                            format!(
+                                "--limit takes a number from 1 to {SHOW_MAX_LIMIT}, not `{value}`"
+                            )
+                        })?;
+                    options.limit = Some(limit);
+                }
+                _ => {
+                    let after = parse_plain_digits(&value).ok_or_else(|| {
+                        format!("--after takes a number that is 0 or more, not `{value}`")
+                    })?;
+                    options.after = Some(after);
+                }
+            }
+        }
+        if options.names && (options.claim.is_some() || options.subject.is_some()) {
+            return Err("--names cannot be used with --claim or --subject".to_owned());
+        }
+        Ok((options, positional))
+    }
+
+    /// True when the run reports `matched`, `truncated` and `next_after`:
+    /// a run with none of the options of ADR-0033 prints what it printed
+    /// before them.
+    fn is_paged(&self) -> bool {
+        self.subject.is_some() || self.names || self.limit.is_some() || self.after.is_some()
+    }
+
+    /// The part of `matching` this run prints. Each item comes with its
+    /// 1-based place, in ascending order.
+    fn page<T>(&self, matching: Vec<(usize, T)>) -> ShowPage<T> {
+        let matched = matching.len();
+        let after = self.after.unwrap_or(0);
+        let mut rest = matching.into_iter().filter(|(place, _)| *place > after);
+        let mut last = after;
+        let items: Vec<T> = rest
+            .by_ref()
+            .take(self.limit.unwrap_or(usize::MAX))
+            .map(|(place, item)| {
+                last = place;
+                item
+            })
+            .collect();
+        ShowPage {
+            items,
+            matched,
+            next_after: rest.next().map(|_| last),
+        }
+    }
+}
+
+/// A number written in ASCII digits only: no sign, no space.
+fn parse_plain_digits(text: &str) -> Option<usize> {
+    text.bytes()
+        .all(|byte| byte.is_ascii_digit())
+        .then(|| text.parse().ok())
+        .flatten()
+}
+
+/// One part of the items of a `raki show` run (ADR-0033 section 2).
+struct ShowPage<T> {
+    items: Vec<T>,
+    /// How many items match, printed or not.
+    matched: usize,
+    /// The `--after` of the next part; `None` when nothing is left.
+    next_after: Option<usize>,
+}
+
+impl<T> ShowPage<T> {
+    /// `summary`: the number of items under `count_key` and, for a paged
+    /// run, where the part stands in the whole.
+    fn summary(&self, count_key: &'static str, paged: bool) -> Vec<(&'static str, String)> {
+        let mut summary = vec![(count_key, self.items.len().to_string())];
+        if paged {
+            summary.push(("matched", self.matched.to_string()));
+            summary.push(("truncated", self.next_after.is_some().to_string()));
+            summary.push((
+                "next_after",
+                self.next_after
+                    .map_or_else(|| "null".to_owned(), |after| after.to_string()),
+            ));
+        }
+        summary
+    }
+
+    /// Text mode: say on stderr that items are left.
+    fn note_cut_off(&self) {
+        if let Some(after) = self.next_after {
+            eprintln!(
+                "raki show: cut off: {} of {} matching items printed; continue with --after {after}",
+                self.items.len(),
+                self.matched
+            );
+        }
+    }
+}
+
+/// One name of a spec, as `raki show --names` lists it (ADR-0033 section 4).
+enum SpecName {
+    Subject(String),
+    Forall(String),
+    Attribute {
+        id: String,
+        alias: Option<String>,
+        subjects: std::collections::BTreeSet<String>,
+    },
+}
+
+impl SpecName {
+    fn json(&self) -> String {
+        match self {
+            SpecName::Subject(name) => json_object(&[
+                ("kind", json_string("subject")),
+                ("name", json_string(name)),
+            ]),
+            SpecName::Forall(name) => {
+                json_object(&[("kind", json_string("forall")), ("name", json_string(name))])
+            }
+            SpecName::Attribute {
+                id,
+                alias,
+                subjects,
+            } => json_object(&[
+                ("kind", json_string("attribute")),
+                ("name", json_string(id)),
+                ("alias", json_opt_string(alias.as_deref())),
+                ("subjects", json_string_array(subjects.iter())),
+            ]),
+        }
+    }
+
+    /// The line of text mode.
+    fn line(&self) -> String {
+        match self {
+            SpecName::Subject(name) => format!("subject {name}"),
+            SpecName::Forall(name) => format!("forall {name}"),
+            SpecName::Attribute {
+                id,
+                alias,
+                subjects,
+            } => {
+                let mut line = format!("attribute {id}");
+                if let Some(alias) = alias {
+                    line.push_str(&format!(" alias={alias}"));
+                }
+                if !subjects.is_empty() {
+                    let subjects: Vec<&str> = subjects.iter().map(String::as_str).collect();
+                    line.push_str(&format!(" subjects={}", subjects.join(",")));
+                }
+                line
+            }
+        }
+    }
+}
+
+/// True when `claim` has the subject `name` (ADR-0033 section 3): on its
+/// `subject` line, or as the subject the solver compares one of its
+/// assertions under.
+fn claim_has_subject(claim: &hueraki_core::Claim, name: &str) -> bool {
+    claim
+        .subject
+        .as_ref()
+        .is_some_and(|subject| subject.entity_type == name)
+        || claim
+            .assertions
+            .iter()
+            .any(|assertion| hueraki_solver::assertion_subject(claim, assertion) == Some(name))
+}
+
+/// `raki show <path>` (ADR-0032, ADR-0033): the fields and the source text
+/// of the claims of a spec in document order and whatever their status, or
+/// with `--names` the names the claims use.
 fn show(args: Vec<String>, format: SpecFormat) {
     let usage_error = |message: String| -> ! {
         eprintln!("raki show: {message}");
         spec_fail("show", format, SpecStatus::UsageError, &[message]);
     };
-    let mut wanted: Option<String> = None;
-    let mut positional: Vec<String> = Vec::new();
-    let mut iter = args.into_iter();
-    while let Some(arg) = iter.next() {
-        if arg == "--claim" {
-            if wanted.is_some() {
-                usage_error("--claim given more than once".to_owned());
-            }
-            match iter.next() {
-                Some(id) if !id.is_empty() && !id.starts_with('-') => wanted = Some(id),
-                _ => usage_error("--claim requires a value".to_owned()),
-            }
-        } else if arg.starts_with('-') {
-            usage_error(format!("unknown flag `{arg}`"));
-        } else {
-            positional.push(arg);
-        }
-    }
+    let (options, positional) = match ShowOptions::parse(args) {
+        Ok(parsed) => parsed,
+        Err(message) => usage_error(message),
+    };
     refuse_extra_argument("show", format, &positional, 1);
     let (path, source, document) = read_document("show", positional.into_iter().next(), format);
 
-    // Claims and their line ranges are paired by position: two claims of
-    // different kinds can have one id.
-    let selected: Vec<(&hueraki_core::Claim, hueraki_spec::ClaimSpan)> = document
-        .claims
-        .iter()
-        .zip(document.claim_spans.iter().copied())
-        .filter(|(claim, _)| wanted.as_deref().is_none_or(|id| claim.id.as_str() == id))
-        .collect();
-    if let Some(id) = wanted.filter(|_| selected.is_empty()) {
+    if options.names {
+        show_names(&document, &options, format);
+        return;
+    }
+
+    let has_id = |claim: &hueraki_core::Claim| {
+        options
+            .claim
+            .as_deref()
+            .is_none_or(|id| claim.id.as_str() == id)
+    };
+    if let Some(id) = options
+        .claim
+        .as_deref()
+        .filter(|_| !document.claims.iter().any(has_id))
+    {
         let message = format!("unknown claim `{id}`: {path} declares no claim with that id");
         eprintln!("raki show: {message}");
         spec_fail("show", format, SpecStatus::MissingInput, &[message]);
     }
+    // Claims and their line ranges are paired by position, and the place of
+    // a claim is its position too: two claims of different kinds can have
+    // one id.
+    let matching: Vec<(usize, (&hueraki_core::Claim, hueraki_spec::ClaimSpan))> = (1..)
+        .zip(
+            document
+                .claims
+                .iter()
+                .zip(document.claim_spans.iter().copied()),
+        )
+        .filter(|(_, (claim, _))| {
+            has_id(claim)
+                && options
+                    .subject
+                    .as_deref()
+                    .is_none_or(|name| claim_has_subject(claim, name))
+        })
+        .collect();
+    let page = options.page(matching);
 
     let lines: Vec<&str> = source.split_inclusive('\n').collect();
     if format == SpecFormat::Json {
-        let items: Vec<String> = selected
+        let items: Vec<String> = page
+            .items
             .iter()
             .map(|(claim, span)| {
                 show_claim_json(&document, claim, &path, *span, span_text(&lines, *span))
@@ -4089,23 +4320,52 @@ fn show(args: Vec<String>, format: SpecFormat) {
             render_spec_envelope(
                 "show",
                 SpecStatus::Ok,
-                &[("claims", items.len().to_string())],
+                &page.summary("claims", options.is_paged()),
                 &items,
                 &diagnostic_strings(&document.diagnostics),
             )
         );
         return;
     }
-    if selected.is_empty() {
+    if page.items.is_empty() {
         println!("(none)");
     }
-    for (index, (claim, span)) in selected.iter().enumerate() {
+    for (index, (claim, span)) in page.items.iter().enumerate() {
         if index > 0 {
             println!();
         }
         println!("{} {path}:{}-{}", claim.id, span.line_start, span.line_end);
         println!("{}", span_text(&lines, *span));
     }
+    page.note_cut_off();
+}
+
+/// `raki show <path> --names` (ADR-0033 section 4): the names of the
+/// vocabulary the name check of `raki propose` reads.
+fn show_names(document: &hueraki_spec::ReqSpecDocument, options: &ShowOptions, format: SpecFormat) {
+    let names = SpecVocabulary::of(&document.claims).names();
+    let page = options.page((1..).zip(names).collect());
+    if format == SpecFormat::Json {
+        let items: Vec<String> = page.items.iter().map(SpecName::json).collect();
+        println!(
+            "{}",
+            render_spec_envelope(
+                "show",
+                SpecStatus::Ok,
+                &page.summary("names", options.is_paged()),
+                &items,
+                &diagnostic_strings(&document.diagnostics),
+            )
+        );
+        return;
+    }
+    if page.items.is_empty() {
+        println!("(none)");
+    }
+    for name in &page.items {
+        println!("{}", name.line());
+    }
+    page.note_cut_off();
 }
 
 /// The source text of `span`, byte for byte, without the newline that ends
@@ -7765,6 +8025,30 @@ impl SpecVocabulary {
             }
         }
         vocabulary
+    }
+
+    /// The names as a list (ADR-0033 section 4): the subjects, the `forall`
+    /// types and the full attribute ids, each group sorted and without
+    /// repeats.
+    fn names(&self) -> Vec<SpecName> {
+        use std::collections::{BTreeMap, BTreeSet};
+        let mut attributes: BTreeMap<&str, (Option<&str>, BTreeSet<String>)> = BTreeMap::new();
+        for known in &self.assertions {
+            let (alias, subjects) = attributes.entry(known.attribute.as_str()).or_default();
+            *alias = alias.or(known.attribute.alias());
+            subjects.extend(known.subject.clone());
+        }
+        let subjects = self.subjects.iter().cloned().map(SpecName::Subject);
+        let forall_types = self.forall_types.iter().cloned().map(SpecName::Forall);
+        let attributes =
+            attributes
+                .into_iter()
+                .map(|(id, (alias, subjects))| SpecName::Attribute {
+                    id: id.to_owned(),
+                    alias: alias.map(str::to_owned),
+                    subjects,
+                });
+        subjects.chain(forall_types).chain(attributes).collect()
     }
 }
 
@@ -11763,6 +12047,10 @@ enum McpArgKind {
     Key,
     /// An array of [`McpArgKind::Text`] strings; `claims` needs one item.
     List,
+    /// A boolean (ADR-0033 §1). `false` is the same as no argument.
+    Flag,
+    /// An integer from `min` to `max` in plain digits (ADR-0033 §1).
+    Integer { min: usize, max: Option<usize> },
 }
 
 struct McpArg {
@@ -11792,9 +12080,12 @@ const MCP_SPEC: McpArg = mcp_arg("spec", McpArgKind::Text, true);
 const MCP_STORE: McpArg = mcp_arg("store", McpArgKind::Text, false);
 const MCP_KEY: McpArg = mcp_arg("idempotency_key", McpArgKind::Key, true);
 
-/// The ten tools (ADR-0016 §4, ADR-0025 §1), in the order `tools/list`
+/// The bound of a `show` call without `limit` (ADR-0033 §2).
+const MCP_SHOW_DEFAULT_LIMIT: usize = 50;
+
+/// The ten tools (ADR-0016 §4, ADR-0033 §1), in the order `tools/list`
 /// returns.
-const MCP_TOOLS: [McpTool; 9] = [
+const MCP_TOOLS: [McpTool; 10] = [
     McpTool {
         name: "check",
         description: "Parse a ReqSpec file and report its module, claims and parse errors.",
@@ -11830,12 +12121,13 @@ const MCP_TOOLS: [McpTool; 9] = [
     },
     McpTool {
         name: "propose",
-        description: "Check a ReqSpec fragment (text) against a spec and store it as a pending proposal. Writes no spec.",
+        description: "Check a fragment (text) against a spec and store it as a proposal. With strict_names: only checks, stores no proposal.",
         args: &[
             MCP_SPEC,
             mcp_arg("fragment", McpArgKind::Fragment, true),
             MCP_STORE,
             MCP_KEY,
+            mcp_arg("strict_names", McpArgKind::Flag, false),
         ],
     },
     McpTool {
@@ -11860,6 +12152,25 @@ const MCP_TOOLS: [McpTool; 9] = [
             MCP_KEY,
         ],
     },
+    McpTool {
+        name: "show",
+        description: "Read claims with their text (by claim id or subject) or, with names, the known names. Next part: after=next_after.",
+        args: &[
+            MCP_SPEC,
+            mcp_arg("claim", McpArgKind::Text, false),
+            mcp_arg("subject", McpArgKind::Text, false),
+            mcp_arg("names", McpArgKind::Flag, false),
+            mcp_arg(
+                "limit",
+                McpArgKind::Integer {
+                    min: 1,
+                    max: Some(SHOW_MAX_LIMIT),
+                },
+                false,
+            ),
+            mcp_arg("after", McpArgKind::Integer { min: 0, max: None }, false),
+        ],
+    },
 ];
 
 /// The `inputSchema` of `tool`: an object schema that names every argument,
@@ -11871,12 +12182,23 @@ fn mcp_input_schema(tool: &McpTool) -> String {
         .map(|arg| {
             let schema = match arg.kind {
                 McpArgKind::List if arg.required => {
-                    r#"{"type":"array","items":{"type":"string"},"minItems":1}"#
+                    r#"{"type":"array","items":{"type":"string"},"minItems":1}"#.to_owned()
                 }
-                McpArgKind::List => r#"{"type":"array","items":{"type":"string"}}"#,
-                _ => r#"{"type":"string"}"#,
+                McpArgKind::List => r#"{"type":"array","items":{"type":"string"}}"#.to_owned(),
+                McpArgKind::Flag => r#"{"type":"boolean"}"#.to_owned(),
+                McpArgKind::Integer { min, max } => {
+                    let mut fields = vec![
+                        ("type", json_string("integer")),
+                        ("minimum", min.to_string()),
+                    ];
+                    fields.extend(max.map(|max| ("maximum", max.to_string())));
+                    json_object(&fields)
+                }
+                McpArgKind::Text | McpArgKind::Fragment | McpArgKind::Key => {
+                    r#"{"type":"string"}"#.to_owned()
+                }
             };
-            (arg.name, schema.to_owned())
+            (arg.name, schema)
         })
         .collect();
     let required = tool
@@ -11912,9 +12234,15 @@ fn mcp_tools_list() -> String {
 struct McpArguments {
     texts: Vec<(&'static str, String)>,
     lists: Vec<(&'static str, Vec<String>)>,
+    /// The boolean arguments that are `true`.
+    flags: Vec<&'static str>,
 }
 
 impl McpArguments {
+    fn flag(&self, name: &str) -> bool {
+        self.flags.contains(&name)
+    }
+
     fn text(&self, name: &str) -> Option<&str> {
         self.texts
             .iter()
@@ -11994,7 +12322,23 @@ fn mcp_check_arguments(
                 }
                 checked.lists.push((name, values));
             }
+            (McpArgKind::Flag, McpJson::Bool(set)) => {
+                if *set {
+                    checked.flags.push(name);
+                }
+            }
+            (McpArgKind::Integer { min, max }, McpJson::Number(text)) => {
+                let number = parse_plain_digits(text)
+                    .filter(|number| *number >= min && max.is_none_or(|max| *number <= max))
+                    .ok_or_else(|| match max {
+                        Some(max) => format!("`{name}` is not an integer from {min} to {max}"),
+                        None => format!("`{name}` is not an integer of {min} or more"),
+                    })?;
+                checked.texts.push((name, number.to_string()));
+            }
             (McpArgKind::List, _) => return Err(format!("`{name}` is not an array of strings")),
+            (McpArgKind::Flag, _) => return Err(format!("`{name}` is not true or false")),
+            (McpArgKind::Integer { .. }, _) => return Err(format!("`{name}` is not an integer")),
             _ => return Err(format!("`{name}` is not a string")),
         }
     }
@@ -12038,6 +12382,12 @@ fn mcp_command_line(
             }
             push(&["lineage", &text("spec"), &text("node")]);
         }
+        "propose" if arguments.flag("strict_names") => {
+            // ADR-0033 §5: the read-only form. It records nothing, so it
+            // takes neither the store nor the key.
+            push(&["propose", &text("spec"), "--claims", "-", STRICT_NAMES_FLAG]);
+            return Ok((argv, Some(text("fragment"))));
+        }
         "propose" => {
             push(&["propose", &text("spec"), "--claims", "-", "--record"]);
             stdin = Some(text("fragment"));
@@ -12063,6 +12413,24 @@ fn mcp_command_line(
                 push(&["--expect-hash", version]);
             }
             stdin = Some(text("token"));
+        }
+        "show" => {
+            // ADR-0033 §2: a call always has a bound.
+            let default_limit = MCP_SHOW_DEFAULT_LIMIT.to_string();
+            let limit = arguments.text("limit").unwrap_or(&default_limit);
+            push(&["show", &text("spec"), "--limit", limit]);
+            for (name, flag) in [
+                ("claim", "--claim"),
+                ("subject", "--subject"),
+                ("after", "--after"),
+            ] {
+                if let Some(value) = arguments.text(name) {
+                    push(&[flag, value]);
+                }
+            }
+            if arguments.flag("names") {
+                push(&["--names"]);
+            }
         }
         other => return Err(format!("unknown tool `{other}`")),
     }
@@ -13676,6 +14044,9 @@ Exit 0 on success; 2 for a usage error, a malformed fixture
 ";
 
 const HELP_SHOW: &str = "usage: raki show <path> [--claim <id>] [--format json|text]
+         [--subject <name>] [--limit <n>] [--after <n>]
+       raki show <path> --names [--limit <n>] [--after <n>]
+         [--format json|text]
 
 Print every claim of <path> in document order, rejected, superseded and
 waived ones included. Text output has, per claim, a line
@@ -13684,6 +14055,16 @@ written in the file, from its header to its closing `}`.
   --claim <id>    only the claims with this id (`claim_<name>`, as
                   `raki rank` prints it). Two claims of different kinds
                   can share a name; then both are printed.
+  --subject <name>
+                  only the claims with exactly this subject
+  --names         the names the claims use instead of the claims: every
+                  subject, `forall` type and full attribute id, the
+                  names `raki propose` knows
+  --limit <n>     print at most <n> items, 1 to 200
+  --after <n>     leave out everything up to place <n>: the place of a
+                  claim in the file, or of a name in the list. When a
+                  run is cut off, the next place is `next_after` of the
+                  JSON `summary`, and is named on stderr in text mode.
   --format json   one JSON line; each item has the id, kind, status,
                   owner, priority, sources (path and lines), the
                   statements of the claim (`must`, `should`, ...) with
@@ -13850,10 +14231,16 @@ Tools (arguments, * required):
   inbox                    spec*, email*
   lineage                  spec*, node*, store
   propose                  spec*, the candidate text*, store,
-                           idempotency_key*
+                           idempotency_key*, strict_names (true or false)
   approve                  proposal*, by*, resolve, store, idempotency_key*
   apply                    proposal*, token*, expect_hash, store,
                            idempotency_key*
+  show                     spec*, claim, subject, names (true or false),
+                           limit (1 to 200, default 50), after
+`propose` with `strict_names` true only checks and stores no proposal; a
+name the spec does not use then gives the status `name_warnings`.
+`show` returns at most `limit` items; when `truncated` is true, call it
+again with `after` set to `next_after`.
 A tool call runs `raki <command> --format json` as a child process, each
 argument one argv item (no shell); an argument that begins with `-` is
 refused. `idempotency_key` is passed as --idempotency-key. `apply`
@@ -33878,7 +34265,7 @@ mod pinned_source_tests {
 
     #[test]
     fn mcp_approve_description_says_unattested() {
-        assert_eq!(MCP_TOOLS.len(), 9);
+        assert_eq!(MCP_TOOLS.len(), 10);
         let approve = MCP_TOOLS
             .iter()
             .find(|tool| tool.name == "approve")
