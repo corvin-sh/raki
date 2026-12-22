@@ -13525,26 +13525,26 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-096
 file: crates/hueraki-cli/src/main.rs
-line-start: 20565
-line-end: 21067
-symbol: check_closure_impl
+line-start: 17638
+line-end: 17644
+symbol: ClosureView
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
-date: 2026-12-16
-evidence-digest: 5609542147d6a457
+date: 2026-12-22
+evidence-digest: fbf791a8609bb133
 claim: claim_failing_claims_counted_in_claim_failures
 span-kind: impl
 
 type: lineage
 invariant-id: REQ-INV-096
 file: crates/hueraki-cli/src/main.rs
-line-start: 21552
-line-end: 21558
-symbol: ClosureView
+line-start: 20369
+line-end: 20871
+symbol: check_closure_impl
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
-date: 2026-12-15
-evidence-digest: fbf791a8609bb133
+date: 2026-12-22
+evidence-digest: a607a496cfbde48a
 claim: claim_failing_claims_counted_in_claim_failures
 span-kind: impl
 
@@ -13577,13 +13577,13 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-097
 file: crates/hueraki-cli/src/main.rs
-line-start: 20565
-line-end: 21067
+line-start: 20369
+line-end: 20871
 symbol: check_closure_impl
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
-date: 2026-12-16
-evidence-digest: 5609542147d6a457
+date: 2026-12-22
+evidence-digest: a607a496cfbde48a
 claim: claim_closure_store_flag_without_value_is_usage_error
 span-kind: impl
 
@@ -13616,13 +13616,13 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-098
 file: crates/hueraki-cli/src/main.rs
-line-start: 20565
-line-end: 21067
+line-start: 20369
+line-end: 20871
 symbol: check_closure_impl
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
-date: 2026-12-16
-evidence-digest: 5609542147d6a457
+date: 2026-12-22
+evidence-digest: a607a496cfbde48a
 claim: claim_closure_exit_code_follows_failure_counters
 span-kind: impl
 
@@ -13668,13 +13668,13 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-099
 file: crates/hueraki-cli/src/main.rs
-line-start: 20565
-line-end: 21067
+line-start: 20369
+line-end: 20871
 symbol: check_closure_impl
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
-date: 2026-12-16
-evidence-digest: 5609542147d6a457
+date: 2026-12-22
+evidence-digest: a607a496cfbde48a
 claim: claim_closure_malformed_store_or_spec_is_an_error
 span-kind: impl
 
@@ -13720,13 +13720,13 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-100
 file: crates/hueraki-cli/src/main.rs
-line-start: 20565
-line-end: 21067
+line-start: 20369
+line-end: 20871
 symbol: check_closure_impl
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
-date: 2026-12-16
-evidence-digest: 5609542147d6a457
+date: 2026-12-22
+evidence-digest: a607a496cfbde48a
 claim: claim_closure_unreadable_spec_is_an_error
 span-kind: impl
 
@@ -13759,13 +13759,13 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-101
 file: crates/hueraki-cli/src/main.rs
-line-start: 20565
-line-end: 21067
+line-start: 20369
+line-end: 20871
 symbol: check_closure_impl
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
-date: 2026-12-16
-evidence-digest: 5609542147d6a457
+date: 2026-12-22
+evidence-digest: a607a496cfbde48a
 claim: claim_closure_store_io_error_is_an_error
 span-kind: impl
 
@@ -13785,13 +13785,13 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-103
 file: crates/hueraki-cli/src/main.rs
-line-start: 20565
-line-end: 21067
+line-start: 20369
+line-end: 20871
 symbol: check_closure_impl
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
-date: 2026-12-16
-evidence-digest: 5609542147d6a457
+date: 2026-12-22
+evidence-digest: a607a496cfbde48a
 claim: claim_closure_table_stdout_is_stable
 span-kind: impl
 
@@ -13837,13 +13837,13 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-104
 file: crates/hueraki-cli/src/main.rs
-line-start: 20565
-line-end: 21067
+line-start: 20369
+line-end: 20871
 symbol: check_closure_impl
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
-date: 2026-12-16
-evidence-digest: 5609542147d6a457
+date: 2026-12-22
+evidence-digest: a607a496cfbde48a
 claim: claim_closure_stale_span_summary_on_stderr
 span-kind: impl
 
@@ -13894,8 +13894,8 @@ line-end: 20871
 symbol: check_closure_impl
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
-date: 2026-12-16
-evidence-digest: 5609542147d6a457
+date: 2026-12-22
+evidence-digest: a607a496cfbde48a
 claim: claim_closure_verbose_names_broken_targets
 span-kind: impl
 
@@ -13954,13 +13954,13 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-106
 file: crates/hueraki-cli/src/main.rs
-line-start: 20565
-line-end: 21067
+line-start: 20369
+line-end: 20871
 symbol: check_closure_impl
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
-date: 2026-12-16
-evidence-digest: 5609542147d6a457
+date: 2026-12-22
+evidence-digest: a607a496cfbde48a
 claim: claim_closure_verbose_names_unverified_spans
 span-kind: impl
 
@@ -13993,13 +13993,13 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-107
 file: crates/hueraki-cli/src/main.rs
-line-start: 20565
-line-end: 21067
+line-start: 20369
+line-end: 20871
 symbol: check_closure_impl
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
-date: 2026-12-16
-evidence-digest: 5609542147d6a457
+date: 2026-12-22
+evidence-digest: a607a496cfbde48a
 claim: claim_closure_failing_claim_named_on_stderr
 span-kind: impl
 
@@ -14539,26 +14539,26 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-116
 file: crates/hueraki-cli/src/main.rs
-line-start: 20565
-line-end: 21067
-symbol: check_closure_impl
+line-start: 20212
+line-end: 20229
+symbol: apply_caller_states
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
-date: 2026-12-16
-evidence-digest: 5609542147d6a457
+date: 2026-12-22
+evidence-digest: e6981192f86e6399
 claim: claim_unreferenced_span_is_a_warning_without_strict
 span-kind: impl
 
 type: lineage
 invariant-id: REQ-INV-116
 file: crates/hueraki-cli/src/main.rs
-line-start: 24126
-line-end: 24143
-symbol: apply_caller_states
+line-start: 20369
+line-end: 20871
+symbol: check_closure_impl
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
-date: 2026-12-15
-evidence-digest: e6981192f86e6399
+date: 2026-12-22
+evidence-digest: a607a496cfbde48a
 claim: claim_unreferenced_span_is_a_warning_without_strict
 span-kind: impl
 
@@ -14591,12 +14591,12 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-117
 file: crates/hueraki-cli/src/main.rs
-line-start: 24076
-line-end: 24093
+line-start: 20212
+line-end: 20229
 symbol: apply_caller_states
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
-date: 2026-12-13
+date: 2026-12-22
 evidence-digest: e6981192f86e6399
 claim: claim_unreferenced_span_fails_strict_closure
 span-kind: impl
@@ -14630,12 +14630,12 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-118
 file: crates/hueraki-cli/src/main.rs
-line-start: 24076
-line-end: 24093
+line-start: 20212
+line-end: 20229
 symbol: apply_caller_states
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
-date: 2026-12-13
+date: 2026-12-22
 evidence-digest: e6981192f86e6399
 claim: claim_unreferenced_symbol_is_a_cli_status_only
 span-kind: impl
@@ -14734,13 +14734,13 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-120
 file: crates/hueraki-cli/src/main.rs
-line-start: 20565
-line-end: 21067
+line-start: 20369
+line-end: 20871
 symbol: check_closure_impl
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
-date: 2026-12-16
-evidence-digest: 5609542147d6a457
+date: 2026-12-22
+evidence-digest: a607a496cfbde48a
 claim: claim_callers_path_not_a_directory_is_refused
 span-kind: impl
 
@@ -15228,6 +15228,19 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-129
 file: crates/hueraki-cli/src/main.rs
+line-start: 20369
+line-end: 20871
+symbol: check_closure_impl
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-22
+evidence-digest: a607a496cfbde48a
+claim: claim_closure_missing_store_directory_is_refused
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-129
+file: crates/hueraki-cli/src/main.rs
 line-start: 20372
 line-end: 20374
 symbol: closure_store_dir_is_missing
@@ -15235,19 +15248,6 @@ anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-16
 evidence-digest: 6e5eb91b49d80181
-claim: claim_closure_missing_store_directory_is_refused
-span-kind: impl
-
-type: lineage
-invariant-id: REQ-INV-129
-file: crates/hueraki-cli/src/main.rs
-line-start: 20565
-line-end: 21067
-symbol: check_closure_impl
-anchor: symbol
-attributed-by: solve-crew@hueraki.dev
-date: 2026-12-16
-evidence-digest: 5609542147d6a457
 claim: claim_closure_missing_store_directory_is_refused
 span-kind: impl
 
@@ -39973,13 +39973,13 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-580
 file: crates/hueraki-cli/src/main.rs
-line-start: 20565
-line-end: 21067
+line-start: 20369
+line-end: 20871
 symbol: check_closure_impl
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
-date: 2026-12-16
-evidence-digest: 5609542147d6a457
+date: 2026-12-22
+evidence-digest: a607a496cfbde48a
 claim: claim_strict_all_claims_flags_orphans_and_untagged_test_spans
 span-kind: impl
 
