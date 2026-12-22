@@ -91,14 +91,14 @@
 #    (G-TREEPATHS). Every run uses a temporary HOME, so a real default names file
 #    never leaks in.
 # 4. This repository is unchanged: same HEAD, same status.
-# Inside an export (no .git entry at its root, or EXPORT_PUBLIC_NESTED set by
-# the tool) the self-test prints one line and exits 0: no second export.
+# Inside an export or a clone of one (EXPORT_PUBLIC_NESTED set by the tool, no
+# .git, or no tools/export-denylist.txt) it prints one line and exits 0.
 # Run from the repository root.
 set -eu
 
 me=export-public-selftest
-if [ -n "${EXPORT_PUBLIC_NESTED:-}" ] || [ ! -e .git ]; then
-  echo "$me: skipped (inside an export, not a source repository)"
+if [ -n "${EXPORT_PUBLIC_NESTED:-}" ] || [ ! -e .git ] || [ ! -e tools/export-denylist.txt ]; then
+  echo "$me: skipped (inside an export or a clone of one, not the source repository)"
   exit 0
 fi
 
