@@ -335,9 +335,10 @@ const BY: &str = "dev@example.com";
 const STORE: &str = ".hueraki/store";
 const UNKNOWN_PROPOSAL: &str = "prop-0123456789abcdef0123456789abcdef";
 
-/// The ten tools of ADR-0033 §1: those of ADR-0016 §4 (the task tools were
-/// cut by issue #309, the quote tool by issue #310) and `show`.
-const TOOLS: [&str; 10] = [
+/// The twelve tools of ADR-0034 section 1: those of ADR-0016 §4 (the task
+/// tools were cut by issue #309, the quote tool by issue #310), `show`
+/// (ADR-0033 §1), `invariant_add` and `lineage_attach`.
+const TOOLS: [&str; 12] = [
     "check",
     "conflicts",
     "rank",
@@ -348,10 +349,18 @@ const TOOLS: [&str; 10] = [
     "approve",
     "apply",
     "show",
+    "invariant_add",
+    "lineage_attach",
 ];
 
 /// The tools that write: they require `idempotency_key`.
-const WRITE_TOOLS: [&str; 3] = ["propose", "approve", "apply"];
+const WRITE_TOOLS: [&str; 5] = [
+    "propose",
+    "approve",
+    "apply",
+    "invariant_add",
+    "lineage_attach",
+];
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -994,7 +1003,7 @@ fn claim_mcp_stdout_is_jsonrpc_only() {
 // ---------------------------------------------------------------------------
 
 /// `claim_mcp_tool_result_carries_envelope_and_next`: the text of every
-/// `tools/call` result, for each of the ten tools, is one JSON object
+/// `tools/call` result, for each of the twelve tools, is one JSON object
 /// on one line with top-level `schema`, `status` and a `next` array of tool
 /// names, without `exit_code`, that holds unchanged the envelope the same
 /// command prints under `--format json`. `next` follows the
@@ -1136,6 +1145,29 @@ fn claim_mcp_tool_result_carries_envelope_and_next() {
         "usage"
     );
     assert!(!bad_root.raw.contains("exit_code"), "{}", bad_root.raw);
+
+    // The two tools that link code (ADR-0034): the envelope of a store
+    // command.
+    let added = call(
+        &mut server,
+        "invariant_add",
+        &format!(
+            "{{\"id\":\"INV-R1\",\"claim\":\"claim_a\",\"title\":\"t\",\"spec\":\"{SPEC_FILE}\",\"idempotency_key\":\"result-add-0001\"}}"
+        ),
+    );
+    assert_eq!(added.status(), "ok", "{}", added.raw);
+    assert_eq!(added.field("command"), "invariant-add");
+    assert!(added.next().is_empty());
+    let attached = call(
+        &mut server,
+        "lineage_attach",
+        &format!(
+            "{{\"invariant\":\"INV-R1\",\"file\":\"{CODE_FILE}\",\"by\":\"{BY}\",\"symbol\":\"alpha\",\"idempotency_key\":\"result-attach-0001\"}}"
+        ),
+    );
+    assert_eq!(attached.status(), "ok", "{}", attached.raw);
+    assert_eq!(attached.field("command"), "lineage-attach");
+    assert!(attached.next().is_empty());
 
     let all: BTreeSet<&str> = TOOLS.into_iter().collect();
     assert_eq!(called, all, "every tool was called");
@@ -1564,12 +1596,12 @@ fn claim_mcp_write_replay_writes_once() {
 // The tool table
 // ---------------------------------------------------------------------------
 
-/// `tools/list` returns exactly the ten tools, each with a description
+/// `tools/list` returns exactly the twelve tools, each with a description
 /// of at most 120 characters and an `inputSchema` of type object that lists
 /// its required arguments and sets `additionalProperties` false; the write
 /// tools, and only they, require a string `idempotency_key`.
 #[test]
-fn tools_list_names_the_ten_tools_with_closed_schemas() {
+fn tools_list_names_the_twelve_tools_with_closed_schemas() {
     let ws = Workspace::new("list");
     let mut server = ws.server();
     // No `initialize` was sent.
@@ -1589,6 +1621,14 @@ fn tools_list_names_the_ten_tools_with_closed_schemas() {
         ("approve", vec!["proposal", "by", "idempotency_key"]),
         ("apply", vec!["proposal", "token", "idempotency_key"]),
         ("show", vec!["spec"]),
+        (
+            "invariant_add",
+            vec!["id", "claim", "title", "spec", "idempotency_key"],
+        ),
+        (
+            "lineage_attach",
+            vec!["invariant", "file", "by", "idempotency_key"],
+        ),
     ]
     .into_iter()
     .collect();
@@ -1621,7 +1661,7 @@ fn tools_list_names_the_ten_tools_with_closed_schemas() {
             let kind = properties.get(key).get("type").str();
             let expected = match key {
                 "claims" | "resolve" => "array",
-                "names" | "strict_names" => "boolean",
+                "names" | "strict_names" | "coverage" | "strict" | "require_test" => "boolean",
                 "limit" | "after" => "integer",
                 _ => "string",
             };
@@ -1630,8 +1670,8 @@ fn tools_list_names_the_ten_tools_with_closed_schemas() {
         let has_key = properties.find("idempotency_key").is_some();
         assert_eq!(has_key, WRITE_TOOLS.contains(&name), "{name}");
     }
-    // `apply` takes `expect_hash`; it is the only tool whose command
-    // accepts `--expect-hash`.
+    // `apply` takes `expect_hash`, and so do the two tools that write the
+    // store (ADR-0034): their commands accept `--expect-hash`.
     let with_version: Vec<&str> = tools
         .iter()
         .filter(|tool| {
@@ -1642,8 +1682,60 @@ fn tools_list_names_the_ten_tools_with_closed_schemas() {
         })
         .map(|tool| tool.get("name").str())
         .collect();
-    assert_eq!(with_version, ["apply"]);
-    let show = tools.last().expect("a last tool").get("inputSchema");
+    assert_eq!(with_version, ["apply", "invariant_add", "lineage_attach"]);
+    let schema_of = |name: &str| {
+        tools
+            .iter()
+            .find(|tool| tool.get("name").str() == name)
+            .unwrap_or_else(|| panic!("no tool `{name}`"))
+            .get("inputSchema")
+    };
+    assert_eq!(
+        schema_of("check").get("properties").keys(),
+        [
+            "spec",
+            "coverage",
+            "strict",
+            "require_test",
+            "claim",
+            "store"
+        ]
+    );
+    assert_eq!(
+        schema_of("invariant_add").get("properties").keys(),
+        [
+            "id",
+            "claim",
+            "title",
+            "spec",
+            "store",
+            "expect_hash",
+            "idempotency_key"
+        ]
+    );
+    assert_eq!(
+        schema_of("lineage_attach").get("properties").keys(),
+        [
+            "invariant",
+            "file",
+            "by",
+            "lines",
+            "symbol",
+            "kind",
+            "store",
+            "expect_hash",
+            "idempotency_key"
+        ]
+    );
+    assert_eq!(
+        schema_of("lineage_attach")
+            .get("properties")
+            .get("kind")
+            .get("enum")
+            .strings(),
+        ["impl", "test"]
+    );
+    let show = schema_of("show");
     assert_eq!(
         show.get("properties").keys(),
         ["spec", "claim", "subject", "names", "limit", "after"]
@@ -2025,6 +2117,12 @@ fn a_write_needs_a_well_formed_key_and_a_key_is_never_a_path() {
                 quote(CLEAN_FRAGMENT)
             ),
             "approve" => format!("{{\"proposal\":\"{UNKNOWN_PROPOSAL}\",\"by\":\"{BY}\"{key}}}"),
+            "invariant_add" => format!(
+                "{{\"id\":\"INV-K1\",\"claim\":\"claim_a\",\"title\":\"t\",\"spec\":\"{SPEC_FILE}\"{key}}}"
+            ),
+            "lineage_attach" => format!(
+                "{{\"invariant\":\"INV-K1\",\"file\":\"{CODE_FILE}\",\"by\":\"{BY}\",\"lines\":\"1-3\"{key}}}"
+            ),
             _ => format!("{{\"proposal\":\"{UNKNOWN_PROPOSAL}\",\"token\":\"appr-0\"{key}}}"),
         }
     };

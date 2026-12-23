@@ -3,6 +3,17 @@
 Each file `NNNN-title.md` in this directory records one decision. An ADR with
 `status: accepted` is not edited in place; a later ADR amends or replaces it.
 
+## Records that replace a sentence of an earlier one
+
+- [ADR-0034](0034-mcp-link-tools-and-coverage.md), MCP tools `invariant_add`
+  and `lineage_attach` and coverage through `check`: replaces the tool count
+  and list of [ADR-0033](0033-mcp-show-tool-and-strict-names.md) section 1,
+  adds two commands to the keyed commands of
+  [ADR-0016](0016-raki-mcp-stdio-server.md) section 7, adds to
+  `isError` of ADR-0016 section 5, and gives `invariant add` the JSON output
+  that [ADR-0012](0012-store-write-lock-and-expect-version.md) section 4
+  said it does not have.
+
 ## Private names in the ADR history
 
 Some ADRs name private maintainer tooling. ADR 0031 names the maintainers'

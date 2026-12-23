@@ -597,18 +597,23 @@ fn render_envelope_of(
 /// mode, where the caller printed its text instead.
 fn print_store_report(summary: &[(&str, String)], items: &[String]) {
     if let Some(report) = take_store_report() {
-        // ADR-0012 §4: the version of the store the command read or saved is
-        // the last field of `summary`. `invariant list --candidates` reads no store.
-        let mut summary = summary.to_vec();
-        let version = STORE_VERSION.lock().ok().and_then(|noted| noted.clone());
-        if let Some(version) = version {
-            summary.push(("store_hash", json_string(&version)));
-        }
-        println!(
-            "{}",
-            render_envelope(report.command, "ok", &summary, items, &stderr_lines())
-        );
+        println!("{}", store_ok_envelope(report.command, summary, items));
     }
+}
+
+/// The `ok` envelope line of the store command `command`, as
+/// [`print_store_report`] prints it and as the key record of a keyed store
+/// write holds it (ADR-0034 section 5): every stderr line of the run so far
+/// is in `diagnostics`.
+fn store_ok_envelope(command: &str, summary: &[(&str, String)], items: &[String]) -> String {
+    // ADR-0012 §4: the version of the store the command read or saved is
+    // the last field of `summary`. `invariant list --candidates` reads no store.
+    let mut summary = summary.to_vec();
+    let version = STORE_VERSION.lock().ok().and_then(|noted| noted.clone());
+    if let Some(version) = version {
+        summary.push(("store_hash", json_string(&version)));
+    }
+    render_envelope(command, "ok", &summary, items, &stderr_lines())
 }
 
 /// End the process with the exit code of `status`. A store command in JSON
@@ -798,12 +803,49 @@ fn open_store_for_write(
     expected: Option<&str>,
     fallback: SpecStatus,
 ) -> hueraki_spec::Store {
+    open_store_for_keyed_write(cmd, store_path, expected, fallback, None)
+}
+
+/// Take `store.lock` of the store at `store_path` for `cmd` and hold it
+/// until [`release_locks`] (ADR-0012 §1).
+fn hold_store_lock(cmd: &str, store_path: &Path, fallback: SpecStatus) {
     hold_lock(
         cmd,
         &store_path.join(hueraki_spec::STORE_LOCK_FILE),
         fallback,
         &format!("failed to save store at {}", store_path.display()),
     );
+}
+
+/// Take the store lock and look the idempotency key of the call up: a
+/// replay ends the process with the recorded response, a key that another
+/// call recorded is refused with `not_permitted`.
+fn hold_store_lock_for_key(
+    cmd: &str,
+    store_path: &Path,
+    fallback: SpecStatus,
+    key: Option<&WriteKey>,
+) {
+    hold_store_lock(cmd, store_path, fallback);
+    if let Err((status, message)) = replay_or_refuse(key, cmd, store_json()) {
+        eprintln!("{cmd}: {message}");
+        exit_as(status);
+    }
+}
+
+/// [`open_store_for_write`] for a command that may carry an idempotency
+/// key (ADR-0034 section 5). The key is looked up after the lock is taken
+/// and before `expected` is compared with the store: a replay ends the
+/// process here with the recorded response, and a key that another call
+/// recorded is refused with `not_permitted`. Nothing is written either way.
+fn open_store_for_keyed_write(
+    cmd: &str,
+    store_path: &Path,
+    expected: Option<&str>,
+    fallback: SpecStatus,
+    key: Option<&WriteKey>,
+) -> hueraki_spec::Store {
+    hold_store_lock_for_key(cmd, store_path, fallback, key);
     let (store, version) = match hueraki_spec::Store::open_with_version(store_path) {
         Ok(opened) => opened,
         Err(e) => {
@@ -824,6 +866,103 @@ fn open_store_for_write(
 fn store_saved(store: &hueraki_spec::Store) {
     note_store_hash(store.version());
     release_locks();
+}
+
+/// [`store_saved`] for a command that may carry an idempotency key
+/// (ADR-0034 section 5): the key is recorded after the save and before the
+/// lock is released. The record holds the `ok` envelope of the call
+/// ([`store_ok_envelope`] with `summary`) and `handle`, the invariant id.
+/// When the record cannot be written the command ends with `io_error` and
+/// says that the store was written; the save is not undone.
+fn store_saved_with_key(
+    cmd: &str,
+    store: &hueraki_spec::Store,
+    store_path: &str,
+    key: Option<&WriteKey>,
+    handle: &str,
+    summary: &[(&str, String)],
+) {
+    note_store_hash(store.version());
+    if let Some(key) = key {
+        let response = store_ok_envelope(key.command, summary, &[]);
+        let answer = KeyedAnswer {
+            handle,
+            status: "ok",
+            exit: 0,
+            next: &[],
+            response: &response,
+        };
+        let written = format!("the store at {store_path}");
+        if let Err(message) = record_key(Some(key), &answer, &written) {
+            eprintln!("{cmd}: {message}");
+            exit_as(SpecStatus::IoError);
+        }
+    }
+    release_locks();
+}
+
+/// Take `--idempotency-key K` out of the arguments of a store write command
+/// (ADR-0034 section 5). A flag without a value, a flag given twice and a
+/// key outside the format of ADR-0016 §7 are usage errors.
+fn take_idempotency_key(cmd: &str, args: &[String]) -> (Option<String>, Vec<String>) {
+    let mut key: Option<String> = None;
+    let mut rest: Vec<String> = Vec::with_capacity(args.len());
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        if arg != IDEMPOTENCY_FLAG {
+            rest.push(arg.clone());
+            continue;
+        }
+        if key.is_some() {
+            eprintln!("{cmd}: {IDEMPOTENCY_FLAG} given more than once");
+            usage_exit();
+        }
+        match iter.next() {
+            Some(value) => key = Some(value.clone()),
+            None => {
+                eprintln!("{cmd}: {IDEMPOTENCY_FLAG} requires a value");
+                usage_exit();
+            }
+        }
+    }
+    if key.as_deref().is_some_and(|raw| !is_idempotency_key(raw)) {
+        eprintln!(
+            "{cmd}: {IDEMPOTENCY_FLAG} is not a key: 8 to 128 ASCII letters, digits, `-` or `_`, \
+             the first a letter or a digit"
+        );
+        usage_exit();
+    }
+    (key, rest)
+}
+
+/// The idempotency key of a store write command (ADR-0034 section 5), or
+/// `None` when the call has none. `command` is the `command` of the
+/// envelope and of the key record; `args` are the arguments of the call
+/// without `--idempotency-key` and `--format`. When the key has a record,
+/// the lock is taken here and a replay or a key of another call ends the
+/// process, before the command reads the spec or the file of the span.
+fn store_write_key(
+    command: &'static str,
+    cmd: &str,
+    raw: Option<&str>,
+    args: &[String],
+    store_path: &Path,
+) -> Option<WriteKey> {
+    let key = match WriteKey::of_call(command, raw, args, store_path, None) {
+        Ok(key) => key,
+        Err(message) => {
+            eprintln!("{cmd}: {message}");
+            usage_exit();
+        }
+    };
+    if key
+        .as_ref()
+        .is_some_and(|key| key.file.symlink_metadata().is_ok())
+    {
+        hold_store_lock_for_key(cmd, store_path, SpecStatus::Refused, key.as_ref());
+        release_locks();
+    }
+    key
 }
 
 /// JSON string, or `null` for `None`.
@@ -1089,12 +1228,10 @@ fn run() {
             match remaining.first().map(String::as_str) {
                 // ADR-0006: `invariant add` declares an invariant for new code,
                 // with no port candidate behind it.
-                // `add`, `defer`, `remove` and `rename` have no `--format`:
+                // ADR-0034 section 2: `add` has `--format json|text`.
+                // `defer`, `remove` and `rename` have no `--format`:
                 // the text rule applies to their errors (ADR-0031 section 3).
-                Some("add") => {
-                    note_text_only();
-                    invariant_add(&remaining[1..])
-                }
+                Some("add") => invariant_add(&remaining[1..]),
                 // Issue #93 / ADR-0007: `invariant defer` marks an invariant's
                 // work as planned (`deferred` + trigger).
                 Some("defer") => {
@@ -5884,6 +6021,12 @@ fn drift_snapshot(
 // pending record whose proposal exists is a replay; a pending record whose
 // proposal does not exist counts as absent.
 // `approve` and `apply` write no pending record.
+//
+// ADR-0034 section 5: `invariant add` and `lineage attach` accept the flag
+// too. Each records its key after `store.txt` is saved and before the lock
+// is released ([`store_saved_with_key`]), with the invariant id as handle,
+// and looks the key up before `--expect-hash` is compared
+// ([`open_store_for_keyed_write`]).
 // ---------------------------------------------------------------------------
 
 /// `schema` of an idempotency record.
@@ -5945,10 +6088,10 @@ fn idempotency_request_digest(command: &str, args: &[String], extra: Option<&[u8
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct IdempotencyRecord {
     key_sha256: String,
-    /// `propose`, `approve` or `apply`.
+    /// `propose`, `approve`, `apply`, `invariant-add` or `lineage-attach`.
     command: String,
     request_sha256: String,
-    /// The proposal id of the call.
+    /// The proposal id of the call; the invariant id for a store write.
     handle: String,
     status: String,
     exit: i32,
@@ -12051,6 +12194,9 @@ enum McpArgKind {
     Flag,
     /// An integer from `min` to `max` in plain digits (ADR-0033 §1).
     Integer { min: usize, max: Option<usize> },
+    /// One of the listed words (ADR-0034 section 3): the `kind` of
+    /// `lineage_attach`.
+    Choice(&'static [&'static str]),
 }
 
 struct McpArg {
@@ -12083,13 +12229,29 @@ const MCP_KEY: McpArg = mcp_arg("idempotency_key", McpArgKind::Key, true);
 /// The bound of a `show` call without `limit` (ADR-0033 §2).
 const MCP_SHOW_DEFAULT_LIMIT: usize = 50;
 
-/// The ten tools (ADR-0016 §4, ADR-0033 §1), in the order `tools/list`
-/// returns.
-const MCP_TOOLS: [McpTool; 10] = [
+const MCP_EXPECT_HASH: McpArg = mcp_arg("expect_hash", McpArgKind::Text, false);
+
+/// The span kinds of `lineage_attach` (ADR-0034 section 3).
+const MCP_SPAN_KINDS: &[&str] = &["impl", "test"];
+
+/// The arguments of `check` that belong to its coverage form (ADR-0034
+/// section 6): each needs `coverage` true.
+const MCP_COVERAGE_ONLY: [&str; 4] = ["strict", "require_test", "claim", "store"];
+
+/// The twelve tools (ADR-0016 §4, ADR-0033 §1, ADR-0034 section 1), in the
+/// order `tools/list` returns.
+const MCP_TOOLS: [McpTool; 12] = [
     McpTool {
         name: "check",
-        description: "Parse a ReqSpec file and report its module, claims and parse errors.",
-        args: &[MCP_SPEC],
+        description: "Parse a ReqSpec file and report its claims and parse errors. With coverage: check that claims have code and test spans.",
+        args: &[
+            MCP_SPEC,
+            mcp_arg("coverage", McpArgKind::Flag, false),
+            mcp_arg("strict", McpArgKind::Flag, false),
+            mcp_arg("require_test", McpArgKind::Flag, false),
+            mcp_arg("claim", McpArgKind::Text, false),
+            MCP_STORE,
+        ],
     },
     McpTool {
         name: "conflicts",
@@ -12147,7 +12309,7 @@ const MCP_TOOLS: [McpTool; 10] = [
         args: &[
             mcp_arg("proposal", McpArgKind::Text, true),
             mcp_arg("token", McpArgKind::Text, true),
-            mcp_arg("expect_hash", McpArgKind::Text, false),
+            MCP_EXPECT_HASH,
             MCP_STORE,
             MCP_KEY,
         ],
@@ -12169,6 +12331,34 @@ const MCP_TOOLS: [McpTool; 10] = [
                 false,
             ),
             mcp_arg("after", McpArgKind::Integer { min: 0, max: None }, false),
+        ],
+    },
+    McpTool {
+        name: "invariant_add",
+        description: "Add an invariant (status proposed) for a claim of the spec. Then link code and tests with lineage_attach.",
+        args: &[
+            mcp_arg("id", McpArgKind::Text, true),
+            mcp_arg("claim", McpArgKind::Text, true),
+            mcp_arg("title", McpArgKind::Text, true),
+            MCP_SPEC,
+            MCP_STORE,
+            MCP_EXPECT_HASH,
+            MCP_KEY,
+        ],
+    },
+    McpTool {
+        name: "lineage_attach",
+        description: "Link a code or test span (kind impl or test), by lines (a-b) or by symbol, to an invariant of the store.",
+        args: &[
+            mcp_arg("invariant", McpArgKind::Text, true),
+            mcp_arg("file", McpArgKind::Text, true),
+            mcp_arg("by", McpArgKind::Text, true),
+            mcp_arg("lines", McpArgKind::Text, false),
+            mcp_arg("symbol", McpArgKind::Text, false),
+            mcp_arg("kind", McpArgKind::Choice(MCP_SPAN_KINDS), false),
+            MCP_STORE,
+            MCP_EXPECT_HASH,
+            MCP_KEY,
         ],
     },
 ];
@@ -12194,6 +12384,10 @@ fn mcp_input_schema(tool: &McpTool) -> String {
                     fields.extend(max.map(|max| ("maximum", max.to_string())));
                     json_object(&fields)
                 }
+                McpArgKind::Choice(words) => json_object(&[
+                    ("type", json_string("string")),
+                    ("enum", json_string_array(words.iter())),
+                ]),
                 McpArgKind::Text | McpArgKind::Fragment | McpArgKind::Key => {
                     r#"{"type":"string"}"#.to_owned()
                 }
@@ -12336,6 +12530,12 @@ fn mcp_check_arguments(
                     })?;
                 checked.texts.push((name, number.to_string()));
             }
+            (McpArgKind::Choice(words), McpJson::String(text)) => {
+                if !words.contains(&text.as_str()) {
+                    return Err(format!("`{name}` is not one of: {}", words.join(", ")));
+                }
+                checked.texts.push((name, text.clone()));
+            }
             (McpArgKind::List, _) => return Err(format!("`{name}` is not an array of strings")),
             (McpArgKind::Flag, _) => return Err(format!("`{name}` is not true or false")),
             (McpArgKind::Integer { .. }, _) => return Err(format!("`{name}` is not an integer")),
@@ -12367,7 +12567,30 @@ fn mcp_command_line(
     let mut push = |items: &[&str]| argv.extend(items.iter().map(|item| (*item).to_owned()));
     let mut stdin = None;
     match tool.name {
-        "check" | "conflicts" | "rank" => push(&[tool.name, &text("spec")]),
+        "check" if arguments.flag("coverage") => {
+            // ADR-0034 section 6: the coverage form. `--store` is added
+            // below, as for every tool.
+            push(&["check", "--coverage", "--spec", &text("spec")]);
+            if let Some(claim) = arguments.text("claim") {
+                push(&["--claim", claim]);
+            }
+            if arguments.flag("strict") {
+                push(&["--strict"]);
+            }
+            if arguments.flag("require_test") {
+                push(&["--require-test"]);
+            }
+        }
+        "check" => {
+            // ADR-0034 section 6: an option of the coverage form without
+            // `coverage` true is refused; the spec form takes none of them.
+            let given = |name: &str| arguments.flag(name) || arguments.text(name).is_some();
+            if let Some(name) = MCP_COVERAGE_ONLY.iter().find(|name| given(name)) {
+                return Err(format!("`{name}` needs `coverage` true"));
+            }
+            push(&["check", &text("spec")]);
+        }
+        "conflicts" | "rank" => push(&[tool.name, &text("spec")]),
         "backlog" => {
             push(&["backlog", "--root", &text("root")]);
             if let Some(severity) = arguments.text("severity") {
@@ -12432,10 +12655,54 @@ fn mcp_command_line(
                 push(&["--names"]);
             }
         }
+        "invariant_add" => {
+            // ADR-0034 section 2.
+            push(&[
+                "invariant",
+                "add",
+                "--id",
+                &text("id"),
+                "--claim",
+                &text("claim"),
+                "--title",
+                &text("title"),
+                "--spec",
+                &text("spec"),
+            ]);
+        }
+        "lineage_attach" => {
+            // ADR-0034 section 3: a span is a line range or a symbol.
+            if arguments.text("lines").is_none() && arguments.text("symbol").is_none() {
+                return Err("`lineage_attach` needs `lines` or `symbol`".to_owned());
+            }
+            push(&[
+                "lineage",
+                "attach",
+                "--invariant",
+                &text("invariant"),
+                "--file",
+                &text("file"),
+            ]);
+            for (name, flag) in [
+                ("lines", "--lines"),
+                ("symbol", "--symbol"),
+                ("kind", SPAN_KIND_FLAG),
+                ("by", "--by"),
+            ] {
+                if let Some(value) = arguments.text(name) {
+                    push(&[flag, value]);
+                }
+            }
+        }
         other => return Err(format!("unknown tool `{other}`")),
     }
     if let Some(store) = arguments.text("store") {
         push(&["--store", store]);
+    }
+    if !matches!(tool.name, "apply") {
+        if let Some(version) = arguments.text("expect_hash") {
+            push(&["--expect-hash", version]);
+        }
     }
     if let Some(key) = arguments.text("idempotency_key") {
         push(&[IDEMPOTENCY_FLAG, key]);
@@ -12540,9 +12807,17 @@ fn mcp_next_of_exit(tool: &str, code: Option<i32>) -> &'static [&'static str] {
     }
 }
 
-/// True when a command that ended with `code` is a tool error
-/// (ADR-0016 §5): it ended outside the presence band 0/1.
-fn mcp_is_error(code: Option<i32>) -> bool {
+/// The tools whose command either writes the store or refuses (ADR-0034
+/// section 4): exit 1 of such a command is a refused write, not a finding.
+const MCP_STORE_WRITE_TOOLS: [&str; 2] = ["invariant_add", "lineage_attach"];
+
+/// True when a command of `tool` that ended with `code` is a tool error
+/// (ADR-0016 §5): it ended outside the presence band 0/1. For a tool that
+/// writes the store (ADR-0034 section 4) every code other than 0 is one.
+fn mcp_is_error(tool: &str, code: Option<i32>) -> bool {
+    if MCP_STORE_WRITE_TOOLS.contains(&tool) {
+        return code != Some(0);
+    }
     !matches!(code, Some(0 | 1))
 }
 
@@ -12585,7 +12860,7 @@ fn mcp_tool_result(tool: &str, run: &McpRun) -> String {
     let content = json_object(&[("type", json_string("text")), ("text", json_string(&text))]);
     json_object(&[
         ("content", format!("[{content}]")),
-        ("isError", mcp_is_error(run.code).to_string()),
+        ("isError", mcp_is_error(tool, run.code).to_string()),
     ])
 }
 
@@ -14172,6 +14447,7 @@ const HELP_LINEAGE: &str = "usage: raki lineage <path> <node-id> [--format json|
          (--lines <a>-<b> [--symbol <sym>] [--replace] | --symbol <sym>)
          [--evidence <text>] --by <email> [--date <YYYY-MM-DD>]
          [--store <dir>] [--claim <claim-id> [--spec <path>]]
+         [--span-kind test|impl] [--idempotency-key <key>]
        raki lineage attach --remove --invariant <id> --file <path>
          (--lines <a>-<b> [--symbol <sym>] | --symbol <sym>) [--store <dir>]
 
@@ -14188,7 +14464,12 @@ attach                attach a code span to an invariant and flip it
                       definition of <sym> in the file, looked up again
                       at every check. --replace swaps the one line-range
                       span of the invariant in the file. --claim records
-                      the claim the span implements.
+                      the claim the span implements. The invariant
+                      must be in the store: add it with `raki
+                      invariant add`, or with `raki invariant promote`
+                      for a port candidate. With --idempotency-key a
+                      retry with the same key and arguments writes
+                      nothing and prints the first response again.
 attach --remove       remove a span; removing the last span of an
                       implemented invariant demotes it to proposed
 Write commands accept --expect-hash <version> and hold store.lock.
@@ -14225,30 +14506,35 @@ MCP server over stdio. Reads JSON-RPC 2.0 messages from stdin, one per
 line, and writes one response line per request to stdout; a
 notification gets no response, end of input exits 0. Methods:
 initialize, ping, tools/list, tools/call.
-Tools (arguments, * required):
-  check, conflicts, rank   spec*
-  backlog                  root*, severity
-  inbox                    spec*, email*
-  lineage                  spec*, node*, store
-  propose                  spec*, the candidate text*, store,
-                           idempotency_key*, strict_names (true or false)
-  approve                  proposal*, by*, resolve, store, idempotency_key*
-  apply                    proposal*, token*, expect_hash, store,
-                           idempotency_key*
-  show                     spec*, claim, subject, names (true or false),
-                           limit (1 to 200, default 50), after
-`propose` with `strict_names` true only checks and stores no proposal; a
-name the spec does not use then gives the status `name_warnings`.
+Tools (arguments, * required; a tool that writes needs idempotency_key*):
+  check            spec*, coverage, strict, require_test (each true or
+                   false), claim, store
+  conflicts, rank  spec*
+  backlog          root*, severity
+  inbox            spec*, email*
+  lineage          spec*, node*, store
+  propose          spec*, the candidate text*, store, strict_names; writes
+  approve          proposal*, by*, resolve, store; writes
+  apply            proposal*, token*, expect_hash, store; writes
+  show             spec*, claim, subject, names (true or false),
+                   limit (1 to 200, default 50), after
+  invariant_add    id*, claim*, title*, spec*, store, expect_hash; writes
+  lineage_attach   invariant*, file*, by*, lines (a-b), symbol, kind (impl
+                   or test), store, expect_hash; writes
+`propose` with `strict_names` true only checks and stores no proposal.
 `show` returns at most `limit` items; when `truncated` is true, call it
-again with `after` set to `next_after`.
+again with `after` set to `next_after`. `check` with `coverage` true runs
+`raki check --coverage`; the arguments after it need it. `invariant_add`
+adds an invariant for a claim, `lineage_attach` links a span to it; a
+second call with the same key and arguments writes nothing.
 A tool call runs `raki <command> --format json` as a child process, each
 argument one argv item (no shell); an argument that begins with `-` is
 refused. `idempotency_key` is passed as --idempotency-key. `apply`
 passes `--token-stdin` and writes the token to child stdin, never argv. The result
 is one JSON object (schema `raki.mcp-result.v1`): `tool`, `status`,
-`next` and `result` (the envelope the command printed). `isError` is
-true exactly when the command failed with a raki error. approve through
-this tool records `via: pipe` and is not signed.
+`next` and `result` (what the command printed). `isError` is true
+exactly when the command failed with a raki error or refused a write.
+approve through this tool records `via: pipe` and is not signed.
 JSON-RPC errors: -32700 not JSON, -32600 not a request, -32601 unknown
 method, -32602 unknown tool or arguments that do not fit the schema.
 Exit 0 at end of input; 2 for any argument after `mcp`.
@@ -14308,6 +14594,7 @@ const HELP_INVARIANT: &str = "usage: raki invariant list [--store <dir>] [--stat
          [--store <dir>] [--id <invariant-id>] [--claim <claim-id> [--spec <path>]]
        raki invariant add --id <id> --claim <claim-id> --title <text>
          [--spec <path>] [--store <dir>] [--seam <seam>] [--kind <kind>]
+         [--idempotency-key <key>] [--format json|text]
        raki invariant defer --id <id> --trigger <text> [--claim <claim-id> [--spec <path>]] [--title <text>] --by <email> [--store <dir>]
        raki invariant remove --id <id> [--store <dir>]
        raki invariant rename --from <old> --to <new> [--store <dir>]
@@ -14326,6 +14613,8 @@ rename      rename an invariant, re-targeting its lineage
 declared in the spec at --spec (default: `requirements` in
 ./.hueraki/hueraki.toml). The write commands accept
 --expect-hash <version> and hold store.lock while they write.
+`add` with --idempotency-key <key>: a retry with the same key and
+arguments writes nothing and prints the first response again.
 ";
 
 const HELP_INGEST: &str = "usage: raki ingest --root <path> [--emit-reqspec <out-path>] [--solve]
@@ -15107,6 +15396,13 @@ fn drift_upstream_mismatch(upstream_path: &Path, target_path: &Path) -> Option<S
 // CLI surface:
 //   raki invariant add --id <id> --claim <claim-id> --title <text>
 //        [--spec <path>] [--store <dir>] [--seam <seam>] [--kind <kind>]
+//        [--expect-hash <version>] [--idempotency-key <key>]
+//        [--format json|text]
+//
+// `--format json` prints one `raki.spec-report.v1` envelope with the command
+// `invariant-add`. `--idempotency-key` makes a retry of a call that saved
+// the store a replay: nothing is written and the recorded response is
+// printed again (ADR-0034 sections 2 and 5).
 //
 // The record lands with `status: proposed`, `detection: manual`,
 // `confidence: 3`, `upstream-ref: claim:<claim-id>`, the claim link, and no
@@ -15123,7 +15419,8 @@ fn drift_upstream_mismatch(upstream_path: &Path, target_path: &Path) -> Option<S
 
 fn invariant_add_usage() -> String {
     "usage: raki invariant add --id <id> --claim <claim-id> --title <text> \
-     [--spec <path>] [--store <dir>] [--seam <seam>] [--kind <kind>]"
+     [--spec <path>] [--store <dir>] [--seam <seam>] [--kind <kind>] \
+     [--expect-hash <version>] [--idempotency-key <key>] [--format json|text]"
         .to_string()
 }
 
@@ -15141,7 +15438,12 @@ fn invariant_usage() -> String {
 
 fn invariant_add(args: &[String]) {
     const CMD: &str = "raki invariant add";
-    let (expect_hash, args) = &take_expect_hash(CMD, args);
+    const COMMAND: &str = "invariant-add";
+    let args = &take_store_format(COMMAND, CMD, args);
+    // ADR-0034 section 5: the key covers every argument but itself and
+    // `--format`, so `--expect-hash` is taken out after it.
+    let (raw_key, keyed_args) = &take_idempotency_key(CMD, args);
+    let (expect_hash, args) = &take_expect_hash(CMD, keyed_args);
     let usage_error = |message: String| -> ! {
         eprintln!("{CMD}: {message}");
         eprintln!("{}", invariant_add_usage());
@@ -15233,6 +15535,17 @@ fn invariant_add(args: &[String]) {
         },
     };
 
+    // ADR-0034 section 5: a call whose key is recorded is answered from the
+    // record, before the spec is read.
+    let store_path = store_dir.unwrap_or_else(|| ".hueraki/store".to_string());
+    let key = store_write_key(
+        COMMAND,
+        CMD,
+        raw_key.as_deref(),
+        keyed_args,
+        Path::new(&store_path),
+    );
+
     // Same rules, messages and exit codes as `raki invariant promote --claim`; exits
     // before the store is opened, so a bad claim or spec writes nothing.
     let claim = match resolve_claim_link(CMD, claim_args, invariant_add_usage) {
@@ -15261,12 +15574,12 @@ fn invariant_add(args: &[String]) {
         claim: Some(claim.clone()),
     };
 
-    let store_path = store_dir.unwrap_or_else(|| ".hueraki/store".to_string());
-    let mut store = open_store_for_write(
+    let mut store = open_store_for_keyed_write(
         CMD,
         Path::new(&store_path),
         expect_hash.as_deref(),
         SpecStatus::Refused,
+        key.as_ref(),
     );
 
     // Create-only through the promote rule: an incoming invariant without a
@@ -15278,7 +15591,17 @@ fn invariant_add(args: &[String]) {
                 eprintln!("{CMD}: failed to save store at {store_path}: {e}");
                 exit_as(store_error_status(SpecStatus::Refused, &e));
             }
-            store_saved(&store);
+            let summary = [
+                ("invariant", json_string(&id)),
+                ("invariant_status", json_string("proposed")),
+                ("claim", json_string(&claim)),
+                ("store", json_string(&store_path)),
+            ];
+            store_saved_with_key(CMD, &store, &store_path, key.as_ref(), &id, &summary);
+            if store_json() {
+                print_store_report(&summary, &[]);
+                return;
+            }
             println!(
                 "{CMD}: added {id} (status: proposed, claim: {claim}) in {store_path}; \
                  attach the code with `raki lineage attach --invariant {id} …`"
@@ -16414,6 +16737,11 @@ fn rename_usage() -> String {
 //                       [--evidence <text>] --by <email>
 //                       [--date <YYYY-MM-DD>] [--store <dir>]
 //                       [--claim <claim-id> [--spec <path>]] [--title <text>]
+//                       [--expect-hash <version>] [--idempotency-key <key>]
+//
+// --idempotency-key (ADR-0034 section 5) makes a retry of a call that saved
+// the store a replay: nothing is written and the recorded response is
+// printed again.
 //
 // --replace (issue #102, ADR-0010) is a flag without a value, only valid with
 // --lines. It looks at the line-range spans of --invariant in --file (a span
@@ -16461,8 +16789,12 @@ fn rename_usage() -> String {
 // ---------------------------------------------------------------------------
 
 fn lineage_attach(args: &[String]) {
-    let args = &take_store_format("lineage-attach", "raki lineage attach", args);
-    let (expect_hash, args) = &take_expect_hash("raki lineage attach", args);
+    const COMMAND: &str = "lineage-attach";
+    let args = &take_store_format(COMMAND, "raki lineage attach", args);
+    // ADR-0034 section 5: the key covers every argument but itself and
+    // `--format`, so `--expect-hash` is taken out after it.
+    let (raw_key, keyed_args) = &take_idempotency_key("raki lineage attach", args);
+    let (expect_hash, args) = &take_expect_hash("raki lineage attach", keyed_args);
     reject_repeated_flags(
         "raki lineage attach",
         args,
@@ -16658,6 +16990,17 @@ fn lineage_attach(args: &[String]) {
         usage_exit();
     }
 
+    // ADR-0034 section 5: a call whose key is recorded is answered from the
+    // record, before the spec or the file of the span is read.
+    let store_path = store_dir.unwrap_or_else(|| ".hueraki/store".to_string());
+    let key = store_write_key(
+        COMMAND,
+        "raki lineage attach",
+        raw_key.as_deref(),
+        keyed_args,
+        Path::new(&store_path),
+    );
+
     // Issue #53: validate `--claim` against the spec before anything is read
     // from or written to the store. `None` (and no file access) without it.
     let claim = resolve_claim_link("raki lineage attach", claim_args, attach_usage);
@@ -16762,12 +17105,12 @@ fn lineage_attach(args: &[String]) {
         span_kind,
     };
 
-    let store_path = store_dir.unwrap_or_else(|| ".hueraki/store".to_string());
-    let mut store = open_store_for_write(
+    let mut store = open_store_for_keyed_write(
         "raki lineage attach",
         Path::new(&store_path),
         expect_hash.as_deref(),
         SpecStatus::Refused,
+        key.as_ref(),
     );
 
     // Issue #53: re-attaching an existing span without `--claim` refreshes the
@@ -16825,55 +17168,58 @@ fn lineage_attach(args: &[String]) {
                 eprintln!("raki lineage attach: failed to save store at {store_path}: {e}");
                 exit_as(store_error_status(SpecStatus::Refused, &e));
             }
-            store_saved(&store);
-            if store_json() {
-                // ADR-0011 §5: the data of the lines printed below.
-                let (action, replaced) = match &outcome.entry_action {
-                    hueraki_spec::AttachEntryAction::Appended => ("appended", "null".to_owned()),
-                    hueraki_spec::AttachEntryAction::UpdatedInPlace => {
-                        ("refreshed", "null".to_owned())
-                    }
-                    hueraki_spec::AttachEntryAction::Replaced {
-                        line_start: old_start,
-                        line_end: old_end,
-                        ..
-                    } => (
-                        "replaced",
-                        json_object(&[
-                            ("line_start", old_start.to_string()),
-                            ("line_end", old_end.to_string()),
-                        ]),
+            // ADR-0011 §5: the data of the lines printed below.
+            let (action, replaced) = match &outcome.entry_action {
+                hueraki_spec::AttachEntryAction::Appended => ("appended", "null".to_owned()),
+                hueraki_spec::AttachEntryAction::UpdatedInPlace => ("refreshed", "null".to_owned()),
+                hueraki_spec::AttachEntryAction::Replaced {
+                    line_start: old_start,
+                    line_end: old_end,
+                    ..
+                } => (
+                    "replaced",
+                    json_object(&[
+                        ("line_start", old_start.to_string()),
+                        ("line_end", old_end.to_string()),
+                    ]),
+                ),
+            };
+            let summary = [
+                ("invariant", json_string(&invariant)),
+                ("file", json_string(&file)),
+                ("line_start", line_start.to_string()),
+                ("line_end", line_end.to_string()),
+                (
+                    "anchor",
+                    json_string(if symbol_anchored { "symbol" } else { "lines" }),
+                ),
+                ("symbol", json_opt_string(symbol.as_deref())),
+                (
+                    "kind",
+                    json_string(stored_kind.unwrap_or_default().as_str()),
+                ),
+                ("action", json_string(action)),
+                ("replaced", replaced),
+                (
+                    "status_change",
+                    status_change_json(
+                        outcome
+                            .status_change
+                            .map(|(from, to)| (from.as_str(), to.as_str())),
                     ),
-                };
-                print_store_report(
-                    &[
-                        ("invariant", json_string(&invariant)),
-                        ("file", json_string(&file)),
-                        ("line_start", line_start.to_string()),
-                        ("line_end", line_end.to_string()),
-                        (
-                            "anchor",
-                            json_string(if symbol_anchored { "symbol" } else { "lines" }),
-                        ),
-                        ("symbol", json_opt_string(symbol.as_deref())),
-                        (
-                            "kind",
-                            json_string(stored_kind.unwrap_or_default().as_str()),
-                        ),
-                        ("action", json_string(action)),
-                        ("replaced", replaced),
-                        (
-                            "status_change",
-                            status_change_json(
-                                outcome
-                                    .status_change
-                                    .map(|(from, to)| (from.as_str(), to.as_str())),
-                            ),
-                        ),
-                        ("store", json_string(&store_path)),
-                    ],
-                    &[],
-                );
+                ),
+                ("store", json_string(&store_path)),
+            ];
+            store_saved_with_key(
+                "raki lineage attach",
+                &store,
+                &store_path,
+                key.as_ref(),
+                &invariant,
+                &summary,
+            );
+            if store_json() {
+                print_store_report(&summary, &[]);
                 return;
             }
             let mut span = format!("{file}:{line_start}-{line_end}");
@@ -16911,7 +17257,8 @@ fn lineage_attach(args: &[String]) {
         }
         Err(hueraki_spec::StoreError::InvariantNotFound(id)) => {
             eprintln!(
-                "raki lineage attach: unknown invariant `{id}`; run `raki invariant promote` first"
+                "raki lineage attach: unknown invariant `{id}`; add it with \
+                 `raki invariant add` first (or with `raki invariant promote` for a port candidate)"
             );
             exit_as(SpecStatus::NotFound);
         }
@@ -16972,12 +17319,14 @@ fn attach_usage() -> String {
      (--lines <a>-<b> [--symbol <sym>] [--replace] | --symbol <sym>) \
      [--evidence <text>] [--span-kind test|impl] --by <email> [--date <YYYY-MM-DD>] [--store <dir>] \
      [--claim <claim-id> [--spec <path>]] [--title <text>] \
+     [--expect-hash <version>] [--idempotency-key <key>] [--format json|text] \
      (without --lines the span is symbol-anchored: its range is the one definition \
      of <sym> in the file, looked up again at every check; \
      --replace stores the span in place of the one line-range span the invariant has \
      in the file, appends when it has none, and exits 2 without a write when it has \
      two or more; --replace without --lines is a usage error, exit 2; \
-     <store-id> must already be in the store — run `raki invariant promote` first; \
+     <store-id> must already be in the store — add it with `raki invariant add` first, \
+     or with `raki invariant promote` for a port candidate; \
      a proposed or deferred invariant becomes implemented, an invalid one is refused; \
      --title replaces the title and is only allowed on a deferred invariant)"
         .to_string()
@@ -32961,9 +33310,15 @@ def check():
                     mcp_result_parts(&mcp_tool_result(tool.name, &silent));
                 assert_eq!(got_status, status, "`{}` after {code:?}", tool.name);
                 assert_eq!(got_next, next, "`{}` after {code:?}", tool.name);
+                // ADR-0034 section 4: a tool that writes the store has no
+                // finding band; exit 1 is a refused write.
+                let expected = if MCP_STORE_WRITE_TOOLS.contains(&tool.name) {
+                    code != Some(0)
+                } else {
+                    !matches!(code, Some(0 | 1))
+                };
                 assert_eq!(
-                    is_error,
-                    !matches!(code, Some(0 | 1)),
+                    is_error, expected,
                     "isError of `{}` after {code:?}",
                     tool.name
                 );
@@ -34265,7 +34620,7 @@ mod pinned_source_tests {
 
     #[test]
     fn mcp_approve_description_says_unattested() {
-        assert_eq!(MCP_TOOLS.len(), 10);
+        assert_eq!(MCP_TOOLS.len(), 12);
         let approve = MCP_TOOLS
             .iter()
             .find(|tool| tool.name == "approve")
