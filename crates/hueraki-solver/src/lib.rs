@@ -711,12 +711,85 @@ fn domains_overlap(left: &ConstraintAtom, right: &ConstraintAtom) -> bool {
         && !guards_are_disjoint(left.condition.as_deref(), right.condition.as_deref())
 }
 
+/// One ` && `-joined part of a condition text, as [`condition_parts`] reads it.
+#[derive(Debug, PartialEq, Eq)]
+struct ConditionPart<'a> {
+    /// The part as written, without the whitespace around it.
+    text: &'a str,
+    /// The words of the part. Whitespace inside a quoted text does not end a
+    /// word.
+    words: Vec<ConditionWord<'a>>,
+    /// Whether the condition ends inside a quoted text of this part.
+    unterminated: bool,
+}
+
+/// One word of a [`ConditionPart`].
+#[derive(Debug, PartialEq, Eq)]
+struct ConditionWord<'a> {
+    /// The word as written, quotes included, so a quoted `and` is never the
+    /// bare word `and`.
+    raw: &'a str,
+    /// The word without its double quotes: the value it stands for.
+    value: String,
+}
+
+/// The one reader of quoted text in a condition. A `"` opens a text that ends
+/// at the next `"`; there are no escapes and a backslash is an ordinary
+/// character. The condition is cut at every ` && ` outside a quoted text, and
+/// each part into words at the whitespace outside a quoted text. A text that
+/// is never closed runs to the end of the condition.
+fn condition_parts(condition: &str) -> Vec<ConditionPart<'_>> {
+    const JOINT: &str = " && ";
+    let word = |start: usize, end: usize| ConditionWord {
+        raw: &condition[start..end],
+        value: condition[start..end].replace('"', ""),
+    };
+    let mut parts = Vec::new();
+    let mut words = Vec::new();
+    let mut part_start = 0;
+    let mut word_start = None;
+    let mut quoted = false;
+    for (index, character) in condition.char_indices() {
+        // Still inside the joint that ended the last part.
+        if index < part_start {
+            continue;
+        }
+        if !quoted && character.is_whitespace() {
+            if let Some(start) = word_start.take() {
+                words.push(word(start, index));
+            }
+            if condition[index..].starts_with(JOINT) {
+                parts.push(ConditionPart {
+                    text: condition[part_start..index].trim(),
+                    words: std::mem::take(&mut words),
+                    unterminated: false,
+                });
+                part_start = index + JOINT.len();
+            }
+            continue;
+        }
+        if character == '"' {
+            quoted = !quoted;
+        }
+        word_start.get_or_insert(index);
+    }
+    if let Some(start) = word_start {
+        words.push(word(start, condition.len()));
+    }
+    parts.push(ConditionPart {
+        text: condition[part_start..].trim(),
+        words,
+        unterminated: quoted,
+    });
+    parts
+}
+
 /// The variable and the type of the `forall` line of a block, read from the
 /// condition text the ReqSpec parser writes
 /// (`[modality=M && ]forall v : T[ && where …]`).
 fn forall_binding(condition: Option<&str>) -> Option<(&str, &str)> {
-    condition?.split(" && ").find_map(|part| {
-        let (variable, ty) = part.trim().strip_prefix("forall ")?.split_once(':')?;
+    condition_parts(condition?).into_iter().find_map(|part| {
+        let (variable, ty) = part.text.strip_prefix("forall ")?.split_once(':')?;
         let (variable, ty) = (variable.trim(), ty.trim());
         (!variable.is_empty() && !ty.is_empty()).then_some((variable, ty))
     })
@@ -847,28 +920,36 @@ pub fn assertion_subject<'a>(claim: &'a Claim, assertion: &'a Assertion) -> Opti
 /// (`[modality=M && ]forall v : T && where v.a == x and v.b == y`).
 ///
 /// `None` when the condition has no `forall`, no `where`, or a `where` that
-/// contains `or`: such a guard is never called disjoint from another. Each
-/// test is `(attribute, value)`, the attribute without the variable prefix. A
-/// test with another operator is left out; only the `==` tests are compared.
+/// contains `or` outside quotes, or when a quoted text is not closed: such a
+/// guard is never called disjoint from another. Each test is
+/// `(attribute, value)`, the attribute without the variable prefix and the
+/// value without its double quotes. A test with another operator is left out;
+/// only the `==` tests are compared.
 fn guard_equalities(condition: Option<&str>) -> Option<(String, Vec<(String, String)>)> {
     let mut forall_type: Option<String> = None;
     let mut tests = Vec::new();
     let mut guarded = false;
-    for part in condition?.split(" && ") {
-        let part = part.trim();
-        if let Some(binding) = part.strip_prefix("forall ") {
+    for part in condition_parts(condition?) {
+        if part.unterminated {
+            return None;
+        }
+        if let Some(binding) = part.text.strip_prefix("forall ") {
             let (_, ty) = binding.split_once(':')?;
             forall_type = Some(ty.trim().to_owned());
-        } else if let Some(guard) = part.strip_prefix("where ") {
+        } else if part.text.starts_with("where ") {
             guarded = true;
-            let words: Vec<&str> = guard.split_whitespace().collect();
-            if words.contains(&"or") {
+            // The first word is `where` itself.
+            let words = &part.words[1..];
+            if words.iter().any(|word| word.raw == "or") {
                 return None;
             }
-            for test in words.split(|word| *word == "and") {
-                if let [path, "==", value] = test {
-                    let attribute = path.split_once('.').map_or(*path, |(_, tail)| tail);
-                    tests.push((attribute.to_owned(), (*value).to_owned()));
+            for test in words.split(|word| word.raw == "and") {
+                if let [path, operator, value] = test {
+                    if operator.raw == "==" {
+                        let path = path.raw;
+                        let attribute = path.split_once('.').map_or(path, |(_, tail)| tail);
+                        tests.push((attribute.to_owned(), value.value.clone()));
+                    }
                 }
             }
         }
@@ -891,9 +972,9 @@ fn guards_are_disjoint(left: Option<&str>, right: Option<&str>) -> bool {
     };
     left_type == right_type
         && left_tests.iter().any(|(attribute, value)| {
-            right_tests.iter().any(|(other, other_value)| {
-                other == attribute && other_value.trim_matches('"') != value.trim_matches('"')
-            })
+            right_tests
+                .iter()
+                .any(|(other, other_value)| other == attribute && other_value != value)
         })
 }
 
@@ -3205,5 +3286,205 @@ mod tests {
             assertion_subject(&c, &c.assertions[0]),
             Some("checkout.secondary_cta")
         );
+    }
+
+    // ---- Quoted guard values -----------------------------------------------
+
+    /// `(text, words as written)` of every part of a condition.
+    fn parts_as_written(condition: &str) -> Vec<(&str, Vec<&str>)> {
+        condition_parts(condition)
+            .into_iter()
+            .map(|part| {
+                let words = part.words.iter().map(|word| word.raw).collect();
+                (part.text, words)
+            })
+            .collect()
+    }
+
+    /// The `==` tests of the guard line `where <guard>` under one `forall`.
+    fn guard_tests(guard: &str) -> Option<Vec<(String, String)>> {
+        guard_equalities(Some(&format!("forall x : m.Item && where {guard}")))
+            .map(|(_, tests)| tests)
+    }
+
+    fn tests_of(tests: &[(&str, &str)]) -> Option<Vec<(String, String)>> {
+        Some(
+            tests
+                .iter()
+                .map(|(attribute, value)| ((*attribute).to_owned(), (*value).to_owned()))
+                .collect(),
+        )
+    }
+
+    /// The number of conflicts of `must x.y == 1` against `must x.y == 2`
+    /// under the two scope texts, with the profile read from the text.
+    fn scoped_conflicts(left: &str, right: &str) -> usize {
+        identity_report(&[
+            identity_claim("a", Some(left), None, "x.y", Op::Equals, Value::Integer(1)),
+            identity_claim("b", Some(right), None, "x.y", Op::Equals, Value::Integer(2)),
+        ])
+        .conflicts
+        .len()
+    }
+
+    /// [`scoped_conflicts`] of two `where` lines under one `forall`.
+    fn where_conflicts(left: &str, right: &str) -> usize {
+        scoped_conflicts(
+            &format!("forall x : m.Item && where {left}"),
+            &format!("forall x : m.Item && where {right}"),
+        )
+    }
+
+    #[test]
+    fn condition_parts_cuts_only_outside_quoted_text() {
+        assert_eq!(
+            parts_as_written(r#"modality=May && forall x : T && where x.k == "a && b  c" and x"#),
+            vec![
+                ("modality=May", vec!["modality=May"]),
+                ("forall x : T", vec!["forall", "x", ":", "T"]),
+                (
+                    r#"where x.k == "a && b  c" and x"#,
+                    vec!["where", "x.k", "==", r#""a && b  c""#, "and", "x"]
+                ),
+            ]
+        );
+        // Without a quote the cut is the plain split at ` && `.
+        for plain in [
+            "",
+            " ",
+            "a &&  && b",
+            "a && && b",
+            " && ",
+            "a&&b && \tc\u{a0}d",
+        ] {
+            let split: Vec<(&str, Vec<&str>)> = plain
+                .split(" && ")
+                .map(|part| (part.trim(), part.split_whitespace().collect()))
+                .collect();
+            assert_eq!(parts_as_written(plain), split, "{plain:?}");
+        }
+    }
+
+    /// `claim_quoted_guard_value_is_one_value`: the value is the text between
+    /// the quotes as written, and words inside it are never guard syntax.
+    #[test]
+    fn claim_quoted_guard_value_is_one_value_holds_for_spaces_and_guard_words() {
+        for (guard, tests) in [
+            (r#"x.k == "a b""#, [("k", "a b")]),
+            (r#"x.k == "a  b""#, [("k", "a  b")]),
+            (r#"x.k == "a\""#, [("k", r"a\")]),
+            (r#"x.k == "a == b""#, [("k", "a == b")]),
+            (r#"x.k == "and""#, [("k", "and")]),
+            (r#"x.k == "p or q""#, [("k", "p or q")]),
+            (
+                r#"x.n == "p and x.k == q and r""#,
+                [("n", "p and x.k == q and r")],
+            ),
+            (
+                r#"x.n == "p && where x.k == q""#,
+                [("n", "p && where x.k == q")],
+            ),
+        ] {
+            assert_eq!(guard_tests(guard), tests_of(&tests), "{guard}");
+        }
+        assert_eq!(guard_tests(r#"x.k == "a b" or x.j == 1"#), None);
+
+        for (left, right, conflicts) in [
+            (r#"x.k == "a b""#, r#"x.k == "a c""#, 0),
+            (r#"x.k == "a b""#, r#"x.k == "a b""#, 1),
+            (r#"x.k == "a  b""#, r#"x.k == "a b""#, 0),
+            (r#"x.k == "a\""#, r#"x.k == a\"#, 1),
+            (r#"x.n == "p and x.k == q and r""#, "x.k == w", 1),
+            (r#"x.k == "p or q""#, r#"x.k == "r""#, 0),
+            (r#"x.k == "v1""#, "x.k == v1", 1),
+            (r#"x.k == "v1""#, "x.k == v2", 0),
+        ] {
+            assert_eq!(where_conflicts(left, right), conflicts, "{left} / {right}");
+            assert_eq!(where_conflicts(right, left), conflicts, "{right} / {left}");
+        }
+    }
+
+    /// A bare ` && ` on a `where` line ends the guard part: the tail adds no
+    /// test unless it starts with `where `. The profile is read from the whole
+    /// condition as written, so quoted and bare agree in every position.
+    #[test]
+    fn quoted_tail_after_a_bare_joint_on_a_where_line() {
+        for (left, conflicts) in [
+            (r#"x.k == a && x.n == "hello""#, 1),
+            ("x.k == a && x.n == hello", 1),
+            (r#"x.k == a && x.n == "api.z""#, 0),
+            ("x.k == a && x.n == api.z", 0),
+            (r#"x.n == "api.z""#, 0),
+            ("x.n == api.z", 0),
+        ] {
+            assert_eq!(where_conflicts(left, "x.j == w"), conflicts, "{left}");
+        }
+        assert_eq!(
+            guard_tests("x.k == a && where x.j == 1"),
+            tests_of(&[("k", "a"), ("j", "1")])
+        );
+
+        for (value, conflicts) in [("api.1", 0), ("1", 1)] {
+            let left = format!(r#"x.k == a && x.n == "p && where x.j == {value} && q""#);
+            assert_eq!(guard_tests(&left), tests_of(&[("k", "a")]), "{left}");
+            let condition = format!("forall x : m.Item && where {left}");
+            let texts: Vec<&str> = condition_parts(&condition)
+                .iter()
+                .map(|part| part.text)
+                .collect();
+            assert_eq!(
+                texts,
+                [
+                    "forall x : m.Item",
+                    "where x.k == a",
+                    &format!(r#"x.n == "p && where x.j == {value} && q""#),
+                ]
+            );
+            assert_eq!(where_conflicts(&left, "x.j == 2"), conflicts, "{left}");
+        }
+    }
+
+    #[test]
+    fn joint_inside_a_quoted_forall_type_does_not_cut_the_part() {
+        let block = |value: &str| format!(r#"forall y : "m.T && where x.k == {value}""#);
+        let (left, right) = (block("a"), block("b"));
+        assert_eq!(
+            forall_binding(Some(&left)),
+            Some(("y", r#""m.T && where x.k == a""#))
+        );
+        assert_eq!(condition_parts(&left).len(), 1);
+        assert_eq!(guard_equalities(Some(&left)), None);
+        assert_eq!(scoped_conflicts(&left, &right), 1);
+    }
+
+    /// The ReqSpec parser refuses such a line; a condition from elsewhere is
+    /// read to its end and never called disjoint.
+    #[test]
+    fn unterminated_quote_in_a_condition_is_never_disjoint() {
+        for left in [
+            r#"x.k == "a"#,
+            r#"x.k == a and x.n == "b && where x.j == 1"#,
+            r#"x.k == a && x.n == ""#,
+        ] {
+            let condition = format!("forall x : m.Item && where {left}");
+            let parts = condition_parts(&condition);
+            let last = parts.last().unwrap();
+            assert!(last.unterminated, "{left}");
+            assert!(condition.ends_with(last.text), "{left}");
+            assert_eq!(guard_tests(left), None, "{left}");
+            for right in ["x.k == z", "x.j == 2", left] {
+                assert_eq!(where_conflicts(left, right), 1, "{left} / {right}");
+                assert_eq!(where_conflicts(right, left), 1, "{right} / {left}");
+            }
+        }
+        let parts = condition_parts(r#"where x.k == "a && where x.j == 1"#);
+        assert_eq!(parts.len(), 1);
+        assert_eq!(parts[0].words[3].value, "a && where x.j == 1");
+    }
+
+    #[test]
+    fn quoted_or_alone_is_a_value_and_not_the_guard_word() {
+        assert_eq!(guard_tests(r#"x.k == "or""#), tests_of(&[("k", "or")]));
+        assert_eq!(where_conflicts(r#"x.k == "or""#, "x.k == r"), 0);
     }
 }

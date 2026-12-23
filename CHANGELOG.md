@@ -4,6 +4,10 @@ All notable changes to this project are recorded here.
 
 ## Unreleased
 
+- A double-quoted value in a `where` guard may contain spaces, and `and`, `or`,
+  `&&` and `==` inside the quotes are plain text: `x.k == "a b"` and
+  `x.k == "a c"` are now disjoint. A `where` or `forall` line with an odd number
+  of double quotes is now a parse error on that line.
 - Two new MCP tools, the eleventh and twelfth: `invariant_add` (arguments `id`,
   `claim`, `title`, `spec`, `store`, `expect_hash`, `idempotency_key`) adds an
   invariant for a claim, and `lineage_attach` (`invariant`, `file`, `by`,

@@ -655,7 +655,7 @@ policy spec_duplicate_declaration_id_refused
   must d.closure_spec_exit_code == 2
   must_not d.later_binding == accepted
 }
-source url_source_reference = markdown("docs/reqspec.md") lines 174..207
+source url_source_reference = markdown("docs/reqspec.md") lines 199..232
 
 policy url_source_bad_selector_refused
   owner cli_crew
@@ -667,7 +667,7 @@ policy url_source_bad_selector_refused
   must u.url_parse_outcome == line_numbered_error
   must_not u.url_binding == accepted
 }
-source quote_hash_verdict_reference = markdown("docs/reqspec.md") lines 257..276
+source quote_hash_verdict_reference = markdown("docs/reqspec.md") lines 282..301
 
 policy quote_hash_absent_salt_never_tampered
   owner cli_crew
@@ -6184,7 +6184,7 @@ policy ingest_owner_directory_and_priority_rows
 # states only what the code does today (built code is the source of truth).
 # ----
 
-source b1_reqspec_l625_632 = markdown("docs/reqspec.md") lines 627..634 hash "95b848e4701ab987"
+source b1_reqspec_l625_632 = markdown("docs/reqspec.md") lines 652..659 hash "95b848e4701ab987"
 
 policy core_id_types_reject_invalid_identifiers
   owner cli_crew
@@ -6375,7 +6375,7 @@ policy core_contrib_force_and_objective_builders
   must o.core_objective_with_parent == sets_the_parent_last_call_wins
 }
 
-source b1_solver_l332_368 = markdown("docs/solver.md") lines 334..368 hash "2cc5160987d1ae79"
+source b1_solver_l332_368 = markdown("docs/solver.md") lines 347..381 hash "2cc5160987d1ae79"
 
 policy core_resolve_conflict_bases_and_escalation
   owner cli_crew
@@ -6406,7 +6406,7 @@ policy core_code_sha256_functions
   must h.core_sha256_parts == "SHA-256 of each part preceded by its length as 8 big-endian bytes"
 }
 
-source b1_reqspec_l224_278 = markdown("docs/reqspec.md") lines 226..280 hash "b632de72e3b59cbd"
+source b1_reqspec_l224_278 = markdown("docs/reqspec.md") lines 251..305 hash "b632de72e3b59cbd"
 
 policy core_intent_normalize_quote
   owner cli_crew
@@ -6500,7 +6500,7 @@ policy spec_parse_reqspec_returns_document_or_line_diagnostics
   must p.spec_diagnostic_display == "line <line>: <message>"
 }
 
-source s1_reqspec_l410_425 = markdown("docs/reqspec.md") lines 412..427 hash "9556e3eda90935d5"
+source s1_reqspec_l410_425 = markdown("docs/reqspec.md") lines 437..452 hash "9556e3eda90935d5"
 
 policy spec_attribute_types_and_term_enum_declarations
   owner cli_crew
@@ -6515,7 +6515,7 @@ policy spec_attribute_types_and_term_enum_declarations
   must a.spec_enum_declaration == name_and_values_in_written_order
 }
 
-source s1_reqspec_l159_223 = markdown("docs/reqspec.md") lines 161..225 hash "8923eaa82c5d0f0a"
+source s1_reqspec_l159_223 = markdown("docs/reqspec.md") lines 186..250 hash "8923eaa82c5d0f0a"
 
 policy spec_url_role_visibility_and_selector
   owner cli_crew
@@ -6652,7 +6652,7 @@ policy spec_store_lock_acquire_and_release
   must k.spec_lock_release == removes_the_file_only_when_it_holds_what_this_guard_wrote
 }
 
-source s2_solver_l369_376 = markdown("docs/solver.md") lines 369..377 hash "12ff06a1bd7c1ed7"
+source s2_solver_l369_376 = markdown("docs/solver.md") lines 382..390 hash "12ff06a1bd7c1ed7"
 
 policy solver_result_status_and_constructors
   owner cli_crew
@@ -6693,7 +6693,7 @@ policy solver_solve_claims_and_backend
   must s.solver_backend_solve == decodes_formulas_only_sat_else_unknown
 }
 
-source s2_solver_l193_219 = markdown("docs/solver.md") lines 195..221 hash "cbf88db39c0ac66e"
+source s2_solver_l193_219 = markdown("docs/solver.md") lines 202..228 hash "cbf88db39c0ac66e"
 
 policy solver_attribute_id_identity_alias_and_reach
   owner cli_crew
@@ -6953,4 +6953,27 @@ policy attach_unknown_invariant_names_invariant_add
   must a.attach_unknown_invariant_message contains "raki invariant add"
   must a.attach_unknown_invariant_promote_advice == only_for_a_port_candidate
   must a.attach_unknown_invariant_status == not_found
+}
+
+source quoted_guard_value_reference = markdown("docs/reqspec.md") lines 133..135 hash "87edfc5b909cca83"
+source unterminated_guard_quote_reference = markdown("docs/reqspec.md") lines 145..154 hash "142c784f5b3672a2"
+
+policy quoted_guard_value_is_one_value
+  owner cli_crew
+  priority P1
+  source quoted_guard_value_reference
+{
+  forall v : raki.QuotedGuardValue
+  must v.quoted_guard_value_read_as == text_between_the_quotes_as_written
+  must_not v.quoted_guard_words_read_as == guard_syntax
+}
+
+policy unterminated_guard_quote_refused
+  owner cli_crew
+  priority P1
+  source unterminated_guard_quote_reference
+{
+  forall l : raki.ForallOrWhereLine
+  where l.guard_line_double_quote_count == odd
+  must l.guard_line_parse_outcome == line_numbered_error
 }
