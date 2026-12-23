@@ -1,0 +1,13 @@
+type Minutes = Int[0, 36000];
+table ResetLink {
+  valid_minutes: Minutes;
+  invariant cap: row.valid_minutes <= 60;
+  transition issue(m: Minutes) {
+    require small: m <= 60;
+    ensure prior: row.valid_minutes <= 60;
+    set valid_minutes = m;
+  }
+  transition expire() {
+    set valid_minutes = 0;
+  }
+}

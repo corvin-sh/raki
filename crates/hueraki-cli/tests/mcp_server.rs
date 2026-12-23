@@ -1625,10 +1625,7 @@ fn tools_list_names_the_twelve_tools_with_closed_schemas() {
             "invariant_add",
             vec!["id", "claim", "title", "spec", "idempotency_key"],
         ),
-        (
-            "lineage_attach",
-            vec!["invariant", "file", "by", "idempotency_key"],
-        ),
+        ("lineage_attach", vec!["by", "idempotency_key"]),
     ]
     .into_iter()
     .collect();
@@ -1661,7 +1658,8 @@ fn tools_list_names_the_twelve_tools_with_closed_schemas() {
             let kind = properties.get(key).get("type").str();
             let expected = match key {
                 "claims" | "resolve" | "retire" | "supersede" => "array",
-                "names" | "strict_names" | "coverage" | "strict" | "require_test" => "boolean",
+                "names" | "strict_names" | "coverage" | "strict" | "require_test"
+                | "require_discharge" => "boolean",
                 "limit" | "after" => "integer",
                 _ => "string",
             };
@@ -1697,8 +1695,10 @@ fn tools_list_names_the_twelve_tools_with_closed_schemas() {
             "coverage",
             "strict",
             "require_test",
+            "require_discharge",
             "claim",
-            "store"
+            "store",
+            "ral_receipts"
         ]
     );
     assert_eq!(
@@ -1722,6 +1722,11 @@ fn tools_list_names_the_twelve_tools_with_closed_schemas() {
             "lines",
             "symbol",
             "kind",
+            "obligation",
+            "ral_receipts",
+            "spec",
+            "claims",
+            "claim",
             "store",
             "expect_hash",
             "idempotency_key"

@@ -699,6 +699,178 @@ fn coverage_args(claim: &str) -> String {
     )
 }
 
+const IMPORT_RECEIPT: &str = "comment.ral.check-47279-1798145731091665000";
+const IMPORT_SPEC: &str = include_str!("fixtures/import.reqspec");
+const LINK: &str = "// satisfies accounts.claim_link_dies_fast by ResetLink.valid_minutes";
+const IMPORT: &[&str] = &[
+    "lineage",
+    "attach",
+    "--ral-receipts",
+    "rc",
+    "--spec",
+    SPEC_FILE,
+    "--by",
+    BY,
+];
+
+fn import_workspace() -> Workspace {
+    let ws = Workspace::new("ral-import");
+    ws.write(SPEC_FILE, IMPORT_SPEC);
+    let src = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/ral")
+        .join(IMPORT_RECEIPT);
+    for (name, data) in snapshot(&src) {
+        let file = ws.root.join("rc").join(IMPORT_RECEIPT).join(name);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, data).unwrap();
+    }
+    ws.write(
+        "comment.ral",
+        &ws.read(&format!("rc/{IMPORT_RECEIPT}/source.ral")),
+    );
+    ws
+}
+
+#[test]
+fn ral_import_is_stable_and_never_deletes_a_gone_link() {
+    let ws = import_workspace();
+    let first = ws.raki(IMPORT);
+    assert_eq!(first.code, 0, "{}", first.stderr);
+    assert!(first.stdout.contains("imported: INV-d5c3f2b37d95"));
+    let stored = ws.read(STORE_TXT);
+    for field in [
+        "title: comment.ral ResetLink.valid_minutes",
+        "claim: claim_link_dies_fast",
+        "status: implemented",
+        "anchor: obligation",
+        "obligation: ResetLink.valid_minutes",
+    ] {
+        assert!(stored.contains(field), "{stored}");
+    }
+    let modified = || {
+        std::fs::metadata(ws.root.join(STORE_TXT))
+            .unwrap()
+            .modified()
+            .unwrap()
+    };
+    let before = modified();
+    assert_eq!(ws.raki(IMPORT).stdout, first.stdout);
+    assert_eq!(modified(), before);
+    let removed = ws.read("comment.ral").replace(LINK, "// historical link");
+    ws.write(&format!("rc/{IMPORT_RECEIPT}/source.ral"), &removed);
+    let gone = ws.raki(IMPORT);
+    assert_eq!(gone.code, 0, "{}", gone.stderr);
+    assert!(gone.stdout.contains("gone: INV-d5c3f2b37d95"));
+    assert_eq!(ws.read(STORE_TXT), stored);
+    ws.write(
+        "rc/comment.ral.check-1-1798145731091665001/source.ral",
+        &ws.read("comment.ral"),
+    );
+    let skipped = ws.raki(IMPORT);
+    assert!(skipped.stdout.contains("skipped:") && skipped.stdout.contains("gone:"));
+    assert_eq!(modified(), before);
+}
+
+#[test]
+fn ral_import_refuses_the_whole_batch_at_the_bad_link() {
+    let ws = import_workspace();
+    let frozen = format!("rc/{IMPORT_RECEIPT}/source.ral");
+    let source = ws.read("comment.ral");
+    for (bad, reason) in [
+        (
+            "// satisfies accounts.claim_link_dies_fast ResetLink.valid_minutes",
+            "malformed",
+        ),
+        (
+            "// satisfies accounts.claim_link_dies_fast near ResetLink.valid_minutes",
+            "malformed",
+        ),
+        (
+            "// satisfies accounts.claim_link_dies_fast by ResetLink.valid_minutes,",
+            "malformed",
+        ),
+        (
+            "// satisfies accounts.claim_missing by ResetLink.valid_minutes",
+            "claim_missing",
+        ),
+        (
+            "// satisfies other.claim_link_dies_fast by ResetLink.valid_minutes",
+            "other.claim_link_dies_fast",
+        ),
+        (
+            "// satisfies accounts.claim_link_dies_fast by Other.valid_minutes",
+            "Other.valid_minutes",
+        ),
+        (LINK, "duplicate"),
+    ] {
+        ws.write(
+            &frozen,
+            &format!("{LINK}\n{bad}\n{}", &source[LINK.len()..]),
+        );
+        let refused = ws.raki(IMPORT);
+        assert_eq!(refused.code, 1, "{bad}: {}", refused.stderr);
+        assert!(
+            refused.stderr.contains("comment.ral:2") && refused.stderr.contains(reason),
+            "{}",
+            refused.stderr
+        );
+        assert!(ws.store().is_empty());
+    }
+    ws.write(
+        &frozen,
+        &source.replace("valid_minutes:", "valid_for_secs:"),
+    );
+    let refused = ws.raki(IMPORT);
+    assert_eq!(refused.code, 1);
+    assert!(
+        refused.stderr.contains("valid_minutes") && refused.stderr.contains("valid_for_secs"),
+        "{}",
+        refused.stderr
+    );
+    ws.write(&frozen, &source);
+    ws.write(
+        SPEC_FILE,
+        &IMPORT_SPEC.replace("forall l : accounts.ResetLink", "subject l"),
+    );
+    let refused = ws.raki(IMPORT);
+    assert!(
+        refused.code != 0 && refused.stderr.contains("subject"),
+        "{}",
+        refused.stderr
+    );
+    assert!(ws.store().is_empty());
+}
+
+#[test]
+fn mcp_import_validates_before_writing_and_replays_before_reading() {
+    let ws = import_workspace();
+    let mut server = ws.server();
+    let args = |id: &str| {
+        format!(
+            r#"{{"spec":"{SPEC_FILE}","by":"{BY}","ral_receipts":"rc","claims":["{id}"],"idempotency_key":"import-key-001"}}"#
+        )
+    };
+    let bad = server.call("lineage_attach", &args("claim_missing"));
+    assert!(
+        bad.raw.contains("claim_missing") && ws.store().is_empty(),
+        "{}",
+        bad.raw
+    );
+    let ok = args("accounts.claim_link_dies_fast");
+    let result = server.call("lineage_attach", &ok);
+    assert_eq!(result.status(), "ok", "{}", result.raw);
+    assert_eq!(result.summary("imported").strings(), ["INV-d5c3f2b37d95"]);
+    let checked = server.call(
+        "check",
+        &format!(r#"{{"spec":"{SPEC_FILE}","coverage":true,"ral_receipts":"rc"}}"#),
+    );
+    assert!(checked.raw.contains("discharges"), "{}", checked.raw);
+    ws.write(SPEC_FILE, "invalid");
+    let replayed = server.call("lineage_attach", &ok);
+    assert_eq!(replayed.status(), "ok", "{}", replayed.raw);
+    assert_eq!(replayed.summary("imported"), result.summary("imported"));
+}
+
 /// `result` holds, byte for byte, what `raki <args> --format json` prints,
 /// and `isError` follows the exit code of that command.
 fn assert_holds_cli_output(ws: &Workspace, result: &ToolResult, args: &[&str]) {
@@ -798,7 +970,7 @@ fn claim_mcp_tool_names() {
     );
     assert_eq!(
         schema_of("lineage_attach").get("required").strings(),
-        ["invariant", "file", "by", "idempotency_key"]
+        ["by", "idempotency_key"]
     );
     assert_eq!(
         schema_of("lineage_attach").get("properties").keys(),
@@ -809,6 +981,11 @@ fn claim_mcp_tool_names() {
             "lines",
             "symbol",
             "kind",
+            "obligation",
+            "ral_receipts",
+            "spec",
+            "claims",
+            "claim",
             "store",
             "expect_hash",
             "idempotency_key"
@@ -822,8 +999,10 @@ fn claim_mcp_tool_names() {
             "coverage",
             "strict",
             "require_test",
+            "require_discharge",
             "claim",
-            "store"
+            "store",
+            "ral_receipts"
         ]
     );
     assert_eq!(schema_of("check").get("required").strings(), ["spec"]);
@@ -1881,6 +2060,7 @@ fn claim_mcp_check_coverage_runs_the_coverage_gate() {
     for option in [
         "\"strict\":true",
         "\"require_test\":true",
+        "\"require_discharge\":true",
         "\"claim\":\"claim_a\"",
         "\"store\":\".hueraki/store\"",
     ] {

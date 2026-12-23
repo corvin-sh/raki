@@ -1,0 +1,13 @@
+; line 16: arithmetic native capacity and nominal range
+(set-logic QF_LIA)
+(set-option :timeout 5000)
+(set-option :produce-models true)
+(declare-const param_0 Int)
+(declare-const row_0 Int)
+(declare-const row_1 Bool)
+(assert (and (<= 0 row_0) (<= row_0 100)))
+(assert true)
+(assert (and (<= 0 param_0) (<= param_0 100)))
+(assert (<= (+ row_0 param_0) 100))
+(assert (not (and (<= (- 9223372036854775808) (+ row_0 param_0)) (<= (+ row_0 param_0) 9223372036854775807))))
+(check-sat)

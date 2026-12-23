@@ -1,0 +1,31 @@
+type Quantity = Int[0, 1000000];
+enum Status { Open, Closed }
+
+fn remaining(x: Quantity, y: Quantity) -> Quantity {
+  require positive: x > 0;
+  ensure nonnegative: result >= 0;
+  if x >= y { x - y } else { 0 }
+}
+
+table Inventory {
+  stock: Quantity;
+  reserved: Quantity;
+  total: Quantity;
+  status: Status;
+  invariant conservation: row.stock + row.reserved == row.total;
+  transition reserve(q: Quantity) {
+    require positive: q > 0;
+    require open: row.status == Status.Open;
+    require enough: row.stock >= q;
+    ensure debited: after.row.stock == row.stock - q;
+    set stock = row.stock - q;
+    set reserved = row.reserved + q;
+  }
+  keyed transition close() {
+    require open2: row.status == Status.Open;
+    ensure closed: after.row.status == Status.Closed;
+    set status = Status.Closed;
+  }
+}
+
+route reserve_v1 { method: POST; table: Inventory; transition: reserve; version: 1; format: json; }

@@ -1,0 +1,11 @@
+type Minutes = Int[0, 60];
+
+table ResetLink {
+  valid_minutes: Minutes;
+  used: Bool;
+  transition extend(m: Minutes) {
+    require room: row.valid_minutes + m <= 60;
+    ensure trivial: after.row.used == after.row.used;
+    set valid_minutes = row.valid_minutes + m;
+  }
+}

@@ -1,0 +1,73 @@
+// Durable task queue for authenticated agents.
+// Register one Agents row per credential subject. Every lifecycle operation is
+// a keyed multi-row transaction: the owned Agents row authenticates the worker,
+// while the Tasks row supplies the state being changed.
+// Zero is the unassigned sentinel; registered agent IDs start at one.
+type AgentId = Int[0, 1000000];
+type Ref = Int[0, 9223372036854775807];
+enum Status { Open, Claimed, Done, Failed }
+
+table Agents {
+  agent_id: AgentId;
+  owned by agent_id;
+}
+
+// Payload and result are application-owned external references. Scalar fields
+// keep the task eligible for atomic multi-row transactions.
+table Tasks {
+  payload: Ref;
+  status: Status;
+  assignee: AgentId;
+  result: Ref;
+  permit read role 0;
+  permit write role 0;
+  index (status);
+  index (assignee);
+  invariant assignment: (row.status == Status.Open && row.assignee == 0) ||
+                        (row.status != Status.Open && row.assignee > 0);
+}
+
+keyed transaction claim(agent: Agents, task: Tasks)() {
+  require open: task.status == Status.Open;
+  require registered: agent.agent_id > 0;
+  require unassigned: task.assignee == 0;
+  set task.status = Status.Claimed;
+  set task.assignee = agent.agent_id;
+}
+
+keyed transaction complete(agent: Agents, task: Tasks)(result: Ref) {
+  require claimed: task.status == Status.Claimed;
+  require worker: task.assignee == agent.agent_id;
+  set task.status = Status.Done;
+  set task.result = result;
+}
+
+keyed transaction fail(agent: Agents, task: Tasks)(result: Ref) {
+  require claimed: task.status == Status.Claimed;
+  require worker: task.assignee == agent.agent_id;
+  set task.status = Status.Failed;
+  set task.result = result;
+}
+
+keyed transaction reopen(agent: Agents, task: Tasks)() {
+  require failed: task.status == Status.Failed;
+  set task.status = Status.Open;
+  set task.assignee = 0;
+  set task.result = 0;
+}
+
+query open_tasks on Tasks {
+  filter status;
+  project (id, payload, status, assignee);
+  order (id);
+  limit 100;
+  cardinality many;
+}
+
+query agent_tasks on Tasks {
+  filter assignee;
+  project (id, payload, status, assignee, result);
+  order (id);
+  limit 100;
+  cardinality many;
+}

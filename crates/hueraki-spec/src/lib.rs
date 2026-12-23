@@ -1939,6 +1939,7 @@ impl<'a> Parser<'a> {
 
         // The file line of each assertion of `draft.assertions`.
         let mut assertion_lines: Vec<usize> = Vec::new();
+        let mut assertion_texts: Vec<(usize, &str)> = Vec::new();
         let mut where_lines: Vec<usize> = Vec::new();
         let mut forall_lines: Vec<usize> = Vec::new();
         // Lines that parse but do not say what they seem to say.
@@ -1989,12 +1990,26 @@ impl<'a> Parser<'a> {
                             rule_warnings.push((line_no, warning));
                         }
                         assertion_lines.push(line_no);
+                        assertion_texts.push((line_no, line));
                         draft.assertions.push(assertion);
                     }
                     Err(diag) => self.diagnostics.push(diag),
                 }
             } else {
                 self.error(line_no, format!("unexpected claim body statement: {line}"));
+            }
+        }
+
+        // An assertion can precede its `forall` line, so check operands only
+        // after the entire block has supplied its binding.
+        if let Some((variable, _)) = draft.forall_binding() {
+            for (line_no, text) in assertion_texts {
+                if let Some(expression) = unsupported_forall_expression(text, variable) {
+                    self.error(
+                        line_no,
+                        format!("unsupported assertion expression: {expression}"),
+                    );
+                }
             }
         }
 
@@ -3118,46 +3133,97 @@ fn parse_temporal_assertion(line_no: usize, body: &str) -> Result<Assertion, Spe
     .map_err(|err| SpecDiagnostic::new(line_no, err.to_string()))
 }
 
+const BINARY_OPERATORS: [(&str, AssertionOperator); 8] = [
+    (" derives_from ", AssertionOperator::DerivesFrom),
+    (" contains ", AssertionOperator::Contains),
+    (" == ", AssertionOperator::Equals),
+    (" != ", AssertionOperator::NotEquals),
+    (" >= ", AssertionOperator::GreaterThanOrEqual),
+    (" <= ", AssertionOperator::LessThanOrEqual),
+    (" > ", AssertionOperator::GreaterThan),
+    (" < ", AssertionOperator::LessThan),
+];
+
+fn binary_expression(body: &str) -> Option<(&str, &str, AssertionOperator)> {
+    BINARY_OPERATORS.iter().find_map(|&(needle, operator)| {
+        body.split_once(needle)
+            .map(|(left, right)| (left.trim(), right.trim(), operator))
+    })
+}
+
+/// A bound attribute is one property, not an expression or a second bound
+/// attribute used as a value. Numeric arithmetic is not evaluated by ReqSpec.
+/// Keep free-text values outside this narrow check: they remain valid strings.
+fn unsupported_forall_expression<'a>(line: &'a str, variable: &str) -> Option<&'a str> {
+    let (keyword, body) = line.split_once(' ')?;
+    if !matches!(keyword, "must" | "should" | "may" | "must_not" | "post") {
+        return None;
+    }
+    let (left, right, _) = binary_expression(body)?;
+    let bound_attribute = |text: &'a str| {
+        text.strip_prefix(variable)
+            .and_then(|rest| rest.strip_prefix('.'))
+    };
+    if bound_attribute(left).is_some_and(|attribute| !is_attribute_name(attribute)) {
+        return Some(left);
+    }
+    if right.starts_with('"') && right.ends_with('"') {
+        return None;
+    }
+    if bound_attribute(right).is_some() || is_numeric_arithmetic(right) {
+        return Some(right);
+    }
+    None
+}
+
+/// Detect arithmetic on numeric operands without classifying untyped text
+/// (including hyphenated words and qualified enum/version strings) as math.
+fn is_numeric_arithmetic(text: &str) -> bool {
+    // A chain of numeric terms is still an expression even though neither
+    // side of its first operator parses as one number.
+    let mut terms = text.split(['+', '*', '/', '%']);
+    if terms.clone().nth(1).is_some() && terms.all(|term| term.trim().parse::<f64>().is_ok()) {
+        return true;
+    }
+    for (index, operator) in text.char_indices() {
+        if !matches!(operator, '+' | '-' | '*' | '/' | '%') {
+            continue;
+        }
+        let left = text[..index].trim();
+        let right = text[index + operator.len_utf8()..].trim();
+        if left.parse::<f64>().is_ok() && right.parse::<f64>().is_ok() {
+            return true;
+        }
+    }
+    false
+}
+
 fn parse_binary_assertion(
     line_no: usize,
     body: &str,
     default_profile: Profile,
     modality: Modality,
 ) -> Result<Assertion, SpecDiagnostic> {
-    let operators = [
-        (" derives_from ", AssertionOperator::DerivesFrom),
-        (" contains ", AssertionOperator::Contains),
-        (" == ", AssertionOperator::Equals),
-        (" != ", AssertionOperator::NotEquals),
-        (" >= ", AssertionOperator::GreaterThanOrEqual),
-        (" <= ", AssertionOperator::LessThanOrEqual),
-        (" > ", AssertionOperator::GreaterThan),
-        (" < ", AssertionOperator::LessThan),
-    ];
-
-    for (needle, op) in operators {
-        if let Some((left, right)) = body.split_once(needle) {
-            let profile = infer_profile(left).unwrap_or(default_profile);
-            let mut assertion = Assertion::new(
-                AssertionId::new(format!("{ASSERTION_ID_PREFIX}{line_no}"))
-                    .map_err(|err| SpecDiagnostic::new(line_no, err.to_string()))?,
-                profile,
-                left.trim(),
-                op,
-                parse_value(right.trim()),
-            )
-            .map_err(|err| SpecDiagnostic::new(line_no, err.to_string()))?;
-            if modality != Modality::Must {
-                assertion.condition = Some(format!("modality={modality:?}"));
-            }
-            return Ok(assertion);
-        }
+    let Some((left, right, op)) = binary_expression(body) else {
+        return Err(SpecDiagnostic::new(
+            line_no,
+            format!("could not parse assertion expression: {body}"),
+        ));
+    };
+    let profile = infer_profile(left).unwrap_or(default_profile);
+    let mut assertion = Assertion::new(
+        AssertionId::new(format!("{ASSERTION_ID_PREFIX}{line_no}"))
+            .map_err(|err| SpecDiagnostic::new(line_no, err.to_string()))?,
+        profile,
+        left,
+        op,
+        parse_value(right),
+    )
+    .map_err(|err| SpecDiagnostic::new(line_no, err.to_string()))?;
+    if modality != Modality::Must {
+        assertion.condition = Some(format!("modality={modality:?}"));
     }
-
-    Err(SpecDiagnostic::new(
-        line_no,
-        format!("could not parse assertion expression: {body}"),
-    ))
+    Ok(assertion)
 }
 
 /// Split what the parser stores in [`Assertion::condition`] into the
@@ -4081,6 +4147,10 @@ pub enum LineageAnchor {
     /// `line-start`/`line-end` are the range found at attach time and are only
     /// a hint.
     Symbol,
+    /// A named obligation in the checked RAL source. The stored line is
+    /// informational; the path identifies the span and the receipt records
+    /// which check was used at attachment time.
+    Obligation { path: String, receipt: String },
     /// An `anchor:` value this version does not know (a hand-edited or newer
     /// store). The value is kept so the block is written back as it was read.
     /// A reader must not report such a span as fresh: its range cannot be
@@ -4094,11 +4164,13 @@ impl LineageAnchor {
         match self {
             LineageAnchor::Lines => None,
             LineageAnchor::Symbol => Some("symbol"),
+            LineageAnchor::Obligation { .. } => Some("obligation"),
             LineageAnchor::Unknown(value) => Some(value.as_str()),
         }
     }
 
-    /// Read the value of an `anchor:` line. Only `symbol` is known.
+    /// Read a marker without any associated fields. An obligation requires
+    /// its path and receipt, so the block parser constructs that variant.
     pub fn from_marker(value: &str) -> Self {
         if value == "symbol" {
             LineageAnchor::Symbol
@@ -4161,9 +4233,8 @@ pub struct LineageEntry {
     /// blocks and for attaches without `--claim`. Emitted only when `Some`, so
     /// an old-format block round-trips byte-identically.
     pub claim: Option<String>,
-    /// How the span is found (issue #101, ADR-0009): by its stored line range
-    /// (the default, no `anchor:` line in the block) or by looking up `symbol`
-    /// in `file` when the span is checked.
+    /// How the span is found: by its stored line range (the default), by
+    /// looking up `symbol`, or by a named RAL obligation in a checked receipt.
     pub anchor: LineageAnchor,
     /// Whether the span is a test of the invariant or its implementation
     /// (issue #155), set by `raki lineage attach --span-kind`. `None` when
@@ -4252,6 +4323,10 @@ impl LineageEntry {
         // written back, and must not break the line format.
         if let Some(marker) = self.anchor.marker() {
             out.push_str(&format!("anchor: {}\n", sanitize_block_field(marker)));
+        }
+        if let LineageAnchor::Obligation { path, receipt } = &self.anchor {
+            out.push_str(&format!("obligation: {}\n", sanitize_block_field(path)));
+            out.push_str(&format!("receipt: {}\n", sanitize_block_field(receipt)));
         }
         if let Some(ev) = &self.evidence {
             out.push_str(&format!("evidence: {}\n", sanitize_block_field(ev)));
@@ -4355,22 +4430,56 @@ impl LineageEntry {
         let evidence_digest = fields.remove("evidence-digest");
         // Claim link (issue #53): optional, `None` when the line is absent.
         let claim = fields.remove("claim");
-        // Anchor marker (issue #101): absent = line range. The only value is
-        // `symbol`, and a symbol-anchored block names its symbol (issue #174).
-        let anchor = match fields.remove("anchor") {
+        // An obligation is meaningful only with its anchor and receipt; the
+        // inverse also holds, so a partially edited block cannot be mistaken
+        // for an ordinary line span.
+        let obligation = fields.remove("obligation");
+        let receipt = fields.remove("receipt");
+        let anchor = match fields.remove("anchor").as_deref() {
             None => LineageAnchor::Lines,
-            Some(value) => match LineageAnchor::from_marker(&value) {
-                LineageAnchor::Unknown(value) => {
+            Some("symbol") => LineageAnchor::Symbol,
+            Some("obligation") => {
+                let Some(path) = obligation.as_ref().filter(|v| !v.is_empty()) else {
                     return Err(LineageParseError {
-                        message: format!("unknown `anchor` value `{value}` (expected `symbol`)"),
+                        message: "`anchor: obligation` needs an `obligation` line".to_string(),
                     });
+                };
+                let Some(receipt) = receipt.as_ref().filter(|v| !v.is_empty()) else {
+                    return Err(LineageParseError {
+                        message: "`anchor: obligation` needs a `receipt` line".to_string(),
+                    });
+                };
+                LineageAnchor::Obligation {
+                    path: path.clone(),
+                    receipt: receipt.clone(),
                 }
-                anchor => anchor,
-            },
+            }
+            Some(value) => {
+                return Err(LineageParseError {
+                    message: format!(
+                        "unknown `anchor` value `{value}` (expected `symbol` or `obligation`)"
+                    ),
+                });
+            }
         };
         if anchor == LineageAnchor::Symbol && symbol.is_none() {
             return Err(LineageParseError {
                 message: "`anchor: symbol` needs a `symbol` line".to_string(),
+            });
+        }
+        if obligation.is_some() && !matches!(anchor, LineageAnchor::Obligation { .. }) {
+            return Err(LineageParseError {
+                message: "`obligation` needs `anchor: obligation`".to_string(),
+            });
+        }
+        if receipt.is_some() && !matches!(anchor, LineageAnchor::Obligation { .. }) {
+            return Err(LineageParseError {
+                message: "`receipt` needs `anchor: obligation`".to_string(),
+            });
+        }
+        if symbol.is_some() && matches!(anchor, LineageAnchor::Obligation { .. }) {
+            return Err(LineageParseError {
+                message: "`anchor: obligation` must not have a `symbol` line".to_string(),
             });
         }
         // Span kind (issue #155): optional; a value that is not a kind is
@@ -6167,7 +6276,7 @@ impl Store {
         // A symbol-anchored entry is never removed by a line range: its
         // stored lines are only where the symbol was last found.
         self.detach_lineage_where(invariant_id, |e| {
-            e.anchor != LineageAnchor::Symbol
+            e.anchor == LineageAnchor::Lines
                 && e.file == file
                 && e.line_start == line_start
                 && e.line_end == line_end
@@ -6440,16 +6549,21 @@ impl Store {
 /// "same span" for attach/detach idempotency. `symbol` is part of the key, so
 /// `None` and `Some("foo")` are *distinct* spans (strict `Option` equality).
 ///
-/// The anchor marker is the last part (issue #101). A symbol-anchored entry
-/// leaves its line range out of the key (both `0`): the range is where the
-/// symbol was last found, not what the entry is about. So it matches another
-/// symbol-anchored entry with the same file and symbol, and never a
-/// line-range entry.
-type LineageIdentityKey = (String, u32, u32, Option<String>, Option<String>);
+/// Symbol and obligation anchors leave their line range out of the key:
+/// their displayed range can move independently of their named target. A
+/// receipt is provenance, not identity, so rechecking refreshes one entry.
+type LineageIdentityKey = (
+    String,
+    u32,
+    u32,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
 
 fn lineage_identity_key(e: &LineageEntry) -> LineageIdentityKey {
     let (line_start, line_end) = match e.anchor {
-        LineageAnchor::Symbol => (0, 0),
+        LineageAnchor::Symbol | LineageAnchor::Obligation { .. } => (0, 0),
         LineageAnchor::Lines | LineageAnchor::Unknown(_) => (e.line_start, e.line_end),
     };
     (
@@ -6458,6 +6572,10 @@ fn lineage_identity_key(e: &LineageEntry) -> LineageIdentityKey {
         line_end,
         e.symbol.clone(),
         e.anchor.marker().map(str::to_string),
+        match &e.anchor {
+            LineageAnchor::Obligation { path, .. } => Some(path.clone()),
+            _ => None,
+        },
     )
 }
 
@@ -6467,16 +6585,26 @@ fn lineage_identity_key(e: &LineageEntry) -> LineageIdentityKey {
 /// cluster together and two invariants sharing a span order deterministically.
 fn lineage_sort_key(
     e: &LineageEntry,
-) -> (String, String, u32, u32, Option<String>, Option<String>) {
+) -> (
+    String,
+    String,
+    u32,
+    u32,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+) {
     (
         e.invariant_id.clone(),
         e.file.clone(),
         e.line_start,
         e.line_end,
         e.symbol.clone(),
-        // Issue #101: last, so two entries that differ only by the anchor
-        // marker still have one order.
         e.anchor.marker().map(str::to_string),
+        match &e.anchor {
+            LineageAnchor::Obligation { path, .. } => Some(path.clone()),
+            _ => None,
+        },
     )
 }
 
@@ -8367,6 +8495,77 @@ adversarial-coverage: optional
         );
     }
 
+    /// An obligation block is all-or-nothing, including its receipt.
+    #[test]
+    fn obligation_block_requires_consistent_anchor_path_and_receipt() {
+        let block = "invariant-id: REQ-INV-001\nfile: source.ral\nline-start: 4\nline-end: 4\nanchor: obligation\nobligation: ResetLink.valid_minutes\nreceipt: source.ral.check-2-3\nattributed-by: a@example.com\ndate: 2026-12-24\n";
+        let parsed = LineageEntry::parse(block).expect("complete obligation block");
+        assert_eq!(
+            parsed.anchor,
+            LineageAnchor::Obligation {
+                path: "ResetLink.valid_minutes".to_string(),
+                receipt: "source.ral.check-2-3".to_string()
+            }
+        );
+        assert_eq!(parsed.to_block(), block);
+        for (missing, expected) in [
+            (
+                "anchor: obligation\n",
+                "`obligation` needs `anchor: obligation`",
+            ),
+            (
+                "obligation: ResetLink.valid_minutes\n",
+                "`anchor: obligation` needs an `obligation` line",
+            ),
+            (
+                "receipt: source.ral.check-2-3\n",
+                "`anchor: obligation` needs a `receipt` line",
+            ),
+        ] {
+            let error = LineageEntry::parse(&block.replace(missing, "")).expect_err(missing);
+            assert!(error.message.contains(expected), "{error}");
+        }
+        for extra in ["symbol: f\n", "obligation: \n", "receipt: \n"] {
+            let changed = if extra == "symbol: f\n" {
+                format!("{block}{extra}")
+            } else if extra.starts_with("obligation:") {
+                block.replace("obligation: ResetLink.valid_minutes\n", extra)
+            } else {
+                block.replace("receipt: source.ral.check-2-3\n", extra)
+            };
+            assert!(LineageEntry::parse(&changed).is_err(), "{changed}");
+        }
+        for extra in ["obligation: stray\n", "receipt: stray\n"] {
+            let plain = block
+                .replace("anchor: obligation\n", "")
+                .replace("obligation: ResetLink.valid_minutes\n", "")
+                .replace("receipt: source.ral.check-2-3\n", "");
+            assert!(LineageEntry::parse(&format!("{plain}{extra}")).is_err());
+        }
+    }
+
+    #[test]
+    fn malformed_obligation_block_refuses_store_open() {
+        let root = tmp_root("malformed-obligation");
+        std::fs::create_dir_all(&root).expect("create store");
+        std::fs::write(
+            root.join("store.txt"),
+            "type: lineage\ninvariant-id: REQ-INV-001\nfile: source.ral\nline-start: 4\nline-end: 4\nanchor: obligation\nreceipt: source.ral.check-2-3\nattributed-by: a@example.com\ndate: 2026-12-24\n",
+        )
+        .expect("write malformed block");
+        let err = Store::open(&root).expect_err("missing obligation must fail");
+        match err {
+            StoreError::LineageParse(problem) => assert!(
+                problem
+                    .message
+                    .contains("`anchor: obligation` needs an `obligation` line"),
+                "{problem}"
+            ),
+            other => panic!("expected parse error, got {other:?}"),
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// The lines attach legitimately omits stay optional: `symbol` of a
     /// line-range span, `evidence`, `evidence-digest`, `claim`, `span-kind`.
     #[test]
@@ -10159,6 +10358,69 @@ adversarial-coverage: optional
         // The sanitized value is one line; it is not `symbol`, so the block
         // is rejected on read instead of re-targeting the entry.
         assert!(LineageEntry::parse(&block).is_err());
+    }
+
+    #[test]
+    fn obligation_identity_ignores_line_and_receipt_but_distinguishes_path() {
+        let root = tmp_root("obligation-identity");
+        let mut store = Store::open(&root).expect("open empty");
+        let id = "REQ-INV-305";
+        store
+            .promote_invariant(promotable_inv(id, "INV-CAND-305"))
+            .expect("promote");
+        let obligation = |line, path: &str, receipt: &str| LineageEntry {
+            anchor: LineageAnchor::Obligation {
+                path: path.to_string(),
+                receipt: receipt.to_string(),
+            },
+            ..attributed_lin(id, "source.ral", line, line, None)
+        };
+        let first = store
+            .attach_lineage(obligation(
+                4,
+                "ResetLink.valid_minutes",
+                "source.ral.check-1-2",
+            ))
+            .expect("first");
+        assert_eq!(first.entry_action, AttachEntryAction::Appended);
+        assert_eq!(
+            first.status_change,
+            Some((InvariantStatus::Proposed, InvariantStatus::Implemented))
+        );
+        let refreshed = obligation(9, "ResetLink.valid_minutes", "source.ral.check-3-4");
+        assert_eq!(
+            store
+                .attach_lineage(refreshed.clone())
+                .expect("refresh")
+                .entry_action,
+            AttachEntryAction::UpdatedInPlace
+        );
+        assert_eq!(store.lineage(id), vec![&refreshed]);
+        assert_eq!(
+            store
+                .attach_lineage(obligation(9, "ResetLink.other", "source.ral.check-3-4"))
+                .expect("different path")
+                .entry_action,
+            AttachEntryAction::Appended
+        );
+        store
+            .attach_lineage(attributed_lin(id, "source.ral", 9, 9, None))
+            .expect("line range distinct");
+        assert_eq!(store.lineage(id).len(), 3);
+        store.save(&root).expect("save");
+        let reopened = Store::open(&root).expect("reopen");
+        assert!(reopened.lineage(id).contains(&&refreshed));
+        assert_eq!(reopened.lineage_for_file("source.ral").len(), 3);
+        // Line-range removal cannot target the obligation at the same line.
+        store
+            .detach_lineage(id, "source.ral", 9, 9, None)
+            .expect("remove range only");
+        assert_eq!(store.lineage(id).len(), 2);
+        let err = store
+            .detach_lineage(id, "source.ral", 9, 9, None)
+            .expect_err("cannot remove obligation by line");
+        assert!(matches!(err, StoreError::LineageNotFound(_)));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

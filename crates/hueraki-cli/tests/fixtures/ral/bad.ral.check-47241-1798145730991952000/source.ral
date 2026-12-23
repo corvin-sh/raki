@@ -1,0 +1,8 @@
+type Minutes = Int[0, 60];
+
+table ResetLink {
+  valid_minutes: Minutes;
+  transition extend(m: Minutes) {
+    set valid_minutes = row.valid_minutes + m;
+  }
+}

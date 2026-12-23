@@ -1,0 +1,13 @@
+; line 14: Account.credit postcondition credited
+(set-logic QF_LIA)
+(set-option :timeout 5000)
+(set-option :produce-models true)
+(declare-const param_0 Int)
+(declare-const row_0 Int)
+(declare-const row_1 Bool)
+(assert (and (<= 0 row_0) (<= row_0 100)))
+(assert true)
+(assert (and (<= 0 param_0) (<= param_0 100)))
+(assert (<= (+ row_0 param_0) 100))
+(assert (not (= (+ row_0 param_0) (+ row_0 param_0))))
+(check-sat)

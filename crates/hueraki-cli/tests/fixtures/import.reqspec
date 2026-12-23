@@ -1,0 +1,25 @@
+module accounts
+
+person sam {
+  email = "sam@example.com"
+}
+
+person rita {
+  email = "rita@example.com"
+}
+
+priority P0 = 0
+
+source note = markdown("docs/n.md") lines 1..1
+
+term ResetLink owner sam "A link sent by email that lets a user set a new password."
+  attr valid_minutes : Integer
+
+policy link_dies_fast
+  owner sam
+  priority P0
+  source note
+{
+  forall l : accounts.ResetLink
+  must l.valid_minutes <= 60
+}

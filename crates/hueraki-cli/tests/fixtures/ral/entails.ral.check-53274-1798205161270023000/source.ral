@@ -1,0 +1,14 @@
+// satisfies accounts.claim_link_dies_fast by ResetLink.issue.ensure.bounded
+type Minutes = Int[0, 36000];
+
+table ResetLink {
+  valid_minutes: Minutes;
+  transition issue(m: Minutes) {
+    require small: m < 60;
+    ensure bounded: after.row.valid_minutes + 1 <= 60;
+    ensure weak: after.row.valid_minutes <= 61;
+    ensure reflexive: after.row.valid_minutes == after.row.valid_minutes;
+    ensure interval: after.row.valid_minutes >= 0 && after.row.valid_minutes < 60;
+    set valid_minutes = m;
+  }
+}

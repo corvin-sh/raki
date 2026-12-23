@@ -4621,3 +4621,67 @@ raki lineage attach --invariant INV-CTA --file src/cta.rs --lines 1-3 \
 raki check --coverage --strict --spec spec.reqspec --claim claim_red_cta --require-test   # exit 1
 # stderr: coverage: claim claim_red_cta has no test span (invariants: INV-CTA)
 ```
+
+## RAL obligations
+
+Run the following from the source directory. Use a separate receipt directory
+for unrelated programs with the same basename. First check the program with
+`ralc check links.ral --receipts rc`. In `links.ral`, start a line with
+`// satisfies accounts.claim_link_dies_fast by ResetLink.valid_minutes`.
+The claim must use `forall l : accounts.ResetLink` and name `l.valid_minutes`.
+
+```text
+raki lineage attach --ral-receipts rc --spec accounts.reqspec --by dev@example.com
+raki check --coverage --strict --all-claims --spec accounts.reqspec --ral-receipts rc
+```
+
+Import reads checked source, not the working file. Use `--claims ID ...` to
+select claims. Validation precedes the single store write. The report lists
+`imported`, `skipped` receipts and `gone` links; nothing is deleted. Store,
+format, expected hash and idempotency key work as for manual attach.
+
+To link an existing invariant instead, use `raki lineage attach --invariant
+INV-1 --file links.ral --obligation ResetLink.valid_minutes --ral-receipts rc
+--by dev@example.com`. Do not mix an obligation with lines or a symbol.
+Paths are `T.FIELD`, `T.invariant.NAME`, `T.op.ensure.NAME`, `T.op.require.NAME`,
+`FN.require.NAME` or `FN.ensure.NAME`. Import requires a table binding.
+
+MCP `lineage_attach` takes `by`, `idempotency_key`, and either `spec` with
+`ral_receipts` (optional `claims` array), or `invariant`, `file` and exactly
+one of `lines`, `symbol`, `obligation`. The last requires `ral_receipts`.
+MCP `check` takes `ral_receipts` with `coverage: true`.
+
+Coverage reports `changed` for different source bytes, `broken` for missing
+or unproved evidence and invalid links. An `ok` field `discharges` the bound;
+a named contract only `enforces (declared)`. JSON includes `obligation`,
+`receipt`, `verdict` and, with `--strict`, `replayed`. Strict checks require
+`z3` on PATH (exit 2 if absent). See [lineage and drift](../lineage-and-drift.md).
+
+Use `raki lineage --ral-receipts DIR --spec SPEC --unlinked [--format json|text]`
+to list named obligations without an obligation anchor. This reads the
+latest receipt per file and counts skipped checks on stderr. JSON is an
+array of `{file, line, label, verdict}`; text suggests the first attach
+command. Shared guard queries appear under each declared name. No store
+or requirement is created.
+
+For implication use `raki check --coverage --strict --require-discharge
+--ral-receipts DIR --spec SPEC --claim ID` (or `--all-claims`). MCP `check`
+takes `require_discharge: true` with `coverage`, `strict`, `ral_receipts`,
+`spec` and `claim`. A missing obligation or unsupported predicate fails.
+A postcondition is local to the transition, not an all-rows invariant.
+In a ReqSpec `forall`, write a single attribute and a literal. Arithmetic
+such as `i.stock + i.reserved` and comparisons against `i.total` are not
+supported. Quote a value such as `"5 + 1"` only if it denotes text.
+
+The linked **RAL** formula can use sums and differences of several bounded
+integer fields. For example `row.stock + row.reserved == 10` with nonnegative
+`reserved` proves `must i.stock <= 10`. `--require-discharge` reports
+`discharges (relational invariant)` or `discharges (relational postcondition only)`.
+Missing preservation queries, inconsistent formulas and unknown solver
+results do not count as evidence. This does not add arithmetic to ReqSpec.
+For a multi-field predicate, one `where t.status != Open` or `where t.status
+== Open` may restrict the integer claim to a case of a declared RAL enum.
+The checker rejects unknown variants and requires a witness for that case.
+A transition `ensure` relating `after.row` to `row` or a parameter can
+use the operation's own `require` clauses. The checker replays the guard
+domain and named postcondition and reports a postcondition-only result.

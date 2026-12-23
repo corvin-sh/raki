@@ -6929,7 +6929,7 @@ policy mcp_link_tools_run_invariant_add_and_lineage_attach
   must t.mcp_link_tool_effect == runs_its_command_and_writes_the_store
   must t.mcp_link_tool_idempotency_key == required
   must t.mcp_link_tool_span_kinds == impl_and_test
-  must t.mcp_link_tool_span_anchors == lines_and_symbol
+  must t.mcp_link_tool_span_anchors == lines_symbol_or_obligation
   must t.mcp_lineage_tool_given_attach == refused_with_no_command_run
 }
 
@@ -7159,4 +7159,115 @@ policy bound_subject_is_checked_and_compared_as_its_term
   must s.subject_bound_by == type_on_its_subject_line_only
   must s.unbound_subject_claim == unchanged
   must s.check_json_unbound_subject_count == summary_subjects_unbound
+}
+
+source ral_links_adr = markdown("docs/adr/0039-ral-obligation-links.md") lines 20..29
+
+policy ral_obligation_anchors_follow_the_latest_check
+  owner cli_crew
+  priority P1
+  source ral_links_adr
+{
+  forall a : raki.RalAnchor
+  must a.ral_anchor_identity == invariant_file_path
+  must a.ral_rejected_latest_check == refused
+}
+
+policy ral_import_validates_before_writing
+  owner cli_crew
+  priority P1
+  source ral_links_adr
+{
+  forall i : raki.RalImport
+  must i.ral_invalid_link == no_write
+  must i.ral_gone_link == retained
+}
+
+policy ral_coverage_distinguishes_bound_from_declaration
+  owner cli_crew
+  priority P1
+  source ral_links_adr
+{
+  forall c : raki.RalCoverage
+  must c.ral_field == entire_range_implies_bound
+  must c.ral_obligation == declared_enforcement
+  must c.ral_strict == replay_linked_queries
+}
+
+source ral_implication_adr = markdown("docs/adr/0039-ral-obligation-links.md") lines 43..49
+
+policy ral_discharge_requires_implication
+  owner cli_crew
+  priority P1
+  source ral_implication_adr
+{
+  forall d : raki.RalDischarge
+  must d.ral_claim_predicate == nonempty_and_implies_bound
+  must d.ral_postcondition_scope == transition_only
+}
+
+policy ral_inventory_excludes_linked_obligations
+  owner cli_crew
+  priority P1
+  source ral_implication_adr
+{
+  forall u : raki.RalInventory
+  must u.ral_inventory == unlinked_author_obligations_only
+  must u.ral_inventory_writes == none
+}
+
+policy forall_operands_reject_unsupported_expressions
+  owner cli_crew
+  priority P1
+  source ral_implication_adr
+{
+  forall a : raki.AssertionOperands
+  must a.forall_expression_as_literal == refused
+}
+
+source ral_relation_adr = markdown("docs/adr/0039-ral-obligation-links.md") lines 54..60
+
+policy ral_relational_bounds_need_a_witness
+  owner cli_crew
+  priority P1
+  source ral_relation_adr
+{
+  forall r : raki.RalRelation
+  must r.ral_relation_domain == satisfiable
+  must r.ral_bound_without_own_type == no_counterexample
+}
+
+policy ral_preservation_covers_each_owner_once
+  owner cli_crew
+  priority P1
+  source ral_relation_adr
+{
+  forall p : raki.RalPreservation
+  must p.ral_preservation_per_owner == one_unsat_query
+  must p.ral_owner_set == transitions_and_transaction_participants
+}
+
+source ral_guard_adr = markdown("docs/adr/0039-ral-obligation-links.md") lines 64..67
+
+policy ral_guards_need_a_possible_case
+  owner cli_crew
+  priority P1
+  source ral_guard_adr
+{
+  forall g : raki.RalGuard
+  must g.ral_guard_variant == declared_on_same_field
+  must g.ral_guard_scope == witness_and_counterexample
+}
+
+source ral_two_state_adr = markdown("docs/adr/0039-ral-obligation-links.md") lines 71..74
+
+policy ral_transition_bounds_distinguish_states
+  owner cli_crew
+  priority P1
+  source ral_two_state_adr
+{
+  forall t : raki.RalTransition
+  must t.ral_state_slots == distinct_before_after_and_arguments
+  must t.ral_transition_premises == own_guards_and_input_domains
+  must t.ral_transition_replay == guard_and_postcondition
 }

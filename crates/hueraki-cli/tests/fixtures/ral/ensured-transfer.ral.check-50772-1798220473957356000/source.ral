@@ -1,0 +1,31 @@
+// Check with: ralc check examples/ensured-transfer.ral
+// Export the same postcondition VCs with:
+// ralc check examples/ensured-transfer.ral --typed-evidence --format json
+// Build with: ralc build examples/ensured-transfer.ral -o ensured-transfer
+// A false ensure rejects the program before a binary is produced.
+type Funds = Int[0, 100];
+
+table Account {
+  balance: Funds;
+  active: Bool;
+
+  transition credit(amount: Funds) {
+    require room: row.balance + amount <= 100;
+    ensure credited: after.row.balance == row.balance + amount;
+    ensure same_status: after.row.active == row.active;
+    set balance = row.balance + amount;
+  }
+}
+
+transaction transfer(source: Account, destination: Account)(amount: Funds) {
+  require positive: amount > 0;
+  require active: source.active && destination.active;
+  require enough: source.balance >= amount;
+  require room: destination.balance + amount <= 100;
+  ensure conserved: after.source.balance + after.destination.balance == source.balance + destination.balance;
+  ensure debited: after.source.balance == source.balance - amount;
+  ensure credited: after.destination.balance == destination.balance + amount;
+  ensure unchanged: after.source.active == source.active && after.destination.active == destination.active;
+  set source.balance = source.balance - amount;
+  set destination.balance = destination.balance + amount;
+}

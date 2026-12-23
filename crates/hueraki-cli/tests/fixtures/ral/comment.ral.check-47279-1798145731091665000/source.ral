@@ -1,0 +1,6 @@
+// satisfies accounts.claim_link_dies_fast by ResetLink.valid_minutes
+type Minutes = Int[0, 60];
+
+table ResetLink {
+  valid_minutes: Minutes;
+}

@@ -1,0 +1,12 @@
+; line 2: table Inventory invariant domain
+(set-logic QF_LIA)
+(set-option :timeout 5000)
+(set-option :produce-models true)
+(declare-const row_0 Int)
+(declare-const row_1 Int)
+(declare-const row_2 Int)
+(assert (and (<= 0 row_0) (<= row_0 1000)))
+(assert (and (<= 0 row_1) (<= row_1 1000)))
+(assert (and (<= 0 row_2) (<= row_2 1000)))
+(assert (and (= (+ (+ row_0 row_1) row_2) 60) (>= row_2 2)))
+(check-sat)

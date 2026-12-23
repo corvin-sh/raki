@@ -1,0 +1,11 @@
+; line 6: function remaining postcondition nonnegative
+(set-logic QF_LIA)
+(set-option :timeout 5000)
+(set-option :produce-models true)
+(declare-const param_0 Int)
+(declare-const param_1 Int)
+(assert (and (<= 0 param_0) (<= param_0 1000000)))
+(assert (and (<= 0 param_1) (<= param_1 1000000)))
+(assert (> param_0 0))
+(assert (not (>= (ite (>= param_0 param_1) (- param_0 param_1) 0) 0)))
+(check-sat)

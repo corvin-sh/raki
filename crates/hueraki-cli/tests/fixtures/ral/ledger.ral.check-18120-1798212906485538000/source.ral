@@ -1,0 +1,21 @@
+type Units = Int[0, 1000];
+table Inventory {
+  stock: Units;
+  reserved: Units;
+  buffer: Units;
+  invariant conservation: row.stock + row.reserved + row.buffer == 60 && row.buffer >= 2;
+  transition reserve(q: Units) {
+    require room: row.stock >= q;
+    ensure balanced: after.row.stock == 60 - after.row.reserved - after.row.buffer && after.row.buffer >= 2;
+    ensure weak: after.row.stock + after.row.buffer <= 62;
+    ensure cancel: after.row.stock - after.row.stock == 0 && after.row.buffer >= 2;
+    ensure old: row.stock + row.reserved + row.buffer == 60;
+    set stock = row.stock - q;
+    set reserved = row.reserved + q;
+  }
+  transition release(q: Units) {
+    require enough: row.reserved >= q;
+    set stock = row.stock + q;
+    set reserved = row.reserved - q;
+  }
+}

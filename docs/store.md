@@ -89,4 +89,19 @@ path relative to the repository root of the store, the parent of the
 `.hueraki` directory, never as an absolute path; `approve` and `apply`
 resolve it against that root, and a legacy absolute path is read as it is.
 
+## RAL lineage records
+
+`anchor: obligation` and `obligation: ResetLink.valid_minutes` occur together.
+The `receipt` names the check used at attachment. The identity is invariant,
+file and obligation path. The stored line is for display; a later check can
+move the declaration and refresh the receipt without adding a span.
+
+`raki lineage attach --ral-receipts rc --spec accounts.reqspec --by dev@example.com`
+imports e.g. `// satisfies accounts.claim_link_dies_fast by ResetLink.valid_minutes`.
+Each path gives one invariant titled `FILE PATH`, with ID `INV-` plus the first
+twelve hex digits of SHA-256 over `MODULE.CLAIM FILE PATH` (single spaces,
+no newline). The `claim` is the local ID; `upstream-ref` keeps the qualified
+name prefixed by `ral:`. Missing links are reported as `gone`, not removed.
+An implemented record still needs a successful coverage check.
+
 <!-- doc-verified: commit=598a6ef1 date=2026-06-22 anchors-checked=4 raki-ingest-exit=0 raki-backlog-findings=0 -->

@@ -1,0 +1,5 @@
+type Minutes = Int[0, 60];
+
+table ResetLink {
+  valid_for_secs: Minutes;
+}

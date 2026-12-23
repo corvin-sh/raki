@@ -1,0 +1,13 @@
+type Minutes = Int[0, 60];
+
+table ResetLink {
+  valid_minutes: Minutes;
+  used: Bool;
+  transition use_it() {
+    require fresh: row.used == false;
+    ensure marked: after.row.used == true;
+    set used = true;
+  }
+}
+
+route use_v1 { method: POST; table: ResetLink; transition: use_it; version: 1; format: json; }

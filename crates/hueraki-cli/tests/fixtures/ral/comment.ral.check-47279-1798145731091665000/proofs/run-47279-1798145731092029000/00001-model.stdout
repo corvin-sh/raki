@@ -1,0 +1,5 @@
+sat
+(
+  (define-fun row_0 () Int
+    0)
+)

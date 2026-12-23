@@ -1,0 +1,11 @@
+; line 4: function remaining result range
+(set-logic QF_LIA)
+(set-option :timeout 5000)
+(set-option :produce-models true)
+(declare-const param_0 Int)
+(declare-const param_1 Int)
+(assert (and (<= 0 param_0) (<= param_0 1000000)))
+(assert (and (<= 0 param_1) (<= param_1 1000000)))
+(assert (> param_0 0))
+(assert (not (and (<= 0 (ite (>= param_0 param_1) (- param_0 param_1) 0)) (<= (ite (>= param_0 param_1) (- param_0 param_1) 0) 1000000))))
+(check-sat)

@@ -1165,10 +1165,18 @@ fn run() {
                         let rest: Vec<String> =
                             rest.iter().filter(|a| *a != "--remove").cloned().collect();
                         lineage_attach_remove(&rest)
+                    } else if rest.iter().any(|a| a == "--ral-receipts")
+                        && !rest
+                            .iter()
+                            .any(|a| a == "--invariant" || a == "--obligation")
+                    {
+                        import_ral_links(rest)
                     } else {
                         lineage_attach(rest)
                     }
                 }
+                Some("--unlinked") => lineage_unlinked(&remaining),
+                _ if remaining.iter().any(|a| a == "--unlinked") => lineage_unlinked(&remaining),
                 _ if remaining.iter().any(|a| a == "--help" || a == "-h") => {
                     refuse_help_flag("lineage", &remaining)
                 }
@@ -13245,7 +13253,14 @@ const MCP_SPAN_KINDS: &[&str] = &["impl", "test"];
 
 /// The arguments of `check` that belong to its coverage form (ADR-0034
 /// section 6): each needs `coverage` true.
-const MCP_COVERAGE_ONLY: [&str; 4] = ["strict", "require_test", "claim", "store"];
+const MCP_COVERAGE_ONLY: [&str; 6] = [
+    "strict",
+    "require_test",
+    "require_discharge",
+    "claim",
+    "store",
+    "ral_receipts",
+];
 
 /// The twelve tools (ADR-0016 §4, ADR-0033 §1, ADR-0034 section 1), in the
 /// order `tools/list` returns.
@@ -13258,8 +13273,10 @@ const MCP_TOOLS: [McpTool; 12] = [
             mcp_arg("coverage", McpArgKind::Flag, false),
             mcp_arg("strict", McpArgKind::Flag, false),
             mcp_arg("require_test", McpArgKind::Flag, false),
+            mcp_arg("require_discharge", McpArgKind::Flag, false),
             mcp_arg("claim", McpArgKind::Text, false),
             MCP_STORE,
+            mcp_arg("ral_receipts", McpArgKind::Text, false),
         ],
     },
     McpTool {
@@ -13359,14 +13376,19 @@ const MCP_TOOLS: [McpTool; 12] = [
     },
     McpTool {
         name: "lineage_attach",
-        description: "Link a code or test span (kind impl or test), by lines (a-b) or by symbol, to an invariant of the store.",
+        description: "Attach lines, a symbol or a RAL obligation to an invariant, or import RAL links with spec and ral_receipts.",
         args: &[
-            mcp_arg("invariant", McpArgKind::Text, true),
-            mcp_arg("file", McpArgKind::Text, true),
+            mcp_arg("invariant", McpArgKind::Text, false),
+            mcp_arg("file", McpArgKind::Text, false),
             mcp_arg("by", McpArgKind::Text, true),
             mcp_arg("lines", McpArgKind::Text, false),
             mcp_arg("symbol", McpArgKind::Text, false),
             mcp_arg("kind", McpArgKind::Choice(MCP_SPAN_KINDS), false),
+            mcp_arg("obligation", McpArgKind::Text, false),
+            mcp_arg("ral_receipts", McpArgKind::Text, false),
+            mcp_arg("spec", McpArgKind::Text, false),
+            mcp_arg("claims", McpArgKind::List, false),
+            mcp_arg("claim", McpArgKind::Text, false),
             MCP_STORE,
             MCP_EXPECT_HASH,
             MCP_KEY,
@@ -13582,6 +13604,9 @@ fn mcp_command_line(
             // ADR-0034 section 6: the coverage form. `--store` is added
             // below, as for every tool.
             push(&["check", "--coverage", "--spec", &text("spec")]);
+            if let Some(dir) = arguments.text("ral_receipts") {
+                push(&["--ral-receipts", dir]);
+            }
             if let Some(claim) = arguments.text("claim") {
                 push(&["--claim", claim]);
             }
@@ -13590,6 +13615,9 @@ fn mcp_command_line(
             }
             if arguments.flag("require_test") {
                 push(&["--require-test"]);
+            }
+            if arguments.flag("require_discharge") {
+                push(&["--require-discharge"]);
             }
         }
         "check" => {
@@ -13693,22 +13721,54 @@ fn mcp_command_line(
             ]);
         }
         "lineage_attach" => {
-            // ADR-0034 section 3: a span is a line range or a symbol.
-            if arguments.text("lines").is_none() && arguments.text("symbol").is_none() {
-                return Err("`lineage_attach` needs `lines` or `symbol`".to_owned());
+            let has = |name| arguments.text(name).is_some();
+            let anchors = ["lines", "symbol", "obligation"]
+                .into_iter()
+                .filter(|name| has(name))
+                .count();
+            push(&["lineage", "attach"]);
+            if has("invariant") {
+                if !has("file") || anchors != 1 {
+                    return Err("`lineage_attach` needs `lines` or `symbol` or `obligation` (exactly one), and `file`".to_owned());
+                }
+                if !has("obligation") {
+                    for name in ["claim", "spec"] {
+                        if has(name) {
+                            return Err(format!(
+                                "line or symbol attachment has no argument `{name}`"
+                            ));
+                        }
+                    }
+                }
+                if has("obligation") != has("ral_receipts")
+                    || !arguments.list("claims").is_empty()
+                    || (has("spec") && !has("claim"))
+                {
+                    return Err("use `ral_receipts` with `obligation`, `spec` with `claim`, and `claims` only on import".to_owned());
+                }
+                push(&["--invariant", &text("invariant"), "--file", &text("file")]);
+            } else {
+                if anchors != 0
+                    || has("kind")
+                    || has("file")
+                    || has("claim")
+                    || !has("spec")
+                    || !has("ral_receipts")
+                {
+                    return Err("without `invariant`, supply `spec` and `ral_receipts` for import, not a file or anchor".to_owned());
+                }
+                for id in arguments.list("claims") {
+                    push(&["--claims", id]);
+                }
             }
-            push(&[
-                "lineage",
-                "attach",
-                "--invariant",
-                &text("invariant"),
-                "--file",
-                &text("file"),
-            ]);
             for (name, flag) in [
                 ("lines", "--lines"),
                 ("symbol", "--symbol"),
                 ("kind", SPAN_KIND_FLAG),
+                ("obligation", "--obligation"),
+                ("ral_receipts", "--ral-receipts"),
+                ("spec", "--spec"),
+                ("claim", "--claim"),
                 ("by", "--by"),
             ] {
                 if let Some(value) = arguments.text(name) {
@@ -15297,7 +15357,8 @@ const HELP_CHECK: &str =
          [--require-approved --trust-rev <rev>]
        raki check --coverage [--verbose] [--store <dir>] [--format json|table]
          [--strict] [--require-nonempty] [--callers <dir>]...
-         [--spec <path> [--claim <id>] [--all-claims]]
+         [--spec <path> [--claim <id>] [--all-claims] [--ral-receipts <dir>]]
+         [--require-discharge]
 
 Spec form: parse a ReqSpec and print the state of every url(...)
 source, read offline from the quote overlay: current, edited, unchecked
@@ -15325,6 +15386,9 @@ with lineage, or deferred with a trigger.
   --callers <dir>      report a linked symbol with no non-test caller
   --spec/--claim/--all-claims
                        also check that the selected claims are covered
+  --require-discharge  with --strict, --ral-receipts and --claim or
+                       --all-claims: require field or formula implication;
+                       an ensure covers only its transition's poststate.
 Prints `coverage: total=N failures=N claim_failures=M`. Exit 1 when
 coverage is not satisfied; exit 2 for a store without invariants, a
 malformed or unreadable store or spec, or an unknown --claim.
@@ -15475,11 +15539,16 @@ const HELP_LINEAGE: &str = "usage: raki lineage <path> <node-id> [--format json|
        raki lineage <path> claim:<id> [--store <dir>] [--format json|text]
        raki lineage --invariant <store-id>
        raki lineage --file <path>
+       raki lineage --ral-receipts <dir> --spec <path> --unlinked
+         [--store <dir>] [--format json|text]
        raki lineage attach --invariant <store-id> --file <path>
-         (--lines <a>-<b> [--symbol <sym>] [--replace] | --symbol <sym>)
+         (--lines <a>-<b> [--symbol <sym>] [--replace] | --symbol <sym>
+          | --obligation <path> --ral-receipts <dir>)
          [--evidence <text>] --by <email> [--date <YYYY-MM-DD>]
          [--store <dir>] [--claim <claim-id> [--spec <path>]]
          [--span-kind test|impl] [--idempotency-key <key>]
+       raki lineage attach --ral-receipts <dir> --spec <path> --by <email>
+         [--claims <id> ...] [--store <dir>] [--expect-hash <hash>] [--idempotency-key <key>]
        raki lineage attach --remove --invariant <id> --file <path>
          (--lines <a>-<b> [--symbol <sym>] | --symbol <sym>) [--store <dir>]
 
@@ -15490,9 +15559,17 @@ const HELP_LINEAGE: &str = "usage: raki lineage <path> <node-id> [--format json|
 --invariant <id>      the code spans that enforce a store invariant
 --file <path>         the invariants that depend on a file; a broken
                       target is marked `(stale: broken target)`
+--unlinked            list named RAL obligations without a link;
+                      skip receipts that were not accepted
+                      (count reported on stderr). JSON is a plain array.
+                      Read-only; ID and EMAIL in the suggested attach
+                      command are placeholders for the operator.
 attach                attach a code span to an invariant and flip it
-                      proposed or deferred to implemented. Without
-                      --lines the span is pinned to a symbol: the one
+                      proposed or deferred to implemented. With
+                      --obligation use a name from a RAL receipt. With
+                      --ral-receipts and no invariant import // satisfies
+                      links from the checked source. With --symbol alone
+                      the span is pinned to a symbol: the one
                       definition of <sym> in the file, looked up again
                       at every check. --replace swaps the one line-range
                       span of the invariant in the file. --claim records
@@ -15539,8 +15616,8 @@ line, and writes one response line per request to stdout; a
 notification gets no response, end of input exits 0. Methods:
 initialize, ping, tools/list, tools/call.
 Tools (arguments, * required; a tool that writes needs idempotency_key*):
-  check            spec*, coverage, strict, require_test (each true or
-                   false), claim, store
+  check            spec*, coverage, strict, require_test, require_discharge
+                   (each true or false), claim, store, ral_receipts
   conflicts, rank  spec*
   backlog          root*, severity
   inbox            spec*, email*
@@ -15551,8 +15628,10 @@ Tools (arguments, * required; a tool that writes needs idempotency_key*):
   show             spec*, claim, subject, names (true or false),
                    limit (1 to 200, default 50), after
   invariant_add    id*, claim*, title*, spec*, store, expect_hash; writes
-  lineage_attach   invariant*, file*, by*, lines (a-b), symbol, kind (impl
-                   or test), store, expect_hash; writes
+  lineage_attach   by*, store, expect_hash; writes. Give invariant, file
+                   and one of lines (a-b), symbol, obligation (with
+                   ral_receipts); optional kind, claim and spec. Or
+                   import with ral_receipts, spec and optional claims.
 `propose` with `strict_names` true only checks and stores no proposal.
 `show` returns at most `limit` items; when `truncated` is true, call it
 again with `after` set to `next_after`. `check` with `coverage` true runs
@@ -16585,26 +16664,7 @@ fn invariant_add(args: &[String]) {
         None => usage_error("--claim is required".to_owned()),
     };
 
-    let inv = hueraki_spec::Invariant {
-        id: id.clone(),
-        title,
-        seam,
-        kind,
-        detection: hueraki_spec::InvariantDetection::Manual,
-        confidence: hueraki_spec::INVARIANT_CONFIDENCE_MAX,
-        upstream_ref: format!("claim:{claim}"),
-        enforcement: hueraki_spec::Enforcement {
-            mechanism: hueraki_spec::EnforcementMechanism::RuntimeCheck,
-            location: None,
-        },
-        status: hueraki_spec::InvariantStatus::Proposed,
-        adversarial_coverage: hueraki_spec::AdversarialCoverage::Optional,
-        defer_trigger: None,
-        defer_by: None,
-        source_candidate_id: None,
-        source_graph_hash: None,
-        claim: Some(claim.clone()),
-    };
+    let inv = claimed_invariant(id.clone(), title, &claim, seam, kind);
 
     let mut store = open_store_for_keyed_write(
         CMD,
@@ -17018,6 +17078,391 @@ fn resolve_claim_link(cmd: &str, args: ClaimLinkArgs, usage: fn() -> String) -> 
         exit_as(SpecStatus::InvalidInput);
     }
     Some(claim)
+}
+
+fn claimed_invariant(
+    id: String,
+    title: String,
+    claim: &str,
+    seam: hueraki_spec::InvariantSeam,
+    kind: hueraki_spec::InvariantKind,
+) -> hueraki_spec::Invariant {
+    hueraki_spec::Invariant {
+        id,
+        title,
+        seam,
+        kind,
+        detection: hueraki_spec::InvariantDetection::Manual,
+        confidence: hueraki_spec::INVARIANT_CONFIDENCE_MAX,
+        upstream_ref: format!("claim:{claim}"),
+        enforcement: hueraki_spec::Enforcement {
+            mechanism: hueraki_spec::EnforcementMechanism::RuntimeCheck,
+            location: None,
+        },
+        status: hueraki_spec::InvariantStatus::Proposed,
+        adversarial_coverage: hueraki_spec::AdversarialCoverage::Optional,
+        defer_trigger: None,
+        defer_by: None,
+        source_candidate_id: None,
+        source_graph_hash: None,
+        claim: Some(claim.to_owned()),
+    }
+}
+
+fn ral_link_ident(s: &str) -> bool {
+    s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+}
+
+/// An explicit, unambiguous binding shared by the assertions, not a subject
+/// label. A where clause may still prevent a field from discharging a claim.
+fn ral_forall(claim: &hueraki_core::Claim) -> Option<(&str, &str, &str)> {
+    if claim.subject.is_some() {
+        return None;
+    }
+    let mut binding = None;
+    for assertion in &claim.assertions {
+        let scope = hueraki_spec::assertion_modality_and_scope(assertion).1?;
+        let mut lines = scope.split(" && ");
+        let (var, ty) = lines.next()?.strip_prefix("forall ")?.split_once(':')?;
+        let (module, table) = ty.trim().split_once('.')?;
+        let var = var.trim();
+        let current = (var, module, table);
+        if ![var, module, table].into_iter().all(ral_link_ident)
+            || lines.any(|line| !line.starts_with("where "))
+            || binding.is_some_and(|prior| prior != current)
+        {
+            return None;
+        }
+        binding = Some(current);
+    }
+    binding
+}
+
+/// Read one enum guard from the complete scope stored by ReqSpec, without
+/// treating quoted values, extra conditions, or a different binder as a guard.
+fn ral_enum_guard(claim: &hueraki_core::Claim) -> Result<Option<(&str, bool, &str)>, String> {
+    let bad = || "unsupported enum guard; expected one where x.FIELD ==|!= VARIANT".to_owned();
+    let (binder, _, _) = ral_forall(claim).ok_or_else(bad)?;
+    let [assertion] = claim.assertions.as_slice() else {
+        return Err(bad());
+    };
+    let scope = hueraki_spec::assertion_modality_and_scope(assertion)
+        .1
+        .ok_or_else(bad)?;
+    let Some((_, guard)) = scope.split_once(" && ") else {
+        return Ok(None);
+    };
+    let mut words = guard
+        .strip_prefix("where ")
+        .ok_or_else(bad)?
+        .split_whitespace();
+    let attribute = words
+        .next()
+        .and_then(|path| path.strip_prefix(binder))
+        .and_then(|path| path.strip_prefix('.'))
+        .filter(|attribute| ral_link_ident(attribute))
+        .ok_or_else(bad)?;
+    let equals = match words.next() {
+        Some("==") => true,
+        Some("!=") => false,
+        _ => return Err(bad()),
+    };
+    let variant = words
+        .next()
+        .filter(|variant| ral_link_ident(variant))
+        .ok_or_else(bad)?;
+    if words.next().is_some() {
+        return Err(bad());
+    }
+    Ok(Some((attribute, equals, variant)))
+}
+
+fn ral_link_line(line: &str) -> Result<(&str, &str, &str), String> {
+    let bad = || {
+        format!("malformed link `{line}`; expected // satisfies MODULE.claim_name by PATH[, PATH]")
+    };
+    let (qualified, paths) = line
+        .strip_prefix("// satisfies ")
+        .and_then(|s| s.split_once(" by "))
+        .ok_or_else(bad)?;
+    let (module, id) = qualified.split_once('.').ok_or_else(bad)?;
+    if !ral_link_ident(module)
+        || !id.strip_prefix("claim_").is_some_and(ral_link_ident)
+        || paths.split(',').any(|p| {
+            let path = p.trim();
+            !path.contains('.') || !path.split('.').all(ral_link_ident)
+        })
+    {
+        return Err(bad());
+    }
+    Ok((module, id, paths))
+}
+
+#[derive(Default)]
+struct RalImport {
+    links: std::collections::BTreeMap<String, hueraki_spec::LineageEntry>,
+    skipped: Vec<String>,
+}
+
+fn read_ral_links(
+    dir: &Path,
+    document: &hueraki_spec::ReqSpecDocument,
+    selected: &[&str],
+    by: &str,
+) -> Result<RalImport, String> {
+    let mut result = RalImport::default();
+    let date = today_utc();
+    let claims: std::collections::BTreeMap<_, _> =
+        document.claims.iter().map(|c| (c.id.as_str(), c)).collect();
+    for &id in selected {
+        if !claims.contains_key(id) {
+            return Err(format!("unknown --claims id `{id}` in {}", document.module));
+        }
+    }
+    for (file, folder) in ral_receipts(dir)? {
+        if file.trim() != file || file.chars().any(char::is_control) {
+            return Err(format!("invalid RAL file name {file:?}"));
+        }
+        let receipt = match read_ral_receipt(&folder) {
+            Ok(receipt) => receipt,
+            Err(error) => {
+                result
+                    .skipped
+                    .push(format!("{}: {error}", folder.display()));
+                continue;
+            }
+        };
+        for (index, line) in receipt.source.lines().enumerate() {
+            if !line.starts_with("// satisfies") {
+                continue;
+            }
+            let at = format!("{file}:{}", index + 1);
+            let (module, id, paths) = ral_link_line(line).map_err(|e| format!("{at}: {e}"))?;
+            if module != document.module {
+                return Err(format!(
+                    "{at}: {module}.{id} is not in module {}",
+                    document.module
+                ));
+            }
+            let claim = claims
+                .get(id)
+                .ok_or_else(|| format!("{at}: unknown claim `{module}.{id}`"))?;
+            let (_, namespace, table) = ral_forall(claim).ok_or_else(|| {
+                format!("{at}: {module}.{id} needs forall x : {module}.TABLE, not a subject")
+            })?;
+            for path in paths.split(',').map(str::trim) {
+                if module != namespace || path.split('.').next() != Some(table) {
+                    return Err(format!(
+                        "{at}: {module}.{id} names {namespace}.{table}, not {path}"
+                    ));
+                }
+                let target = receipt
+                    .resolve(path)
+                    .map_err(|e| format!("{at}: {module}.{id} by {path}: {e}"))?;
+                if target.field.is_some() {
+                    let attr = ral_claim_attribute(claim).ok_or_else(|| {
+                        format!("{at}: {module}.{id} needs one bound attribute for {path}")
+                    })?;
+                    if path.split_once('.').map(|(_, f)| f) != Some(attr) {
+                        return Err(format!("{at}: the claim names {module}.{table}.{attr}; the program declares {path}"));
+                    }
+                }
+                if !selected.is_empty() && !selected.contains(&id) {
+                    continue;
+                }
+                let title = format!("{file} {path}");
+                if let Some(reason) = title_too_long(&title) {
+                    return Err(format!("{at}: {reason}"));
+                }
+                let hash = hueraki_core::code::sha256(format!("{module}.{id} {title}").as_bytes());
+                let invariant_id = format!("INV-{}", &hash[..12]);
+                let entry = hueraki_spec::LineageEntry {
+                    invariant_id: invariant_id.clone(),
+                    file: file.clone(),
+                    line_start: target.line,
+                    line_end: target.line,
+                    attributed_by: by.to_owned(),
+                    date: date.clone(),
+                    claim: Some(id.to_owned()),
+                    anchor: hueraki_spec::LineageAnchor::Obligation {
+                        path: path.to_owned(),
+                        receipt: receipt.name.clone(),
+                    },
+                    ..Default::default()
+                };
+                if result.links.insert(invariant_id, entry).is_some() {
+                    return Err(format!(
+                        "{at}: duplicate link or id collision for {module}.{id} by {path}"
+                    ));
+                }
+            }
+        }
+    }
+    Ok(result)
+}
+
+fn import_ral_links(args: &[String]) {
+    const CMD: &str = "raki lineage attach";
+    const COMMAND: &str = "lineage-attach";
+    let args = take_store_format(COMMAND, CMD, args);
+    let (raw, keyed) = take_idempotency_key(CMD, &args);
+    let (expected, args) = take_expect_hash(CMD, &keyed);
+    reject_repeated_flags(CMD, &args, &["--ral-receipts", "--spec", "--store", "--by"]);
+    let (mut dir, mut spec, mut store_path, mut by) = (None, None, None, None);
+    let mut selected = Vec::new();
+    let mut iter = args.iter().peekable();
+    while let Some(flag) = iter.next() {
+        match flag.as_str() {
+            "--ral-receipts" => dir = flag_value(CMD, flag, iter.next()),
+            "--spec" => spec = flag_value(CMD, flag, iter.next()),
+            "--store" => store_path = flag_value(CMD, flag, iter.next()),
+            "--by" => by = flag_value(CMD, flag, iter.next()),
+            "--claims" => {
+                let before = selected.len();
+                while let Some(id) = iter.next_if(|id| !id.starts_with('-')) {
+                    selected.push(id.as_str());
+                }
+                if selected.len() == before {
+                    eprintln!("{CMD}: --claims needs one or more claim ids");
+                    usage_exit();
+                }
+            }
+            _ => {
+                eprintln!("{CMD}: unexpected argument `{flag}` on RAL import");
+                usage_exit();
+            }
+        }
+    }
+    let usage = || {
+        "raki lineage attach --ral-receipts DIR --spec SPEC --by EMAIL [--claims ID ...]".to_owned()
+    };
+    let dir = require_flag(CMD, "--ral-receipts", dir, usage);
+    let spec = require_flag(CMD, "--spec", spec, usage);
+    let by = require_flag(CMD, "--by", by, usage);
+    if !by_is_acceptable(&by) {
+        eprintln!("{CMD}: --by must be an email address");
+        usage_exit();
+    }
+    let store_path = store_path.unwrap_or_else(|| ".hueraki/store".to_owned());
+    let root = Path::new(&store_path);
+    let key = store_write_key(COMMAND, CMD, raw.as_deref(), &keyed, root);
+    let source = read_regular_text(Path::new(&spec)).unwrap_or_else(|e| {
+        eprintln!("{CMD}: cannot read {spec}: {e}");
+        exit_as(SpecStatus::MissingInput);
+    });
+    refuse_unknown_spec_format(Some(&spec), &source);
+    let document = parse_spec(&source).unwrap_or_else(|errors| {
+        eprintln!("{CMD}: {spec}: {}", diagnostic_strings(&errors).join("\n"));
+        exit_as(SpecStatus::MalformedInput);
+    });
+    let prefix = format!("{}.", document.module);
+    for id in &mut selected {
+        *id = id.strip_prefix(&prefix).unwrap_or(id);
+    }
+    let import = read_ral_links(Path::new(&dir), &document, &selected, &by).unwrap_or_else(|e| {
+        eprintln!("{CMD}: {e}");
+        exit_as(SpecStatus::InvalidInput);
+    });
+    let mut store = open_store_for_keyed_write(
+        CMD,
+        root,
+        expected.as_deref(),
+        SpecStatus::Refused,
+        key.as_ref(),
+    );
+    let ids: Vec<_> = import.links.keys().cloned().collect();
+    let mut gone: Vec<_> = store
+        .all()
+        .iter()
+        .filter(|inv| {
+            inv.upstream_ref
+                .strip_prefix("ral:")
+                .is_some_and(|name| name.starts_with(&prefix))
+                && (selected.is_empty()
+                    || inv
+                        .claim
+                        .as_deref()
+                        .is_some_and(|id| selected.contains(&id)))
+                && !import.links.contains_key(&inv.id)
+        })
+        .map(|inv| inv.id.clone())
+        .collect();
+    gone.sort();
+    let mut changed = false;
+    for (id, entry) in import.links {
+        let claim = entry.claim.as_deref().expect("imported claim");
+        let hueraki_spec::LineageAnchor::Obligation { path, .. } = &entry.anchor else {
+            unreachable!()
+        };
+        let title = format!("{} {path}", entry.file);
+        let reference = format!("ral:{prefix}{claim}");
+        if let Some(inv) = store.get(&id) {
+            if inv.upstream_ref != reference || inv.title != title || inv.claim != entry.claim {
+                eprintln!("{CMD}: {id} already belongs to another link");
+                exit_as(SpecStatus::Refused);
+            }
+            if store.lineage(&id).iter().any(|old| {
+                old.file == entry.file
+                    && old.anchor == entry.anchor
+                    && old.claim == entry.claim
+                    && old.line_start == entry.line_start
+            }) {
+                continue;
+            }
+        } else {
+            let mut inv = claimed_invariant(
+                id,
+                title,
+                claim,
+                hueraki_spec::InvariantSeam::Model,
+                hueraki_spec::InvariantKind::Validation,
+            );
+            inv.upstream_ref = reference;
+            store.promote_invariant(inv).unwrap_or_else(|e| {
+                eprintln!("{CMD}: {e}");
+                exit_as(SpecStatus::Refused);
+            });
+        }
+        store.attach_lineage(entry).unwrap_or_else(|e| {
+            eprintln!("{CMD}: {e}");
+            exit_as(SpecStatus::Refused);
+        });
+        changed = true;
+    }
+    if changed {
+        store.save(root).unwrap_or_else(|e| {
+            eprintln!("{CMD}: cannot save {store_path}: {e}");
+            exit_as(store_error_status(SpecStatus::Refused, &e));
+        });
+    }
+    let summary = [
+        ("imported", json_string_array(&ids)),
+        ("gone", json_string_array(&gone)),
+        ("skipped", json_string_array(&import.skipped)),
+        ("store", json_string(&store_path)),
+    ];
+    store_saved_with_key(
+        CMD,
+        &store,
+        &store_path,
+        key.as_ref(),
+        &document.module,
+        &summary,
+    );
+    if store_json() {
+        print_store_report(&summary, &[]);
+    } else {
+        for (label, values) in [
+            ("imported", ids),
+            ("gone", gone),
+            ("skipped", import.skipped),
+        ] {
+            for value in values {
+                println!("{label}: {value}");
+            }
+        }
+    }
 }
 
 fn promote(args: &[String]) {
@@ -17760,6 +18205,1642 @@ fn rename_usage() -> String {
     "usage: raki invariant rename --from <old> --to <new> [--store <dir>]".to_string()
 }
 
+/// An author declaration, indexed by its concrete receipt query rather than
+/// by label text: several named guards may share a single domain query.
+struct UnlinkedObligation {
+    file: String,
+    line: u32,
+    label: String,
+    verdict: &'static str,
+    path: String,
+}
+
+/// The store may be absent, but a present malformed store is not an empty
+/// link set. Match the same normalized file and obligation path used by attach;
+/// a line-range or symbol anchor never links a RAL obligation.
+fn unlinked_from_receipt(
+    file: &str,
+    receipt: &RalReceipt,
+    linked: &std::collections::BTreeSet<(String, String)>,
+) -> Result<Vec<UnlinkedObligation>, String> {
+    let mut rows = Vec::new();
+    let declarations = receipt.declarations()?;
+    for path in declarations.named_paths() {
+        let target = receipt.resolve_in(&path, &declarations)?;
+        if linked.contains(&(file.to_owned(), path.clone())) {
+            continue;
+        }
+        for index in target.query_indices {
+            let query = &receipt.queries[index];
+            let guard = path.contains(".require.");
+            rows.push(UnlinkedObligation {
+                file: file.to_owned(),
+                line: if guard { target.line } else { query.line },
+                // Guards have a compiler-generated domain label shared by
+                // several author names. Show the attachable named path instead.
+                label: if guard {
+                    path.clone()
+                } else {
+                    query.label.clone()
+                },
+                verdict: query.expected,
+                path: path.clone(),
+            });
+        }
+    }
+    Ok(rows)
+}
+
+/// Quote only words requiring it, so a suggested attach command remains
+/// pasteable even if a receipt directory or file name contains shell syntax.
+fn unlinked_shell_word(word: &str) -> String {
+    if !word.is_empty()
+        && word
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'.' | b'_' | b'-'))
+    {
+        word.to_owned()
+    } else {
+        format!("'{}'", word.replace('\'', "'\\''"))
+    }
+}
+
+/// Read-only complement of obligation-anchored spans in accepted receipts.
+/// A newest rejected check shadows its older accepted receipts, as for attach.
+fn lineage_unlinked(args: &[String]) {
+    const CMD: &str = "raki lineage";
+    let args = take_store_format("lineage-unlinked", CMD, args);
+    reject_repeated_flags(CMD, &args, &["--ral-receipts", "--spec", "--store"]);
+    let (mut dir, mut spec, mut store_dir) = (None, None, None);
+    let mut unlinked = false;
+    let mut iter = args.iter();
+    while let Some(flag) = iter.next() {
+        match flag.as_str() {
+            "--unlinked" if !unlinked => unlinked = true,
+            "--ral-receipts" => dir = flag_value(CMD, flag, iter.next()),
+            "--spec" => spec = flag_value(CMD, flag, iter.next()),
+            "--store" => store_dir = flag_value(CMD, flag, iter.next()),
+            _ => {
+                eprintln!("{CMD}: unexpected argument `{flag}` with --unlinked");
+                usage_exit();
+            }
+        }
+    }
+    let usage = || {
+        "raki lineage --ral-receipts DIR --spec SPEC --unlinked [--store DIR] [--format json|text]"
+            .to_owned()
+    };
+    let dir = require_flag(CMD, "--ral-receipts", dir, usage);
+    let spec = require_flag(CMD, "--spec", spec, usage);
+    if !unlinked {
+        eprintln!("{CMD}: --unlinked is required");
+        usage_exit();
+    }
+    let source = read_regular_text(Path::new(&spec)).unwrap_or_else(|e| {
+        eprintln!("{CMD}: cannot read {spec}: {e}");
+        exit_as(SpecStatus::MissingInput);
+    });
+    refuse_unknown_spec_format(Some(&spec), &source);
+    parse_spec(&source).unwrap_or_else(|errors| {
+        eprintln!("{CMD}: {spec}: {}", diagnostic_strings(&errors).join("\n"));
+        exit_as(SpecStatus::MalformedInput);
+    });
+    if let Some(dir) = missing_store_dir(store_dir.as_deref()) {
+        eprintln!("{CMD}: --store {dir}: not a directory");
+        exit_as(SpecStatus::MissingInput);
+    }
+    let store_path = store_dir.unwrap_or_else(|| ".hueraki/store".to_owned());
+    let store = open_store_noting_version(Path::new(&store_path)).unwrap_or_else(|e| {
+        eprintln!("{CMD}: failed to open store at {store_path}: {e}");
+        exit_as(store_error_status(SpecStatus::Refused, &e));
+    });
+    let linked: std::collections::BTreeSet<_> = store
+        .lineage_all()
+        .iter()
+        .filter_map(|entry| match &entry.anchor {
+            hueraki_spec::LineageAnchor::Obligation { path, .. } => {
+                Some((normalize_repo_rel(&entry.file), path.clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    let folders = ral_receipts(Path::new(&dir)).unwrap_or_else(|e| {
+        eprintln!("{CMD}: {e}");
+        exit_as(SpecStatus::MissingInput);
+    });
+    let mut rows = Vec::new();
+    let mut skipped = 0;
+    for (file, folder) in folders {
+        match read_ral_receipt(&folder) {
+            Ok(receipt) => {
+                let found = unlinked_from_receipt(&file, &receipt, &linked).unwrap_or_else(|e| {
+                    eprintln!("{CMD}: {file}: cannot enumerate named obligations: {e}");
+                    exit_as(SpecStatus::InvalidInput);
+                });
+                rows.extend(found);
+            }
+            Err(_) => skipped += 1,
+        }
+    }
+    rows.sort_by(|a, b| {
+        (&a.file, a.line, &a.label, &a.path).cmp(&(&b.file, b.line, &b.label, &b.path))
+    });
+    eprintln!("{CMD}: skipped {skipped} unaccepted receipt(s)");
+    if store_json() {
+        let items: Vec<_> = rows
+            .iter()
+            .map(|row| {
+                json_object(&[
+                    ("file", json_string(&row.file)),
+                    ("line", row.line.to_string()),
+                    ("label", json_string(&row.label)),
+                    ("verdict", json_string(row.verdict)),
+                ])
+            })
+            .collect();
+        println!("[{}]", items.join(","));
+    } else {
+        for row in &rows {
+            println!(
+                "{} line {}: {} | {} | claims=none",
+                row.file, row.line, row.label, row.verdict
+            );
+        }
+        if let Some(first) = rows.first() {
+            println!(
+                "raki lineage attach --invariant ID --file {} --obligation {} --ral-receipts {} --by EMAIL",
+                unlinked_shell_word(&first.file),
+                unlinked_shell_word(&first.path),
+                unlinked_shell_word(&dir)
+            );
+        }
+    }
+}
+
+// RAL receipts freeze both the checked source and the actual solver queries.
+// Never select an older accepted check when the newest check was rejected.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum RalField {
+    Int(i128, i128),
+    Enum(String, Vec<String>),
+    Other,
+}
+
+#[derive(Debug)]
+struct RalTarget {
+    line: u32,
+    field: Option<RalField>,
+    formula: Option<std::ops::Range<usize>>,
+    attributes: Vec<String>,
+    query_indices: Vec<usize>,
+}
+
+#[derive(Debug)]
+struct RalQuery {
+    line: u32,
+    label: String,
+    expected: &'static str,
+    smt: String,
+}
+
+#[derive(Debug)]
+struct RalReceipt {
+    name: String,
+    source: String,
+    queries: Vec<RalQuery>,
+}
+
+fn ral_receipts(dir: &Path) -> Result<std::collections::BTreeMap<String, PathBuf>, String> {
+    let mut newest = std::collections::BTreeMap::<String, (u128, u128, PathBuf)>::new();
+    let entries = std::fs::read_dir(dir)
+        .map_err(|e| format!("cannot read RAL receipts directory {}: {e}", dir.display()))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("cannot list RAL receipts: {e}"))?;
+        if !entry
+            .file_type()
+            .map_err(|e| format!("cannot inspect receipt: {e}"))?
+            .is_dir()
+        {
+            continue;
+        }
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let Some((source, timestamp)) = name.rsplit_once(".check-") else {
+            continue;
+        };
+        let Some((pid, ns)) = timestamp.split_once('-') else {
+            continue;
+        };
+        let (Ok(pid), Ok(ns)) = (pid.parse::<u128>(), ns.parse::<u128>()) else {
+            continue;
+        };
+        if source.is_empty() || !source.ends_with(".ral") {
+            continue;
+        }
+        let path = entry.path();
+        if newest
+            .get(source)
+            .is_none_or(|(old_ns, old_pid, _)| (ns, pid) > (*old_ns, *old_pid))
+        {
+            newest.insert(source.to_owned(), (ns, pid, path));
+        }
+    }
+    Ok(newest
+        .into_iter()
+        .map(|(name, (_, _, path))| (name, path))
+        .collect())
+}
+
+fn ral_receipt(dir: &Path, file: &str) -> Result<RalReceipt, String> {
+    let basename = Path::new(file)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| format!("invalid RAL file name `{file}`"))?;
+    let folders = ral_receipts(dir)?;
+    let folder = folders
+        .get(basename)
+        .ok_or_else(|| format!("no receipt for `{basename}` in {}", dir.display()))?;
+    read_ral_receipt(folder)
+}
+
+impl McpJson {
+    fn member(&self, key: &str) -> Result<&Self, String> {
+        self.get(key).ok_or_else(|| format!("missing `{key}`"))
+    }
+
+    fn string_value(&self) -> Result<&str, String> {
+        self.as_str()
+            .ok_or_else(|| "expected JSON string".to_owned())
+    }
+
+    fn usize_value(&self) -> Result<usize, String> {
+        match self {
+            Self::Number(value) => value
+                .parse()
+                .map_err(|_| "expected unsigned integer".into()),
+            _ => Err("expected JSON number".into()),
+        }
+    }
+}
+
+fn ral_read_text(path: &Path) -> Result<String, String> {
+    let meta = std::fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    if !meta.is_file() || meta.len() > MAX_TARGET_BYTES {
+        return Err(format!(
+            "{}: not a regular file within the read cap",
+            path.display()
+        ));
+    }
+    std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn ral_query_label(first: &str) -> Result<(u32, String), String> {
+    let line = first
+        .strip_prefix("; line ")
+        .ok_or("missing SMT query label")?;
+    let (number, label) = line.split_once(": ").ok_or("malformed SMT query label")?;
+    let line = number
+        .parse::<u32>()
+        .ok()
+        .filter(|n| *n > 0 && !label.is_empty())
+        .ok_or("malformed SMT query label")?;
+    Ok((line, label.to_owned()))
+}
+
+// The saved SMT is untrusted data. Only a query in the compiler's command
+// subset can be passed to Z3: notably no include, echo, reset, eval or file IO.
+fn ral_safe_smt(smt: &str) -> Result<(), String> {
+    let mut depth = 0usize;
+    let mut head = String::new();
+    let mut reading_head = false;
+    let mut commands = Vec::new();
+    let mut start = 0;
+    let mut bytes = smt.bytes().enumerate().peekable();
+    while let Some((at, ch)) = bytes.next() {
+        if ch == b';' {
+            for (_, next) in bytes.by_ref() {
+                if next == b'\n' {
+                    break;
+                }
+            }
+        } else if ch == b'"' || ch == b'|' {
+            return Err("quoted SMT input is not supported".into());
+        } else if ch == b'(' {
+            if depth == 0 {
+                head.clear();
+                start = at;
+                reading_head = true;
+            } else if depth == 1 {
+                reading_head = false;
+            }
+            depth += 1;
+        } else if ch == b')' {
+            if depth == 0 {
+                return Err("unbalanced SMT input".into());
+            }
+            depth -= 1;
+            if depth == 0 {
+                commands.push((std::mem::take(&mut head), &smt[start..at + 1]));
+            }
+        } else if depth == 0 {
+            if !ch.is_ascii_whitespace() {
+                return Err("data outside SMT command".into());
+            }
+        } else if depth == 1 && reading_head {
+            if ch.is_ascii_whitespace() {
+                reading_head = false;
+            } else if (ch.is_ascii_alphanumeric() || ch == b'-') && head.len() < 32 {
+                head.push(char::from(ch));
+            } else {
+                return Err("invalid SMT command name".into());
+            }
+        }
+    }
+    if depth != 0 {
+        return Err("unbalanced SMT input".into());
+    }
+    if commands.last().is_none_or(|(head, _)| head != "check-sat")
+        || commands
+            .iter()
+            .filter(|(head, _)| head == "check-sat")
+            .count()
+            != 1
+        || commands.iter().any(|(head, command)| match head.as_str() {
+            "set-logic" => *command != "(set-logic QF_LIA)",
+            "set-option" => {
+                *command != "(set-option :produce-models true)"
+                    && !command
+                        .strip_prefix("(set-option :timeout ")
+                        .and_then(|value| value.strip_suffix(')'))
+                        .and_then(|value| value.parse::<u32>().ok())
+                        .is_some_and(|timeout| timeout == 5000)
+            }
+            "declare-const" | "assert" => false,
+            "check-sat" => *command != "(check-sat)",
+            _ => true,
+        })
+    {
+        return Err("unsupported SMT command".into());
+    }
+    Ok(())
+}
+
+fn read_ral_receipt(folder: &Path) -> Result<RalReceipt, String> {
+    read_ral_receipt_inner(folder)
+        .map_err(|e| format!("unproved receipt {}: {e}", folder.display()))
+}
+
+fn read_ral_receipt_inner(folder: &Path) -> Result<RalReceipt, String> {
+    let name = folder
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or("invalid RAL receipt name")?
+        .to_owned();
+    let source = ral_read_text(&folder.join("source.ral"))?;
+    let proofs = folder.join("proofs");
+    let ordinary = proofs.join("obligations.json");
+    let typed = proofs.join("typed-vc.json");
+    let (metadata, is_typed) = match (ordinary.is_file(), typed.is_file()) {
+        (true, false) => (ordinary, false),
+        (false, true) => (typed, true),
+        (false, false) => {
+            return Err(format!(
+                "{name}: unproved: no obligations.json or typed-vc.json"
+            ))
+        }
+        (true, true) => return Err(format!("{name}: ambiguous proof metadata")),
+    };
+    let data = McpParser::parse(&ral_read_text(&metadata)?)
+        .ok_or_else(|| format!("{}: invalid JSON", metadata.display()))?;
+    let mut domains = std::collections::BTreeSet::new();
+    let count = if is_typed {
+        if data.member("schema")?.string_value()? != "ral.typed-vc.v1" {
+            return Err(format!("{name}: unknown typed receipt schema"));
+        }
+        if data.member("source_sha256")?.string_value()?
+            != hueraki_core::code::sha256(source.as_bytes())
+        {
+            return Err(format!("{name}: typed receipt source hash mismatch"));
+        }
+        let McpJson::Array(queries) = data.member("queries")? else {
+            return Err(format!("{name}: missing typed queries"));
+        };
+        for (i, query) in queries.iter().enumerate() {
+            if query.member("id")?.usize_value()? != i + 1 {
+                return Err(format!("{name}: nonconsecutive typed query IDs"));
+            }
+            match query.member("kind")?.string_value()? {
+                "exists" => {
+                    domains.insert(i + 1);
+                }
+                "forall" => {}
+                _ => return Err(format!("{name}: unknown typed query kind")),
+            }
+            if !query.member("label")?.string_value()?.starts_with("line ") {
+                return Err(format!("{name}: missing typed query label"));
+            }
+        }
+        queries.len()
+    } else {
+        if data.member("schema")?.string_value()? != "ral.obligations.v1" {
+            return Err(format!("{name}: unknown obligations schema"));
+        }
+        let count = data.member("count")?.usize_value()?;
+        let McpJson::Array(items) = data.member("domains")? else {
+            return Err(format!("{name}: missing domain list"));
+        };
+        for item in items {
+            let id = item.usize_value()?;
+            if id == 0 || id > count || !domains.insert(id) {
+                return Err(format!("{name}: invalid domain index"));
+            }
+        }
+        count
+    };
+    let mut runs = std::fs::read_dir(&proofs)
+        .map_err(|e| format!("{}: {e}", proofs.display()))?
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| {
+            entry.file_type().is_ok_and(|kind| kind.is_dir())
+                && entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|name| name.starts_with("run-"))
+        });
+    let Some(run) = runs.next() else {
+        return if count == 0 {
+            Ok(RalReceipt {
+                name,
+                source,
+                queries: Vec::new(),
+            })
+        } else {
+            Err(format!("{name}: no solver run"))
+        };
+    };
+    if runs.next().is_some() {
+        return Err(format!("{name}: ambiguous solver runs"));
+    }
+    let run = run.path();
+    // Never allocate from the manifest count before checking it against disk.
+    let mut count_on_disk = 0;
+    for item in std::fs::read_dir(&run).map_err(|e| format!("{}: {e}", run.display()))? {
+        let file = item
+            .map_err(|e| format!("{}: {e}", run.display()))?
+            .file_name();
+        if file
+            .to_str()
+            .and_then(|s| s.strip_suffix(".smt2"))
+            .is_some_and(|s| s.len() >= 5 && s.bytes().all(|b| b.is_ascii_digit()))
+        {
+            count_on_disk += 1;
+        }
+    }
+    if count_on_disk != count {
+        return Err(format!("{name}: query count mismatch"));
+    }
+    let mut queries = Vec::with_capacity(count);
+    for id in 1..=count {
+        let stem = format!("{id:05}");
+        let query = run.join(format!("{stem}.smt2"));
+        let smt = ral_read_text(&query)?;
+        ral_safe_smt(&smt).map_err(|e| format!("{}: {e}", query.display()))?;
+        let first = smt.lines().next().unwrap_or("");
+        let (line, label) =
+            ral_query_label(first).map_err(|e| format!("{}: {e}", query.display()))?;
+        if is_typed {
+            let McpJson::Array(items) = data.member("queries")? else {
+                unreachable!()
+            };
+            if items[id - 1].member("label")?.string_value()?
+                != first.strip_prefix("; ").unwrap_or("")
+            {
+                return Err(format!("{name}: typed query label mismatch at {stem}"));
+            }
+            if items[id - 1].member("query_sha256")?.string_value()?
+                != hueraki_core::code::sha256(smt.as_bytes())
+            {
+                return Err(format!("{name}: typed query digest mismatch at {stem}"));
+            }
+        }
+        let expected = if domains.contains(&id) {
+            "sat"
+        } else {
+            "unsat"
+        };
+        let stdout = ral_read_text(&run.join(format!("{stem}.stdout")))?;
+        if stdout.trim() != expected {
+            return Err(format!(
+                "{name}: unproved query {stem} ({label}): expected {expected}, saved `{}`",
+                stdout.trim()
+            ));
+        }
+        queries.push(RalQuery {
+            line,
+            label,
+            expected,
+            smt,
+        });
+    }
+    Ok(RalReceipt {
+        name,
+        source,
+        queries,
+    })
+}
+
+#[derive(Clone, Copy)]
+struct RalToken<'a> {
+    text: &'a str,
+    at: usize,
+}
+
+fn ral_tokens(source: &str) -> Vec<RalToken<'_>> {
+    let work = ScanWork::for_len(source.len());
+    let mask = source_mask(source, SourceFamily::Other, &work);
+    let bytes = source.as_bytes();
+    let mut tokens = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if mask[i] != SRC_CODE || bytes[i].is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        if bytes[i].is_ascii_alphabetic() || bytes[i] == b'_' {
+            i += 1;
+            while i < bytes.len()
+                && mask[i] == SRC_CODE
+                && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_')
+            {
+                i += 1;
+            }
+        } else if bytes[i].is_ascii_digit() {
+            i += 1;
+            while i < bytes.len() && mask[i] == SRC_CODE && bytes[i].is_ascii_digit() {
+                i += 1;
+            }
+        } else {
+            i += source[i..].chars().next().unwrap().len_utf8();
+        }
+        tokens.push(RalToken {
+            text: &source[start..i],
+            at: start,
+        });
+    }
+    tokens
+}
+
+fn ral_attributes(tokens: &[RalToken]) -> Vec<String> {
+    let mut attributes = Vec::new();
+    for i in 0..tokens.len() {
+        let name = if i + 4 < tokens.len()
+            && tokens[i].text == "after"
+            && tokens[i + 1].text == "."
+            && tokens[i + 2].text == "row"
+            && tokens[i + 3].text == "."
+        {
+            Some(&tokens[i + 4].text)
+        } else if i + 2 < tokens.len() && tokens[i].text == "row" && tokens[i + 1].text == "." {
+            Some(&tokens[i + 2].text)
+        } else {
+            None
+        };
+        if let Some(name) = name {
+            if name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                && !attributes
+                    .iter()
+                    .any(|attribute: &String| attribute.as_str() == *name)
+            {
+                attributes.push((*name).to_owned());
+            }
+        }
+    }
+    attributes
+}
+
+fn ral_int(tokens: &[RalToken]) -> Option<(i128, usize)> {
+    let negative = tokens.first()?.text == "-";
+    let at = usize::from(negative);
+    let number = tokens.get(at)?.text.parse::<i128>().ok()?;
+    Some((
+        if negative {
+            number.checked_neg()?
+        } else {
+            number
+        },
+        at + 1,
+    ))
+}
+
+fn ral_field_type(
+    tokens: &[RalToken],
+    types: &std::collections::BTreeMap<String, RalField>,
+) -> RalField {
+    if tokens.first().is_some_and(|t| t.text == "Int")
+        && tokens.get(1).is_some_and(|t| t.text == "[")
+    {
+        if let Some((lo, width)) = ral_int(&tokens[2..]) {
+            let sep = 2 + width;
+            if tokens.get(sep).is_some_and(|t| t.text == ",") {
+                if let Some((hi, end)) = ral_int(&tokens[sep + 1..]) {
+                    if tokens.get(sep + 1 + end).is_some_and(|t| t.text == "]")
+                        && tokens.len() == sep + 2 + end
+                    {
+                        return RalField::Int(lo, hi);
+                    }
+                }
+            }
+        }
+    }
+    if tokens.len() == 1 {
+        return types
+            .get(tokens[0].text)
+            .cloned()
+            .unwrap_or(RalField::Other);
+    }
+    RalField::Other
+}
+
+#[derive(Clone, Copy)]
+enum RalScope<'a> {
+    Root,
+    Table(&'a str),
+    Transition(&'a str, &'a str),
+    Function(&'a str),
+    Other,
+}
+
+struct RalDeclaration {
+    at: usize,
+    label: String,
+    formula: std::ops::Range<usize>,
+}
+
+struct RalTransitionInputs {
+    line: u32,
+    parameters: Vec<(String, RalField)>,
+    guards: Vec<std::ops::Range<usize>>,
+}
+
+impl RalTransitionInputs {
+    fn parse(
+        tokens: &[RalToken],
+        types: &std::collections::BTreeMap<String, RalField>,
+        line: u32,
+    ) -> Option<Self> {
+        let (close, tokens) = tokens.split_last()?;
+        if close.text != ")" {
+            return None;
+        }
+        let mut parameters: Vec<(String, RalField)> = Vec::new();
+        let mut i = 0;
+        while i < tokens.len() {
+            let name = tokens[i].text;
+            if !ral_link_ident(name)
+                || tokens.get(i + 1)?.text != ":"
+                || parameters.iter().any(|(prior, _)| prior == name)
+            {
+                return None;
+            }
+            // Transition signatures use named types, not inline Int ranges.
+            let field = ral_field_type(std::slice::from_ref(tokens.get(i + 2)?), types);
+            if field == RalField::Other {
+                return None;
+            }
+            parameters.push((name.to_owned(), field));
+            i += 3;
+            if i < tokens.len() {
+                if tokens[i].text != "," {
+                    return None;
+                }
+                i += 1;
+            }
+        }
+        Some(Self {
+            line,
+            parameters,
+            guards: Vec::new(),
+        })
+    }
+}
+
+#[derive(Default)]
+struct RalDeclarations {
+    named: std::collections::BTreeMap<String, Vec<RalDeclaration>>,
+    fields: Vec<(String, usize, RalField)>,
+    transitions: std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
+    transition_inputs: std::collections::BTreeMap<String, RalTransitionInputs>,
+    transactions: std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
+}
+
+impl RalDeclarations {
+    fn named_paths(&self) -> impl Iterator<Item = String> + '_ {
+        self.named.keys().cloned()
+    }
+}
+
+impl RalReceipt {
+    fn declarations(&self) -> Result<RalDeclarations, String> {
+        let tokens = ral_tokens(&self.source);
+        let mut types = std::collections::BTreeMap::<String, RalField>::new();
+        // Types are top-level declarations. They may follow their uses, so
+        // collect them before resolving any field.
+        let mut level = 0usize;
+        for i in 0..tokens.len() {
+            match tokens[i].text {
+                "{" => level += 1,
+                "}" => level = level.saturating_sub(1),
+                "type" if level == 0 && i + 3 < tokens.len() && tokens[i + 2].text == "=" => {
+                    if let Some(end) = tokens[i + 3..].iter().position(|t| t.text == ";") {
+                        let name = tokens[i + 1].text.to_owned();
+                        let field = ral_field_type(&tokens[i + 3..i + 3 + end], &types);
+                        if types.insert(name, field).is_some() {
+                            return Err("ambiguous RAL type declaration".into());
+                        }
+                    }
+                }
+                "enum" if level == 0 && i + 2 < tokens.len() && tokens[i + 2].text == "{" => {
+                    if let Some(end) = tokens[i + 3..].iter().position(|t| t.text == "}") {
+                        let names = tokens[i + 3..i + 3 + end]
+                            .iter()
+                            .filter(|t| t.text != ",")
+                            .map(|t| t.text.to_owned())
+                            .collect();
+                        if types
+                            .insert(
+                                tokens[i + 1].text.to_owned(),
+                                RalField::Enum(tokens[i + 1].text.to_owned(), names),
+                            )
+                            .is_some()
+                        {
+                            return Err("ambiguous RAL enum declaration".into());
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut declarations = RalDeclarations::default();
+        let mut stack = vec![RalScope::Root];
+        let mut i = 0;
+        while i < tokens.len() {
+            let word = |n: usize| tokens.get(i + n).map(|t| t.text).unwrap_or("");
+            let scope = *stack.last().unwrap_or(&RalScope::Root);
+            let mut opening = RalScope::Other;
+            let mut advance = 1;
+            match scope {
+                RalScope::Root if word(0) == "table" && word(2) == "{" => {
+                    opening = RalScope::Table(word(1));
+                    advance = 3;
+                }
+                RalScope::Root
+                    if word(0) == "transaction"
+                        || (word(0) == "keyed" && word(1) == "transaction") =>
+                {
+                    let name = if word(0) == "keyed" { word(2) } else { word(1) };
+                    if word(if word(0) == "keyed" { 3 } else { 2 }) != "(" {
+                        return Err(format!("malformed transaction `{name}` participants"));
+                    }
+                    let start = if word(0) == "keyed" { 4 } else { 3 };
+                    if let Some(close) = tokens[i + start..].iter().position(|t| t.text == ")") {
+                        let end = i + start + close;
+                        let mut rows = std::collections::BTreeMap::new();
+                        let mut row = i + start;
+                        while row < end {
+                            if row + 2 >= end || tokens[row + 1].text != ":" {
+                                return Err(format!("malformed transaction `{name}` participants"));
+                            }
+                            if rows
+                                .insert(
+                                    tokens[row].text.to_owned(),
+                                    tokens[row + 2].text.to_owned(),
+                                )
+                                .is_some()
+                            {
+                                return Err(format!("duplicate transaction `{name}` participant"));
+                            }
+                            row += 3;
+                            if row < end {
+                                if tokens[row].text != "," {
+                                    return Err(format!(
+                                        "malformed transaction `{name}` participants"
+                                    ));
+                                }
+                                row += 1;
+                            }
+                        }
+                        if tokens.get(end + 1).is_none_or(|t| t.text != "(") {
+                            return Err(format!("malformed transaction `{name}` parameters"));
+                        }
+                        let params_end = tokens[end + 2..]
+                            .iter()
+                            .position(|t| t.text == ")")
+                            .map(|offset| end + 2 + offset)
+                            .ok_or_else(|| format!("malformed transaction `{name}` parameters"))?;
+                        if tokens.get(params_end + 1).is_none_or(|t| t.text != "{") {
+                            return Err(format!("malformed transaction `{name}` body"));
+                        }
+                        if declarations
+                            .transactions
+                            .insert(name.to_owned(), rows)
+                            .is_some()
+                        {
+                            return Err(format!("ambiguous transaction `{name}`"));
+                        }
+                        advance = params_end + 2 - i;
+                    } else {
+                        return Err(format!("malformed transaction `{name}` participants"));
+                    }
+                }
+                RalScope::Root if word(0) == "fn" && !word(1).is_empty() && word(2) == "(" => {
+                    // A function header may contain a return type before its body.
+                    if let Some(open) = tokens[i + 3..].iter().position(|t| t.text == "{") {
+                        let body = i + 3 + open;
+                        if !tokens[i + 3..body].iter().any(|t| t.text == ";") {
+                            opening = RalScope::Function(word(1));
+                            advance = body - i + 1;
+                        }
+                    }
+                }
+                RalScope::Table(table) => {
+                    if (word(0) == "transition" && word(2) == "(")
+                        || (word(0) == "keyed" && word(1) == "transition" && word(3) == "(")
+                    {
+                        let op = if word(0) == "keyed" { word(2) } else { word(1) };
+                        let start = if word(0) == "keyed" { 4 } else { 3 };
+                        if let Some(open) = tokens[i + start..].iter().position(|t| t.text == "{") {
+                            let body = i + start + open;
+                            if !tokens[i + start..body].iter().any(|t| t.text == ";") {
+                                if !declarations
+                                    .transitions
+                                    .entry(table.to_owned())
+                                    .or_default()
+                                    .insert(op.to_owned())
+                                {
+                                    return Err(format!("ambiguous transition `{table}.{op}`"));
+                                }
+                                // The domain VC uses the header's first token:
+                                // `transition` for plain, `keyed` for keyed.
+                                if let Some(inputs) = RalTransitionInputs::parse(
+                                    &tokens[i + start..body],
+                                    &types,
+                                    line_number_at(&self.source, tokens[i].at),
+                                ) {
+                                    declarations
+                                        .transition_inputs
+                                        .insert(format!("{table}.{op}"), inputs);
+                                }
+                                opening = RalScope::Transition(table, op);
+                                advance = body - i + 1;
+                            }
+                        }
+                    } else if word(1) == ":" && word(0) != "invariant" {
+                        if let Some(end) = tokens[i + 2..].iter().position(|t| t.text == ";") {
+                            let end = i + 2 + end;
+                            declarations.fields.push((
+                                format!("{table}.{}", word(0)),
+                                tokens[i].at,
+                                ral_field_type(&tokens[i + 2..end], &types),
+                            ));
+                            i = end + 1;
+                            continue;
+                        }
+                    }
+                }
+                _ => {}
+            }
+            let declaration = match scope {
+                RalScope::Table(table) if word(0) == "invariant" && word(2) == ":" => Some((
+                    format!("{table}.invariant.{}", word(1)),
+                    format!(" preserves {}", word(1)),
+                )),
+                RalScope::Transition(table, op) if word(0) == "ensure" && word(2) == ":" => Some((
+                    format!("{table}.{op}.ensure.{}", word(1)),
+                    format!("{table}.{op} postcondition {}", word(1)),
+                )),
+                RalScope::Transition(table, op) if word(0) == "require" && word(2) == ":" => {
+                    Some((
+                        format!("{table}.{op}.require.{}", word(1)),
+                        format!("transition {table}.{op} guard domain"),
+                    ))
+                }
+                RalScope::Function(name) if word(0) == "ensure" && word(2) == ":" => Some((
+                    format!("{name}.ensure.{}", word(1)),
+                    format!("function {name} postcondition {}", word(1)),
+                )),
+                RalScope::Function(name) if word(0) == "require" && word(2) == ":" => Some((
+                    format!("{name}.require.{}", word(1)),
+                    format!("function {name} precondition domain"),
+                )),
+                _ => None,
+            };
+            if let Some((candidate, label)) = declaration {
+                if let Some(end) = tokens[i + 3..].iter().position(|t| t.text == ";") {
+                    let end = i + 3 + end;
+                    let formula = tokens[i + 2].at + 1..tokens[end].at;
+                    if word(0) == "require" {
+                        if let RalScope::Transition(table, op) = scope {
+                            if let Some(inputs) = declarations
+                                .transition_inputs
+                                .get_mut(&format!("{table}.{op}"))
+                            {
+                                inputs.guards.push(formula.clone());
+                            }
+                        }
+                    }
+                    declarations
+                        .named
+                        .entry(candidate)
+                        .or_default()
+                        .push(RalDeclaration {
+                            at: tokens[i].at,
+                            label,
+                            formula,
+                        });
+                    i = end + 1;
+                    continue;
+                }
+            }
+            if tokens[i + advance - 1].text == "{" {
+                stack.push(opening);
+            } else if word(0) == "}" && stack.len() > 1 {
+                stack.pop();
+            }
+            i += advance;
+        }
+        Ok(declarations)
+    }
+
+    fn resolve(&self, path: &str) -> Result<RalTarget, String> {
+        self.resolve_in(path, &self.declarations()?)
+    }
+
+    fn resolve_in(&self, path: &str, declarations: &RalDeclarations) -> Result<RalTarget, String> {
+        let parts: Vec<_> = path.split('.').collect();
+        if !parts.iter().copied().all(ral_link_ident) {
+            return Err(format!("invalid RAL obligation path `{path}`"));
+        }
+        let fields = &declarations.fields;
+        if parts.len() == 2 {
+            let matches: Vec<_> = fields
+                .iter()
+                .filter(|(candidate, _, _)| candidate == path)
+                .collect();
+            return match matches.as_slice() {
+                [(_, at, field)] => Ok(RalTarget {
+                    line: line_number_at(&self.source, *at),
+                    field: Some((*field).clone()),
+                    formula: None,
+                    attributes: Vec::new(),
+                    query_indices: Vec::new(),
+                }),
+                [] => Err(format!(
+                    "no such field `{path}`; declared fields: {}",
+                    fields
+                        .iter()
+                        .filter(|(name, _, _)| name.starts_with(&format!("{}.", parts[0])))
+                        .map(|(name, _, _)| name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )),
+                _ => Err(format!("ambiguous field `{path}`")),
+            };
+        }
+        match declarations
+            .named
+            .get(path)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+        {
+            [RalDeclaration { at, label, formula }] => {
+                let mut indices = Vec::new();
+                if parts.get(1) == Some(&"invariant") {
+                    let table = parts[0];
+                    let invariant = parts[2];
+                    let suffix = format!(" preserves {invariant}");
+                    let prefix = format!("{table}.");
+                    let mut expected = std::collections::BTreeSet::new();
+                    if let Some(transitions) = declarations.transitions.get(table) {
+                        for name in transitions {
+                            expected.insert(format!("{table}.{name}{suffix}"));
+                        }
+                    }
+                    let mut participant_rows = std::collections::BTreeSet::new();
+                    for (name, rows) in &declarations.transactions {
+                        for (row, owner) in rows {
+                            if owner == table {
+                                participant_rows.insert(row.as_str());
+                                expected.insert(format!(
+                                    "transaction {name} preserves {row}.{invariant}"
+                                ));
+                            }
+                        }
+                    }
+                    let mut seen = std::collections::BTreeSet::new();
+                    for (index, query) in self.queries.iter().enumerate() {
+                        let local =
+                            query.label.starts_with(&prefix) && query.label.ends_with(&suffix);
+                        let participant = query
+                            .label
+                            .strip_prefix("transaction ")
+                            .and_then(|rest| rest.split_once(" preserves "))
+                            .and_then(|(name, row_and_invariant)| {
+                                row_and_invariant
+                                    .rsplit_once('.')
+                                    .filter(|(_, found)| *found == invariant)
+                                    .map(|(row, _)| (name, row))
+                            })
+                            .is_some_and(|(name, row)| {
+                                if let Some(owner) = declarations
+                                    .transactions
+                                    .get(name)
+                                    .and_then(|rows| rows.get(row))
+                                {
+                                    owner == table
+                                } else {
+                                    participant_rows.contains(row)
+                                }
+                            });
+                        if !local && !participant {
+                            continue;
+                        }
+                        if !expected.contains(&query.label) {
+                            return Err(format!(
+                                "unexpected preservation owner `{}` for `{path}`",
+                                query.label
+                            ));
+                        }
+                        if !seen.insert(query.label.as_str()) {
+                            return Err(format!(
+                                "duplicate preservation query for `{path}` ({})",
+                                query.label
+                            ));
+                        }
+                        if query.expected != "unsat" {
+                            return Err(format!(
+                                "preservation query for `{path}` ({}) is not unsat",
+                                query.label
+                            ));
+                        }
+                        indices.push(index);
+                    }
+                    if let Some(missing) = expected
+                        .iter()
+                        .find(|candidate| !seen.contains(candidate.as_str()))
+                    {
+                        return Err(format!("no preservation query for `{path}` ({missing})"));
+                    }
+                } else {
+                    let expected = if parts[parts.len() - 2] == "require" {
+                        "sat"
+                    } else {
+                        "unsat"
+                    };
+                    for (index, query) in self.queries.iter().enumerate() {
+                        if query.label == *label {
+                            if query.expected != expected {
+                                return Err(format!(
+                                    "proof query for `{path}` has wrong {expected} kind"
+                                ));
+                            }
+                            indices.push(index);
+                        }
+                    }
+                    if indices.len() > 1 {
+                        return Err(format!("duplicate proof query for `{path}` ({label})"));
+                    }
+                }
+                if indices.is_empty() {
+                    return Err(format!("no proof query for `{path}` ({label})"));
+                }
+                Ok(RalTarget {
+                    line: line_number_at(&self.source, *at),
+                    field: None,
+                    attributes: ral_attributes(&ral_tokens(&self.source[formula.clone()])),
+                    formula: Some(formula.clone()),
+                    query_indices: indices,
+                })
+            }
+            [] => {
+                let nearby = self
+                    .queries
+                    .iter()
+                    .filter(|q| {
+                        parts
+                            .iter()
+                            .any(|part| part.len() > 2 && q.label.contains(part))
+                    })
+                    .take(8)
+                    .map(|q| q.label.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                Err(format!(
+                    "no such obligation `{path}`; declarations: {}; related labels: {nearby}",
+                    declarations
+                        .named
+                        .keys()
+                        .filter(|name| name.split('.').next() == Some(parts[0]))
+                        .map(String::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ))
+            }
+            _ => Err(format!("ambiguous obligation `{path}`")),
+        }
+    }
+
+    fn replay(&self, target: &RalTarget) -> Result<(), String> {
+        for &index in &target.query_indices {
+            let query = self
+                .queries
+                .get(index)
+                .ok_or("query index outside receipt")?;
+            query.replay()?;
+        }
+        Ok(())
+    }
+
+    fn replay_guard(&self, operation: &str, line: u32) -> Result<(), String> {
+        let label = format!("transition {operation} guard domain");
+        let mut queries = self.queries.iter().filter(|q| q.label == label);
+        let query = queries.next().ok_or_else(|| format!("missing {label}"))?;
+        if queries.next().is_some() || query.expected != "sat" || query.line != line {
+            return Err(format!("ambiguous or mismatched {label}"));
+        }
+        query.replay()
+    }
+}
+
+impl RalQuery {
+    fn replay(&self) -> Result<(), String> {
+        let actual = ral_z3(&self.smt)?;
+        if actual.trim() != self.expected {
+            return Err(format!(
+                "unproved `{}`: z3 returned `{}` (saved `{}`)",
+                self.label,
+                actual.trim(),
+                self.expected
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Input is either a checked single-query receipt or generated solely from
+/// the integer grammar below. Treat any solver diagnostic as a failure.
+fn ral_z3(smt: &str) -> Result<String, String> {
+    use std::io::Write as _;
+    let mut child = std::process::Command::new("z3")
+        .args(["-in", "-smt2", "-T:6"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("cannot run z3: {e}"))?;
+    let sent = child
+        .stdin
+        .take()
+        .ok_or("missing z3 stdin")?
+        .write_all(smt.as_bytes());
+    let output = child
+        .wait_with_output()
+        .map_err(|e| format!("cannot read z3 result: {e}"))?;
+    sent.map_err(|e| format!("cannot send SMT query: {e}"))?;
+    if !output.status.success() || !output.stderr.is_empty() {
+        return Err("unproved: z3 failed or emitted diagnostics".into());
+    }
+    String::from_utf8(output.stdout).map_err(|_| "non-UTF-8 z3 response".into())
+}
+
+#[cfg(test)]
+mod ral_receipt_tests {
+    use super::*;
+
+    #[test]
+    fn ral_transition_inputs_keep_domains_header_lines_and_operation_guards() {
+        let receipt = RalReceipt {
+            name: "inputs".into(),
+            source: r#"type Count = Int[-2, 20];
+type Limit = Count;
+enum Mode { Open, Closed }
+table Counter {
+  value: Count;
+  transition
+  plain(delta: Count, cap: Limit, mode: Mode) {
+    require positive: delta >= 0;
+    require bounded: delta <= cap;
+    ensure changed: after.row.value == delta;
+    set value = delta;
+  }
+  keyed
+  transition
+  add(delta: Count) {
+    require room: delta <= row.value;
+    set value = delta;
+  }
+  transition idle() {}
+}
+table Other {
+  value: Count;
+  transition plain(delta: Count) {
+    require separate: delta > 0;
+    set value = delta;
+  }
+}
+fn unrelated(delta: Count) -> Count {
+  require separate: delta < 20;
+  delta
+}
+"#
+            .into(),
+            queries: Vec::new(),
+        };
+        let declarations = receipt.declarations().unwrap();
+        let plain = &declarations.transition_inputs["Counter.plain"];
+        assert_eq!(plain.line, 6);
+        assert_eq!(
+            plain.parameters,
+            vec![
+                ("delta".into(), RalField::Int(-2, 20)),
+                ("cap".into(), RalField::Int(-2, 20)),
+                (
+                    "mode".into(),
+                    RalField::Enum("Mode".into(), vec!["Open".into(), "Closed".into()])
+                ),
+            ]
+        );
+        let guards = |inputs: &RalTransitionInputs| {
+            inputs
+                .guards
+                .iter()
+                .map(|range| receipt.source[range.clone()].trim())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(guards(plain), ["delta >= 0", "delta <= cap"]);
+        let keyed = &declarations.transition_inputs["Counter.add"];
+        assert_eq!(keyed.line, 13);
+        assert_eq!(
+            keyed.parameters,
+            vec![("delta".into(), RalField::Int(-2, 20))]
+        );
+        assert_eq!(guards(keyed), ["delta <= row.value"]);
+        assert_eq!(
+            guards(&declarations.transition_inputs["Other.plain"]),
+            ["delta > 0"]
+        );
+        let idle = &declarations.transition_inputs["Counter.idle"];
+        assert_eq!(idle.line, 19);
+        assert!(idle.parameters.is_empty());
+        assert!(idle.guards.is_empty());
+    }
+
+    #[test]
+    fn ral_transition_inputs_omit_entire_unsupported_or_ambiguous_signatures() {
+        for signature in [
+            "delta: Count, delta: Count",
+            "first: Count, second: Missing",
+            "first: Count, second: Bool",
+            "first: Count, second",
+            "first: Count,, second: Count",
+            "first: Int[0, 20]",
+            "first: Count, second: Int[0, 20]",
+            "first: Int[0, 20",
+            "first: Int[0, 20], second: Int[0, 1, 2]",
+            "first: Count) -> Count",
+        ] {
+            let receipt = RalReceipt {
+                name: "unsupported-inputs".into(),
+                source: format!(
+                    "type Count = Int[0, 20]; table Counter {{
+                       value: Count;
+                       transition bad({signature}) {{
+                         require bounded: row.value <= 20;
+                       }}
+                       transition good(delta: Count) {{
+                         require positive: delta > 0;
+                         ensure changed: after.row.value == delta;
+                         set value = delta;
+                       }}
+                     }}"
+                ),
+                queries: Vec::new(),
+            };
+            let declarations = receipt.declarations().unwrap();
+            assert!(
+                !declarations.transition_inputs.contains_key("Counter.bad"),
+                "{signature}"
+            );
+            let good = &declarations.transition_inputs["Counter.good"];
+            assert_eq!(
+                good.parameters,
+                vec![("delta".into(), RalField::Int(0, 20))]
+            );
+            assert_eq!(receipt.source[good.guards[0].clone()].trim(), "delta > 0");
+            assert!(declarations
+                .named
+                .contains_key("Counter.good.ensure.changed"));
+            assert!(declarations
+                .named
+                .contains_key("Counter.bad.require.bounded"));
+        }
+    }
+
+    #[test]
+    fn ral_intervals_do_not_drop_guards_disjunctions_or_wrong_rows() {
+        for unsupported in [
+            "row.n <= 60",
+            "after.row.x <= 60",
+            "after.row.n <= 60 || after.row.n > 60",
+            "after.row.n <= 60 && row.n > 0",
+            "after.row.n == after.row.n",
+            "after.row.n <= 60 + 1",
+            "after.row.n <= 60 &&",
+            "after.row.n <= 60 λ",
+            "after.row.n < 9223372036854775808",
+        ] {
+            assert_eq!(
+                ral_implied_interval(unsupported, "n", true),
+                None,
+                "{unsupported}"
+            );
+        }
+        assert_eq!(
+            ral_implied_interval("row.n - 2 > -4 && row.n < 1", "n", false),
+            Some((-1, 0))
+        );
+        assert_eq!(
+            ral_implied_interval("row.n + 2 == 60", "n", false),
+            Some((58, 58))
+        );
+        assert_eq!(
+            ral_implied_interval("row.n < -9223372036854775808", "n", false),
+            Some((i128::MIN, i128::from(i64::MIN) - 1))
+        );
+    }
+
+    #[test]
+    fn ral_guard_must_select_a_possible_row_and_consume_the_entire_condition() {
+        let receipt = RalReceipt {
+            name: "guarded".into(),
+            source: "enum Status { Open, Closed } table ResetLink { status: Status; valid_minutes: Int[0, 100]; invariant cap: row.status == Status.Open && row.valid_minutes <= 60 || row.status == Status.Closed && row.valid_minutes > 100; transition issue() { set valid_minutes = 0; } }".into(),
+            queries: vec![RalQuery { line: 1, label: "ResetLink.issue preserves cap".into(), expected: "unsat", smt: String::new() }],
+        };
+        let path = "ResetLink.invariant.cap";
+        let target = receipt.resolve(path).unwrap();
+        let check = |condition: &str| {
+            let text = include_str!("../tests/fixtures/import.reqspec")
+                .replace("must l.", &format!("where {condition}\n  must l."));
+            let spec = parse_spec(&text).unwrap();
+            ral_discharge(&receipt, &target, path, &spec.claims[0], "valid_minutes")
+        };
+        assert!(check("l.status == Open").is_ok());
+        // Closed exists, but its only branch violates the declared domain.
+        assert!(check("l.status != Open")
+            .unwrap_err()
+            .contains("empty predicate"));
+        for bad in [
+            "l.status == Open and l.valid_minutes == 60",
+            "l.status == Open\n  where l.status != Closed",
+            "other.status == Open",
+            "l.status.other == Open",
+            "l.status == Status.Open",
+            "l.status == \"Open\"",
+            "l.status == Open extra",
+        ] {
+            assert!(check(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn ral_relations_consume_the_whole_formula_and_reject_wrong_states() {
+        let declarations = RalDeclarations {
+            fields: vec![
+                ("T.a".into(), 0, RalField::Int(0, 10)),
+                ("T.b".into(), 0, RalField::Int(0, 10)),
+                (
+                    "T.state".into(),
+                    0,
+                    RalField::Enum("Status".into(), vec!["Open".into()]),
+                ),
+            ],
+            ..Default::default()
+        };
+        let mut terms = RalTerms {
+            table: "T",
+            declarations: &declarations,
+            inputs: None,
+            vars: Vec::new(),
+        };
+        for bad in [
+            "row.a + row.b == 7 ||",
+            "(row.a + row.b == 7",
+            "row.a + row.b == 7 )",
+            "row.state == Other.Open",
+            "row.state == Status.Closed",
+            "row.state == 0",
+            "row.a + row.state == 7",
+            "row.a == Status.Open",
+            "row.state >= Status.Open",
+            "row.a * row.b == 0",
+            "row.a + row.b == 7 &&",
+            "row.a + row.b == 7 ; (check-sat)",
+            "after.row.a + row.b == 7",
+            "row.a + row.x == 7",
+            "row.a + row.b == 9223372036854775808",
+        ] {
+            assert!(ral_relation(bad, &mut terms, false).is_none(), "{bad}");
+        }
+        assert!(ral_relation("after.row.a + q == 7", &mut terms, true).is_none());
+    }
+
+    #[test]
+    fn ral_transition_cannot_borrow_a_guard_or_the_result_domain() {
+        let spec = parse_spec(include_str!("../tests/fixtures/import.reqspec")).unwrap();
+        let path = "ResetLink.issue.ensure.duration";
+        for (guard, predicate, expected) in [
+            (
+                "require room: row.valid_minutes + m <= 60;",
+                "after.row.valid_minutes == row.valid_minutes + m",
+                true,
+            ),
+            (
+                "",
+                "after.row.valid_minutes == row.valid_minutes + m",
+                false,
+            ),
+            (
+                "require room: row.valid_minutes <= 60;",
+                "after.row.valid_minutes == after.row.valid_minutes && row.valid_minutes <= 60",
+                false,
+            ),
+            (
+                "require room: m > 60;",
+                "after.row.valid_minutes == m",
+                false,
+            ),
+            (
+                "require room: m == 0;",
+                "after.row.valid_minutes == row.valid_minutes + other",
+                false,
+            ),
+            (
+                "require room: after.row.valid_minutes <= 60;",
+                "after.row.valid_minutes == row.valid_minutes + m",
+                false,
+            ),
+        ] {
+            let receipt = RalReceipt {
+                name: "scope".into(),
+                source: format!("type M = Int[0, 60]; table ResetLink {{ valid_minutes: M; transition issue(m: M) {{ {guard} ensure duration: {predicate}; set valid_minutes = m; }} transition expire(other: M) {{ require tight: row.valid_minutes == 0; set valid_minutes = 0; }} }}"),
+                queries: vec![
+                    RalQuery { line: 1, label: "transition ResetLink.issue guard domain".into(), expected: "sat", smt: "(check-sat)".into() },
+                    RalQuery { line: 1, label: "ResetLink.issue postcondition duration".into(), expected: "unsat", smt: String::new() },
+                ],
+            };
+            let target = receipt.resolve(path).unwrap();
+            let proof = ral_discharge(&receipt, &target, path, &spec.claims[0], "valid_minutes");
+            assert_eq!(proof.is_ok(), expected, "{guard} {predicate}: {proof:?}");
+        }
+    }
+
+    #[test]
+    fn ral_relational_contradiction_never_discharges() {
+        let receipt = RalReceipt {
+            name: "no-witness".into(),
+            source: "table ResetLink { valid_minutes: Int[0, 100]; other: Int[0, 1]; invariant cap: row.valid_minutes + row.other == -1; transition issue() { set valid_minutes = 0; } }".into(),
+            queries: vec![RalQuery { line: 1, label: "ResetLink.issue preserves cap".into(), expected: "unsat", smt: String::new() }],
+        };
+        let path = "ResetLink.invariant.cap";
+        let target = receipt.resolve(path).unwrap();
+        let spec = parse_spec(include_str!("../tests/fixtures/import.reqspec")).unwrap();
+        let error =
+            ral_discharge(&receipt, &target, path, &spec.claims[0], "valid_minutes").unwrap_err();
+        assert!(error.contains("empty predicate"), "{error}");
+    }
+
+    #[test]
+    fn ral_contradiction_cannot_discharge_a_claim() {
+        let receipt = RalReceipt {
+            name: "inconsistent".into(),
+            source: "table ResetLink { valid_minutes: Int[0, 100]; invariant cap: row.valid_minutes > 70 && row.valid_minutes <= 60; transition issue() { set valid_minutes = 0; } }".into(),
+            queries: vec![RalQuery { line: 1, label: "ResetLink.issue preserves cap".into(), expected: "unsat", smt: String::new() }],
+        };
+        let path = "ResetLink.invariant.cap";
+        let target = receipt.resolve(path).unwrap();
+        let spec = parse_spec(include_str!("../tests/fixtures/import.reqspec")).unwrap();
+        let error =
+            ral_discharge(&receipt, &target, path, &spec.claims[0], "valid_minutes").unwrap_err();
+        assert!(error.contains("empty predicate"), "{error}");
+    }
+
+    #[test]
+    fn resolves_only_declarations_and_links_all_invariant_queries() {
+        let receipt = RalReceipt {
+            name: "sample.ral.check-1-2".into(),
+            source: r#"type Minutes = Int[0, 60];
+enum Status { Open, Closed }
+route fake { path: "table Fake { absent: Minutes; }"; }
+// table Fake { absent: Minutes; invariant fake: row.absent == 0; }
+table ResetLink {
+  valid_minutes: Minutes;
+  status: Status;
+  invariant within: row.valid_minutes <= 60;
+  transition use_it() {
+    require fresh: row.status == Status.Open;
+    ensure marked: after.row.status == Status.Closed;
+    set status = Status.Closed;
+  }
+  transition expire() {
+    require older: row.valid_minutes >= 0;
+    set valid_minutes = 0;
+  }
+}
+fn remaining(x: Minutes) -> Minutes {
+  require positive: x > 0;
+  ensure nonzero: result > 0;
+  x
+}
+"#
+            .into(),
+            queries: [
+                "ResetLink.use_it preserves within",
+                "ResetLink.expire preserves within",
+                "transition ResetLink.use_it guard domain",
+                "ResetLink.use_it postcondition marked",
+                "function remaining precondition domain",
+                "function remaining postcondition nonzero",
+            ]
+            .into_iter()
+            .map(|label| RalQuery {
+                line: 1,
+                label: label.into(),
+                expected: if label.ends_with(" domain") {
+                    "sat"
+                } else {
+                    "unsat"
+                },
+                smt: String::new(),
+            })
+            .collect(),
+        };
+        let field = receipt.resolve("ResetLink.valid_minutes").unwrap();
+        assert_eq!(field.line, 6);
+        assert_eq!(field.field, Some(RalField::Int(0, 60)));
+        assert!(field.query_indices.is_empty());
+        assert_eq!(
+            receipt.resolve("ResetLink.status").unwrap().field,
+            Some(RalField::Enum(
+                "Status".into(),
+                vec!["Open".into(), "Closed".into()]
+            ))
+        );
+        let invariant = receipt.resolve("ResetLink.invariant.within").unwrap();
+        assert_eq!(invariant.query_indices, vec![0, 1]);
+        assert_eq!(invariant.attributes, ["valid_minutes"]);
+        assert_eq!(
+            receipt
+                .resolve("ResetLink.use_it.require.fresh")
+                .unwrap()
+                .query_indices,
+            [2]
+        );
+        assert_eq!(
+            receipt
+                .resolve("ResetLink.use_it.ensure.marked")
+                .unwrap()
+                .attributes,
+            ["status"]
+        );
+        assert_eq!(
+            receipt
+                .resolve("remaining.require.positive")
+                .unwrap()
+                .query_indices,
+            [4]
+        );
+        assert_eq!(
+            receipt
+                .resolve("remaining.ensure.nonzero")
+                .unwrap()
+                .query_indices,
+            [5]
+        );
+        assert!(receipt.resolve("Fake.absent").is_err());
+    }
+
+    #[test]
+    fn refuses_unsafe_or_ambiguous_solver_input() {
+        assert!(ral_safe_smt("; line 2: f\n(set-logic QF_LIA)\n(set-option :timeout 5000)\n(assert true)\n(check-sat)\n").is_ok());
+        assert!(ral_safe_smt("(include \"/tmp/smt\")\n(check-sat)").is_err());
+        assert!(
+            ral_safe_smt("(set-option :regular-output-channel /tmp/out)\n(check-sat)").is_err()
+        );
+        assert!(ral_safe_smt("(assert true)\n(check-sat)\n(check-sat)").is_err());
+        assert!(ral_safe_smt("(assert true)\n(check-sat)\n(get-model)").is_err());
+    }
+}
+
 // ---------------------------------------------------------------------------
 // DEC-RAKI-003 D3 — `raki lineage attach` (code span → invariant, status flip).
 //
@@ -17835,6 +19916,8 @@ fn lineage_attach(args: &[String]) {
             "--file",
             "--lines",
             "--symbol",
+            "--obligation",
+            "--ral-receipts",
             "--evidence",
             SPAN_KIND_FLAG,
             "--by",
@@ -17850,6 +19933,8 @@ fn lineage_attach(args: &[String]) {
     let mut file: Option<String> = None;
     let mut lines: Option<String> = None;
     let mut symbol: Option<String> = None;
+    let mut obligation: Option<String> = None;
+    let mut ral_receipts: Option<String> = None;
     let mut evidence: Option<String> = None;
     let mut by: Option<String> = None;
     let mut date: Option<String> = None;
@@ -17878,6 +19963,12 @@ fn lineage_attach(args: &[String]) {
             "--file" => file = flag_value("raki lineage attach", "--file", iter.next()),
             "--lines" => lines = flag_value("raki lineage attach", "--lines", iter.next()),
             "--symbol" => symbol = flag_value("raki lineage attach", "--symbol", iter.next()),
+            "--obligation" => {
+                obligation = flag_value("raki lineage attach", "--obligation", iter.next())
+            }
+            "--ral-receipts" => {
+                ral_receipts = flag_value("raki lineage attach", "--ral-receipts", iter.next())
+            }
             "--evidence" => evidence = flag_value("raki lineage attach", "--evidence", iter.next()),
             // Issue #155: `test` or `impl`; anything else is a usage error.
             SPAN_KIND_FLAG => {
@@ -17931,8 +20022,8 @@ fn lineage_attach(args: &[String]) {
         value
     });
 
-    // Minimum-evidence validation (DEC-RAKI-003 D3): file + lines + by + the
-    // invariant id are all required. `--by` must be a non-empty contact so the
+    // Minimum-evidence validation (DEC-RAKI-003 D3): invariant, file, one
+    // anchor and by are required. `--by` must be a non-empty contact so the
     // REQ-INV-005 closure-check `implemented` contract (non-empty
     // attributed_by) is satisfiable.
     let invariant = require_flag(
@@ -17955,12 +20046,38 @@ fn lineage_attach(args: &[String]) {
         );
     }
     let anchor_symbol = symbol.clone().filter(|s| !s.trim().is_empty());
-    if lines.is_none() && anchor_symbol.is_none() {
-        eprintln!(
-            "raki lineage attach: --lines is required (or --symbol alone, for a symbol-anchored span)"
-        );
-        eprintln!("{}", attach_usage());
-        usage_exit();
+    if obligation.is_some() {
+        if lines.is_some() || symbol.is_some() {
+            eprintln!("raki lineage attach: --obligation excludes --lines and --symbol");
+            eprintln!("{}", attach_usage());
+            usage_exit();
+        }
+        if ral_receipts.is_none() {
+            eprintln!("raki lineage attach: --obligation needs --ral-receipts <dir>");
+            eprintln!("{}", attach_usage());
+            usage_exit();
+        }
+        if obligation
+            .as_deref()
+            .is_none_or(|path| path.trim().is_empty())
+        {
+            eprintln!("raki lineage attach: --obligation needs a path");
+            eprintln!("{}", attach_usage());
+            usage_exit();
+        }
+    } else {
+        if ral_receipts.is_some() {
+            eprintln!("raki lineage attach: --ral-receipts needs --obligation");
+            eprintln!("{}", attach_usage());
+            usage_exit();
+        }
+        if lines.is_none() && anchor_symbol.is_none() {
+            eprintln!(
+                "raki lineage attach: --lines is required (or --symbol alone, for a symbol-anchored span)"
+            );
+            eprintln!("{}", attach_usage());
+            usage_exit();
+        }
     }
     // Issue #102: `--replace` replaces a line-range span. A symbol-anchored
     // span already refreshes in place, so the combination is refused before
@@ -18039,82 +20156,133 @@ fn lineage_attach(args: &[String]) {
 
     let file = normalize_repo_rel(&file);
 
-    let (line_start, line_end, evidence_digest, anchor) = match explicit_range {
-        Some((line_start, line_end)) => {
-            // Broken-target warning (DEC-RAKI-003 D5): warn but proceed.
-            if let Some(reason) = broken_target_reason(&file, line_start, line_end) {
-                eprintln!(
+    let (line_start, line_end, evidence_digest, anchor) = if let Some(path) = obligation {
+        let receipts = require_flag(
+            "raki lineage attach",
+            "--ral-receipts",
+            ral_receipts,
+            attach_usage,
+        );
+        let receipt = match ral_receipt(Path::new(&receipts), &file) {
+            Ok(receipt) => receipt,
+            Err(reason) => {
+                eprintln!("raki lineage attach: {reason}; nothing was attached");
+                exit_as(SpecStatus::NotFound);
+            }
+        };
+        let target = match receipt.resolve(&path) {
+            Ok(target) => target,
+            Err(reason) => {
+                eprintln!("raki lineage attach: {reason}; nothing was attached");
+                exit_as(SpecStatus::NotFound);
+            }
+        };
+        if let Err(reason) = receipt.replay(&target) {
+            eprintln!("raki lineage attach: {reason}; nothing was attached");
+            exit_as(SpecStatus::NotFound);
+        }
+        (
+            target.line,
+            target.line,
+            None,
+            hueraki_spec::LineageAnchor::Obligation {
+                path,
+                receipt: receipt.name,
+            },
+        )
+    } else {
+        match explicit_range {
+            Some((line_start, line_end)) => {
+                // Broken-target warning (DEC-RAKI-003 D5): warn but proceed.
+                if let Some(reason) = broken_target_reason(&file, line_start, line_end) {
+                    eprintln!(
                     "raki lineage attach: warning — {reason} (attaching anyway, see DEC-RAKI-003 D5)"
                 );
-            }
+                }
 
-            // Evidence-digest capture (DEC-RAKI-004 D3): hash the raw bytes of the
-            // enforcing span at attach time so a later `raki check / lineage / drift`
-            // can detect *semantic* drift (content changed under unchanged line
-            // numbers). Read the RAW bytes (not `read_to_string`) so the digest is
-            // byte-exact and terminator-preserving, matching `evidence_digest_of`'s
-            // contract. If the file cannot be read here — a broken/ahead-of-code attach
-            // is explicitly allowed above — store `None` (digest-unknown); we never FAIL
-            // the attach over a missing/bad target (the human attestation is the point
-            // of attach; broken-target is surfaced separately).
-            //
-            // DoS guard (review finding adversary conf 81): a non-regular target
-            // (FIFO/device/directory/socket) must NOT be read — `std::fs::read` on a
-            // FIFO hangs forever and a device could OOM. The broken-target warning above
-            // (via `broken_target_reason`) already explained the non-regular case, so we
-            // store digest-unknown SILENTLY here to avoid a redundant second warning.
-            // Only the genuine read-error case (regular file, but unreadable) carries
-            // its own distinct warning.
-            let evidence_digest = if !is_regular_file(&file) {
-                None
-            } else {
-                match std::fs::read(&file) {
-                    Ok(bytes) => Some(hueraki_spec::evidence_digest_of(
-                        &bytes, line_start, line_end,
-                    )),
-                    Err(err) => {
-                        eprintln!(
+                // Evidence-digest capture (DEC-RAKI-004 D3): hash the raw bytes of the
+                // enforcing span at attach time so a later `raki check / lineage / drift`
+                // can detect *semantic* drift (content changed under unchanged line
+                // numbers). Read the RAW bytes (not `read_to_string`) so the digest is
+                // byte-exact and terminator-preserving, matching `evidence_digest_of`'s
+                // contract. If the file cannot be read here — a broken/ahead-of-code attach
+                // is explicitly allowed above — store `None` (digest-unknown); we never FAIL
+                // the attach over a missing/bad target (the human attestation is the point
+                // of attach; broken-target is surfaced separately).
+                //
+                // DoS guard (review finding adversary conf 81): a non-regular target
+                // (FIFO/device/directory/socket) must NOT be read — `std::fs::read` on a
+                // FIFO hangs forever and a device could OOM. The broken-target warning above
+                // (via `broken_target_reason`) already explained the non-regular case, so we
+                // store digest-unknown SILENTLY here to avoid a redundant second warning.
+                // Only the genuine read-error case (regular file, but unreadable) carries
+                // its own distinct warning.
+                let evidence_digest = if !is_regular_file(&file) {
+                    None
+                } else {
+                    match std::fs::read(&file) {
+                        Ok(bytes) => Some(hueraki_spec::evidence_digest_of(
+                            &bytes, line_start, line_end,
+                        )),
+                        Err(err) => {
+                            eprintln!(
                             "raki lineage attach: warning — could not read `{file}` to capture evidence digest ({err}); storing digest-unknown (re-attach once the file exists to enable semantic-drift detection)"
                         );
-                        None
+                            None
+                        }
                     }
-                }
-            };
-            (
-                line_start,
-                line_end,
-                evidence_digest,
-                hueraki_spec::LineageAnchor::Lines,
-            )
-        }
-        // Symbol-anchored (issue #101, ADR-0009): the range is the one
-        // definition of the symbol in the file as it is now, and the digest
-        // is taken over those lines. Unlike a line-range attach this is
-        // refused when the range cannot be found: there would be nothing to
-        // check the span against later. Nothing has been written yet.
-        None => {
-            let wanted = anchor_symbol.as_deref().unwrap_or_default();
-            match resolve_symbol_in_file(&file, wanted) {
-                Ok((line_start, line_end, bytes)) => (
+                };
+                (
                     line_start,
                     line_end,
-                    Some(hueraki_spec::evidence_digest_of(
-                        &bytes, line_start, line_end,
-                    )),
-                    hueraki_spec::LineageAnchor::Symbol,
-                ),
-                Err(reason) => {
-                    eprintln!(
-                        "raki lineage attach: {reason}; nothing was attached \
+                    evidence_digest,
+                    hueraki_spec::LineageAnchor::Lines,
+                )
+            }
+            // Symbol-anchored (issue #101, ADR-0009): the range is the one
+            // definition of the symbol in the file as it is now, and the digest
+            // is taken over those lines. Unlike a line-range attach this is
+            // refused when the range cannot be found: there would be nothing to
+            // check the span against later. Nothing has been written yet.
+            None => {
+                let wanted = anchor_symbol.as_deref().unwrap_or_default();
+                match resolve_symbol_in_file(&file, wanted) {
+                    Ok((line_start, line_end, bytes)) => (
+                        line_start,
+                        line_end,
+                        Some(hueraki_spec::evidence_digest_of(
+                            &bytes, line_start, line_end,
+                        )),
+                        hueraki_spec::LineageAnchor::Symbol,
+                    ),
+                    Err(reason) => {
+                        eprintln!(
+                            "raki lineage attach: {reason}; nothing was attached \
                          (pass --lines <a>-<b> to attach a line range instead)"
-                    );
-                    exit_as(SpecStatus::NotFound);
+                        );
+                        exit_as(SpecStatus::NotFound);
+                    }
                 }
             }
         }
     };
     let symbol_anchored = anchor == hueraki_spec::LineageAnchor::Symbol;
+    let named_anchor = matches!(
+        anchor,
+        hueraki_spec::LineageAnchor::Symbol | hueraki_spec::LineageAnchor::Obligation { .. }
+    );
 
+    let anchor_label = json_string(anchor_name(&anchor));
+    let (obligation_fields, obligation_text) = match &anchor {
+        hueraki_spec::LineageAnchor::Obligation { path, receipt } => (
+            Some([
+                ("obligation", json_string(path)),
+                ("receipt", json_string(receipt)),
+            ]),
+            (!store_json()).then(|| format!(" (obligation `{path}`, receipt `{receipt}`)")),
+        ),
+        _ => (None, None),
+    };
     let mut entry = hueraki_spec::LineageEntry {
         invariant_id: invariant.clone(),
         file: file.clone(),
@@ -18151,35 +20319,29 @@ fn lineage_attach(args: &[String]) {
     // a stored link. The match is the store's identity key for a span:
     // `(invariant, file, lines, symbol)`, and `(invariant, file, symbol)` for
     // a symbol-anchored one (its lines are where the symbol was last found).
+    let previous = store.lineage_all().iter().find(|e| {
+        e.invariant_id == entry.invariant_id
+            && e.file == entry.file
+            && e.symbol == entry.symbol
+            && match (&e.anchor, &entry.anchor) {
+                (
+                    hueraki_spec::LineageAnchor::Obligation { path: old, .. },
+                    hueraki_spec::LineageAnchor::Obligation { path: new, .. },
+                ) => old == new,
+                (old, new) => {
+                    old == new
+                        && (named_anchor
+                            || (e.line_start == entry.line_start && e.line_end == entry.line_end))
+                }
+            }
+    });
     if entry.claim.is_none() {
-        entry.claim = store
-            .lineage_all()
-            .iter()
-            .find(|e| {
-                e.invariant_id == entry.invariant_id
-                    && e.file == entry.file
-                    && e.symbol == entry.symbol
-                    && e.anchor == entry.anchor
-                    && (symbol_anchored
-                        || (e.line_start == entry.line_start && e.line_end == entry.line_end))
-            })
-            .and_then(|e| e.claim.clone());
+        entry.claim = previous.and_then(|e| e.claim.clone());
     }
     // Issue #155: the same for the span kind. A refresh without
     // `--span-kind` keeps the kind the record has.
     if entry.span_kind.is_none() {
-        entry.span_kind = store
-            .lineage_all()
-            .iter()
-            .find(|e| {
-                e.invariant_id == entry.invariant_id
-                    && e.file == entry.file
-                    && e.symbol == entry.symbol
-                    && e.anchor == entry.anchor
-                    && (symbol_anchored
-                        || (e.line_start == entry.line_start && e.line_end == entry.line_end))
-            })
-            .and_then(|e| e.span_kind);
+        entry.span_kind = previous.and_then(|e| e.span_kind);
     }
     let stored_kind = entry.span_kind;
 
@@ -18221,10 +20383,7 @@ fn lineage_attach(args: &[String]) {
                 ("file", json_string(&file)),
                 ("line_start", line_start.to_string()),
                 ("line_end", line_end.to_string()),
-                (
-                    "anchor",
-                    json_string(if symbol_anchored { "symbol" } else { "lines" }),
-                ),
+                ("anchor", anchor_label),
                 ("symbol", json_opt_string(symbol.as_deref())),
                 (
                     "kind",
@@ -18242,16 +20401,23 @@ fn lineage_attach(args: &[String]) {
                 ),
                 ("store", json_string(&store_path)),
             ];
+            let extended;
+            let summary: &[_] = if let Some(fields) = obligation_fields {
+                extended = summary.into_iter().chain(fields).collect::<Vec<_>>();
+                &extended
+            } else {
+                &summary
+            };
             store_saved_with_key(
                 "raki lineage attach",
                 &store,
                 &store_path,
                 key.as_ref(),
                 &invariant,
-                &summary,
+                summary,
             );
             if store_json() {
-                print_store_report(&summary, &[]);
+                print_store_report(summary, &[]);
                 return;
             }
             let mut span = format!("{file}:{line_start}-{line_end}");
@@ -18260,6 +20426,8 @@ fn lineage_attach(args: &[String]) {
                     " (anchored on symbol `{}`)",
                     anchor_symbol.as_deref().unwrap_or_default()
                 ));
+            } else if let Some(text) = obligation_text {
+                span.push_str(&text);
             }
             match outcome.entry_action {
                 hueraki_spec::AttachEntryAction::Appended => {
@@ -18348,12 +20516,14 @@ const SPAN_KIND_FLAG: &str = "--span-kind";
 
 fn attach_usage() -> String {
     "usage: raki lineage attach --invariant <store-id> --file <path> \
-     (--lines <a>-<b> [--symbol <sym>] [--replace] | --symbol <sym>) \
+     (--lines <a>-<b> [--symbol <sym>] [--replace] | --symbol <sym> | \
+     --obligation <path> --ral-receipts <dir>) \
      [--evidence <text>] [--span-kind test|impl] --by <email> [--date <YYYY-MM-DD>] [--store <dir>] \
      [--claim <claim-id> [--spec <path>]] [--title <text>] \
      [--expect-hash <version>] [--idempotency-key <key>] [--format json|text] \
      (without --lines the span is symbol-anchored: its range is the one definition \
      of <sym> in the file, looked up again at every check; \
+     --obligation resolves <path> in the newest accepted RAL receipt under <dir>; \
      --replace stores the span in place of the one line-range span the invariant has \
      in the file, appends when it has none, and exits 2 without a write when it has \
      two or more; --replace without --lines is a usage error, exit 2; \
@@ -18566,7 +20736,7 @@ fn lineage_attach_remove(args: &[String]) {
         .lineage(&invariant)
         .into_iter()
         .filter(|e| {
-            e.anchor != hueraki_spec::LineageAnchor::Symbol
+            e.anchor == hueraki_spec::LineageAnchor::Lines
                 && e.file == file
                 && e.line_start == line_start
                 && e.line_end == line_end
@@ -19665,6 +21835,18 @@ struct ClosureSpan {
     /// a `changed` span without one has no `semantic-drift:` line, so
     /// `--verbose` names it with its own line).
     has_stored_digest: bool,
+    obligation: Option<ObligationCoverage>,
+}
+
+/// Additional evidence for an obligation-anchored span. A named declaration
+/// establishes relevance, not semantic equivalence to the claim.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ObligationCoverage {
+    path: String,
+    receipt: String,
+    verdict: &'static str,
+    replayed: Option<bool>,
+    strength: Option<&'static str>,
 }
 
 /// One invariant row of the closure report as the CLI prints it.
@@ -19724,6 +21906,716 @@ impl ClosureView {
     }
 }
 
+/// The single attribute an obligation or field path may link to. A bare
+/// property, a different binder, and a conjunction of assertions cannot be
+/// silently interpreted as the same stored field.
+fn ral_claim_attribute(claim: &hueraki_core::Claim) -> Option<&str> {
+    let (binder, _, _) = ral_forall(claim)?;
+    let [assertion] = claim.assertions.as_slice() else {
+        return None;
+    };
+    let attribute = assertion.property.strip_prefix(binder)?.strip_prefix('.')?;
+    ral_link_ident(attribute).then_some(attribute)
+}
+
+/// A field's entire set of values must satisfy the one assertion, not just
+/// admit one witness. Unsupported syntax (including guards) cannot discharge.
+fn ral_field_discharges(claim: &hueraki_core::Claim, field: &RalField) -> bool {
+    use hueraki_core::{AssertionOperator as Op, Modality, Value};
+    let [assertion] = claim.assertions.as_slice() else {
+        return false;
+    };
+    let (modality, scope) = hueraki_spec::assertion_modality_and_scope(assertion);
+    if !matches!(modality, Modality::Must | Modality::MustNot)
+        || scope.is_none_or(|scope| scope.split(" && ").any(|part| !part.starts_with("forall ")))
+    {
+        return false;
+    }
+    let negate = modality == Modality::MustNot;
+    match (field, &assertion.value) {
+        (RalField::Int(lo, hi), Value::Integer(value)) => {
+            if lo > hi {
+                return false;
+            }
+            let value = i128::from(*value);
+            match (assertion.operator, negate) {
+                (Op::LessThanOrEqual, false) | (Op::GreaterThan, true) => *hi <= value,
+                (Op::LessThan, false) | (Op::GreaterThanOrEqual, true) => *hi < value,
+                (Op::GreaterThanOrEqual, false) | (Op::LessThan, true) => *lo >= value,
+                (Op::GreaterThan, false) | (Op::LessThanOrEqual, true) => *lo > value,
+                (Op::NotEquals, false) | (Op::Equals, true) => value < *lo || value > *hi,
+                (Op::Equals, false) | (Op::NotEquals, true) => lo == hi && *lo == value,
+                _ => false,
+            }
+        }
+        (RalField::Enum(_, values), Value::String(value)) if !values.is_empty() => {
+            match (assertion.operator, negate) {
+                (Op::Equals, false) | (Op::NotEquals, true) => {
+                    values.len() == 1 && values[0] == *value
+                }
+                (Op::NotEquals, false) | (Op::Equals, true) => !values.contains(value),
+                _ => false,
+            }
+        }
+        _ => false,
+    }
+}
+
+/// The receipt lookup is scoped to the basename of a confined source. The
+/// receipt's source bytes, rather than a stored span digest, are the SHA-256
+/// reference; no line range from an obsolete attachment is trusted.
+fn ral_working_source_matches(file: &str, source: &str) -> Result<bool, String> {
+    use std::io::Read as _;
+    if !is_regular_file(file) {
+        return Err("target is not a regular file".to_owned());
+    }
+    let mut bytes = Vec::new();
+    let opened =
+        std::fs::File::open(file).map_err(|err| format!("could not open target: {err}"))?;
+    opened
+        .take(MAX_TARGET_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|err| format!("could not read target: {err}"))?;
+    if bytes.len() as u64 > MAX_TARGET_BYTES || source.len() as u64 > MAX_TARGET_BYTES {
+        return Err(format!(
+            "target exceeds the {MAX_TARGET_BYTES}-byte read cap"
+        ));
+    }
+    Ok(hueraki_core::code::sha256(&bytes) == hueraki_core::code::sha256(source.as_bytes()))
+}
+
+/// Intersect comparisons of a single integer field (optionally shifted
+/// by an integer) with constants. Compute in i128 from i64 operands so
+/// negation, subtraction and strict endpoints are exact. No fallback to a
+/// partial parse, the field type or transition guards for an unknown term.
+fn ral_implied_interval(formula: &str, attribute: &str, post: bool) -> Option<(i128, i128)> {
+    let tokens = ral_tokens(formula);
+    let mut rest = tokens.as_slice();
+    let mut lo = i128::MIN;
+    let mut hi = i128::MAX;
+    let take = |input: &mut &[RalToken<'_>], token: &str| {
+        if input.first().is_some_and(|t| t.text == token) {
+            *input = &input[1..];
+            true
+        } else {
+            false
+        }
+    };
+    let number = |input: &mut &[RalToken<'_>]| {
+        let (n, used) = ral_int(input)?;
+        *input = &input[used..];
+        i64::try_from(n).ok().map(i128::from)
+    };
+    loop {
+        if post && !(take(&mut rest, "after") && take(&mut rest, ".")) {
+            return None;
+        }
+        if !(take(&mut rest, "row") && take(&mut rest, ".") && take(&mut rest, attribute)) {
+            return None;
+        }
+        let shift = if take(&mut rest, "+") {
+            number(&mut rest)?
+        } else if take(&mut rest, "-") {
+            -number(&mut rest)?
+        } else {
+            0
+        };
+        let op = rest.first()?.text;
+        rest = &rest[1..];
+        let equal = take(&mut rest, "=");
+        let bound = number(&mut rest)? - shift;
+        match op {
+            "<" => hi = hi.min(bound - i128::from(!equal)),
+            ">" => lo = lo.max(bound + i128::from(!equal)),
+            "=" if equal => {
+                lo = lo.max(bound);
+                hi = hi.min(bound);
+            }
+            _ => return None,
+        }
+        if rest.is_empty() {
+            return Some((lo, hi));
+        }
+        if !(take(&mut rest, "&") && take(&mut rest, "&")) {
+            return None;
+        }
+    }
+}
+
+fn ral_numeral(value: i128) -> String {
+    if value < 0 {
+        format!("(- {})", value.unsigned_abs())
+    } else {
+        value.to_string()
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RalVariable<'a> {
+    Row(&'a str),
+    After(&'a str),
+    Parameter(&'a str),
+}
+
+/// Intern only referenced variables. A field before and after a transition
+/// has two independent solver slots even when the names are identical.
+struct RalTerms<'a> {
+    table: &'a str,
+    declarations: &'a RalDeclarations,
+    inputs: Option<&'a RalTransitionInputs>,
+    vars: Vec<(RalVariable<'a>, &'a RalField)>,
+}
+
+fn ral_row_index<'a>(
+    tokens: &[RalToken<'a>],
+    terms: &mut RalTerms<'a>,
+    post: bool,
+) -> Option<(usize, usize)> {
+    use RalVariable::*;
+    let (key, width) = match tokens {
+        [a, dot, r, sep, f, ..]
+            if post && (a.text, dot.text, r.text, sep.text) == ("after", ".", "row", ".") =>
+        {
+            (After(f.text), 5)
+        }
+        [r, dot, f, ..] if (r.text, dot.text) == ("row", ".") => (Row(f.text), 3),
+        [p, ..] if ral_link_ident(p.text) => (Parameter(p.text), 1),
+        _ => return None,
+    };
+    if let Some(i) = terms.vars.iter().position(|(v, _)| *v == key) {
+        return Some((i, width));
+    }
+    let ty = match key {
+        Parameter(name) => &terms.inputs?.parameters.iter().find(|(p, _)| p == name)?.1,
+        Row(name) | After(name) => {
+            let mut found = terms
+                .declarations
+                .fields
+                .iter()
+                .filter(|(path, _, _)| path.split_once('.') == Some((terms.table, name)));
+            let field = &found.next()?.2;
+            if found.next().is_some() {
+                return None;
+            }
+            field
+        }
+    };
+    terms.vars.push((key, ty));
+    Some((terms.vars.len() - 1, width))
+}
+
+/// Translate a flat sum without passing any source spelling to the solver.
+fn ral_sum<'a>(
+    tokens: &mut &[RalToken<'a>],
+    fields: &mut RalTerms<'a>,
+    post: bool,
+) -> Option<String> {
+    use std::fmt::Write as _;
+    let mut sum = String::from("(+ 0");
+    let mut subtract = false;
+    loop {
+        if let Some((n, width)) = ral_int(tokens) {
+            let value = i128::from(i64::try_from(n).ok()?);
+            write!(
+                sum,
+                " {}",
+                ral_numeral(if subtract { -value } else { value })
+            )
+            .ok()?;
+            *tokens = &tokens[width..];
+        } else {
+            let (index, width) = ral_row_index(tokens, fields, post)?;
+            if !matches!(fields.vars[index].1, RalField::Int(..)) {
+                return None;
+            }
+            if subtract {
+                write!(sum, " (- v{index})").ok()?;
+            } else {
+                write!(sum, " v{index}").ok()?;
+            }
+            *tokens = &tokens[width..];
+        }
+        match tokens.first().map(|t| t.text) {
+            Some("+") => subtract = false,
+            Some("-") => subtract = true,
+            _ => break,
+        }
+        *tokens = &tokens[1..];
+    }
+    sum.push(')');
+    Some(sum)
+}
+
+fn ral_comparison<'a>(
+    rest: &mut &[RalToken<'a>],
+    fields: &mut RalTerms<'a>,
+    post: bool,
+) -> Option<String> {
+    if let Some((index, width)) = ral_row_index(rest, fields, post) {
+        if let RalField::Enum(ty, variants) = fields.vars[index].1 {
+            let tail = rest.get(width..width + 5)?;
+            let op = match (tail[0].text, tail[1].text) {
+                ("=", "=") => "=",
+                ("!", "=") => "distinct",
+                _ => return None,
+            };
+            if tail[2].text != ty || tail[3].text != "." {
+                return None;
+            }
+            let ordinal = variants.iter().position(|v| v == tail[4].text)?;
+            *rest = &rest[width + 5..];
+            return Some(format!("({op} v{index} {ordinal})"));
+        }
+    }
+    let left = ral_sum(rest, fields, post)?;
+    let (op, width) = match (rest.first()?.text, rest.get(1)?.text) {
+        ("=", "=") => ("=", 2),
+        ("!", "=") => ("distinct", 2),
+        ("<", "=") => ("<=", 2),
+        (">", "=") => (">=", 2),
+        ("<", _) => ("<", 1),
+        (">", _) => (">", 1),
+        _ => return None,
+    };
+    *rest = &rest[width..];
+    let right = ral_sum(rest, fields, post)?;
+    Some(format!("({op} {left} {right})"))
+}
+
+fn ral_relation<'a>(formula: &'a str, fields: &mut RalTerms<'a>, post: bool) -> Option<String> {
+    // Match RAL precedence: each disjunct is a conjunction. Only parentheses
+    // recurse; flat lists use constant stack even for a long receipt.
+    fn expr<'a>(
+        rest: &mut &[RalToken<'a>],
+        fields: &mut RalTerms<'a>,
+        post: bool,
+        depth: u8,
+        smt: &mut String,
+    ) -> Option<()> {
+        smt.push_str("(or (and ");
+        loop {
+            if rest.first()?.text == "(" {
+                *rest = &rest[1..];
+                expr(rest, fields, post, depth.checked_sub(1)?, smt)?;
+                if rest.first()?.text != ")" {
+                    return None;
+                }
+                *rest = &rest[1..];
+            } else {
+                smt.push_str(&ral_comparison(rest, fields, post)?);
+            }
+            match (rest.first().map(|t| t.text), rest.get(1).map(|t| t.text)) {
+                (Some("&"), Some("&")) => smt.push(' '),
+                (Some("|"), Some("|")) => smt.push_str(") (and "),
+                _ => break,
+            }
+            *rest = &rest[2..];
+        }
+        smt.push_str("))");
+        Some(())
+    }
+    let tokens = ral_tokens(formula);
+    let mut rest = tokens.as_slice();
+    let mut smt = String::from("(assert ");
+    expr(&mut rest, fields, post, 64, &mut smt)?;
+    smt.push_str(")\n");
+    rest.is_empty().then_some(smt)
+}
+
+/// First require a real row in all declared domains. For implication
+/// deliberately REMOVE the claimed field's range: a redundant label must
+/// not receive credit for a guarantee provided by its type alone.
+fn ral_relational_discharge(
+    receipt: &RalReceipt,
+    table: &str,
+    operation: Option<&str>,
+    formula: &str,
+    claim: &hueraki_core::Claim,
+    attribute: &str,
+) -> Result<(), String> {
+    use hueraki_core::{AssertionOperator as Op, Modality, Value};
+    use std::fmt::Write as _;
+    let [assertion] = claim.assertions.as_slice() else {
+        return Err("expected one bound assertion".into());
+    };
+    let (modality, _) = hueraki_spec::assertion_modality_and_scope(assertion);
+    if !matches!(modality, Modality::Must | Modality::MustNot) {
+        return Err("expected must or must_not".into());
+    }
+    let guard = ral_enum_guard(claim)?;
+    let Value::Integer(value) = assertion.value else {
+        return Err("expected an integer claim".into());
+    };
+    let op = match assertion.operator {
+        Op::Equals => "=",
+        Op::NotEquals => "distinct",
+        Op::LessThan => "<",
+        Op::LessThanOrEqual => "<=",
+        Op::GreaterThan => ">",
+        Op::GreaterThanOrEqual => ">=",
+        _ => return Err("unsupported integer comparison".into()),
+    };
+    let declarations = receipt.declarations()?;
+    let key = operation.map(|op| format!("{table}.{op}"));
+    let inputs = key
+        .as_ref()
+        .and_then(|k| declarations.transition_inputs.get(k));
+    let post = operation.is_some();
+    let mut terms = RalTerms {
+        table,
+        declarations: &declarations,
+        inputs,
+        vars: Vec::new(),
+    };
+    let mut relation =
+        ral_relation(formula, &mut terms, post).ok_or("unsupported relational predicate")?;
+    let result = if post {
+        RalVariable::After
+    } else {
+        RalVariable::Row
+    };
+    let index = terms
+        .vars
+        .iter()
+        .position(|(v, _)| *v == result(attribute))
+        .ok_or("unsupported relational predicate: missing claimed result field")?;
+    // Only a two-state proof depends on the operation's inputs. A pure
+    // poststate assertion never silently acquires extra premises.
+    if let Some(operation) = &key {
+        if terms
+            .vars
+            .iter()
+            .any(|(v, _)| !matches!(v, RalVariable::After(_)))
+        {
+            let inputs = inputs.ok_or("unsupported transition signature")?;
+            for range in &inputs.guards {
+                relation.push_str(
+                    &ral_relation(&receipt.source[range.clone()], &mut terms, false)
+                        .ok_or("unsupported transition guard")?,
+                );
+            }
+            receipt.replay_guard(operation, inputs.line)?;
+        }
+    }
+    let mut smt = String::from("(set-logic QF_LIA)\n(set-option :timeout 5000)\n");
+    let mut domain = String::new();
+    for (i, (_, field)) in terms.vars.iter().enumerate() {
+        let (lo, hi) = match field {
+            RalField::Int(lo, hi) => (*lo, *hi),
+            RalField::Enum(_, variants) if i != index && !variants.is_empty() => {
+                (0, variants.len() as i128 - 1)
+            }
+            _ => return Err("expected bounded integer or enum input and an integer result".into()),
+        };
+        writeln!(smt, "(declare-const v{i} Int)").unwrap();
+        writeln!(
+            if i == index { &mut domain } else { &mut smt },
+            "(assert (and (<= {} v{i}) (<= v{i} {})))",
+            ral_numeral(lo),
+            ral_numeral(hi)
+        )
+        .unwrap();
+    }
+    if let Some((name, equal, variant)) = guard {
+        let i = terms
+            .vars
+            .iter()
+            .position(|(v, _)| *v == result(name))
+            .ok_or("guard field absent from predicate")?;
+        let RalField::Enum(_, variants) = terms.vars[i].1 else {
+            return Err("guard requires an enum field".into());
+        };
+        let ordinal = variants
+            .iter()
+            .position(|v| v == variant)
+            .ok_or("unknown guard variant")?;
+        let cmp = if equal { "=" } else { "distinct" };
+        // The guard constrains BOTH queries. An impossible case proves nothing.
+        writeln!(smt, "(assert ({cmp} v{i} {ordinal}))").unwrap();
+    }
+    let predicate = format!("({op} v{index} {})", ral_numeral(value.into()));
+    let violation = if modality == Modality::MustNot {
+        predicate
+    } else {
+        format!("(not {predicate})")
+    };
+    smt.push_str(&relation);
+    writeln!(
+        smt,
+        "(push 1)\n{domain}(check-sat)\n(pop 1)\n(assert {violation})\n(check-sat)"
+    )
+    .unwrap();
+    let output = ral_z3(&smt)?;
+    let mut results = output.split_whitespace();
+    match (results.next(), results.next(), results.next()) {
+        (Some("sat"), Some("unsat"), None) => Ok(()),
+        (Some("unsat"), _, _) => Err("empty predicate in the field domains".into()),
+        (Some("sat"), Some("sat"), None) => {
+            Err("predicate does not imply the claim without its field range".into())
+        }
+        _ => Err("unproved relational implication: expected sat then unsat".into()),
+    }
+}
+
+fn ral_discharge(
+    receipt: &RalReceipt,
+    target: &RalTarget,
+    path: &str,
+    claim: &hueraki_core::Claim,
+    attribute: &str,
+) -> Result<&'static str, String> {
+    let parts: Vec<_> = path.split('.').collect();
+    let (table, operation) = match parts.as_slice() {
+        [table, "invariant", _] => (*table, None),
+        [table, op, "ensure", _] => (*table, Some(*op)),
+        _ => return Err("a precondition is not a poststate guarantee".into()),
+    };
+    if target.query_indices.iter().any(|&i| {
+        let query = &receipt.queries[i];
+        query.expected != "unsat" || query.line != target.line
+    }) {
+        return Err("proof query does not match the declaration line and verdict".into());
+    }
+    let formula = &receipt.source[target.formula.clone().ok_or("missing predicate")?];
+    let post = operation.is_some();
+    let interval = if target.attributes.len() == 1 {
+        ral_implied_interval(formula, attribute, post)
+    } else {
+        None
+    };
+    if target.attributes.len() > 1 || (post && interval.is_none()) {
+        ral_relational_discharge(receipt, table, operation, formula, claim, attribute)?;
+        return Ok(if post {
+            "discharges (relational postcondition only)"
+        } else {
+            "discharges (relational invariant)"
+        });
+    }
+    let (lo, hi) =
+        interval.ok_or("unsupported predicate: expected integer bounds on the claimed field")?;
+    let Some(RalField::Int(min, max)) = receipt.resolve(&format!("{table}.{attribute}"))?.field
+    else {
+        return Err("expected a bounded integer field".into());
+    };
+    if lo.max(min) > hi.min(max) {
+        return Err("empty predicate in the field domain".into());
+    }
+    if !ral_field_discharges(claim, &RalField::Int(lo, hi)) {
+        return Err("predicate does not imply the claim".into());
+    }
+    Ok(if post {
+        "discharges (postcondition only)"
+    } else {
+        "discharges (invariant)"
+    })
+}
+
+#[derive(Clone, Copy, Default)]
+struct RalPolicy<'a> {
+    strict: bool,
+    require_discharge: bool,
+    all: bool,
+    ids: &'a [String],
+}
+
+impl RalPolicy<'_> {
+    fn selected(self, id: &str) -> bool {
+        self.require_discharge && (self.all || self.ids.iter().any(|s| s == id))
+    }
+}
+
+/// Receipt evidence fields, kept together in the coverage decision.
+type ObligationEvidence = (
+    Option<String>,
+    &'static str,
+    Option<bool>,
+    Option<&'static str>,
+);
+
+/// Return state, diagnostic, resolved line, and JSON evidence. Failure does
+/// not confer closure even without `--strict`: unlike a line digest, an
+/// obligation link is the evidence that supports the implementation claim.
+fn obligation_span_state(
+    entry: &hueraki_spec::LineageEntry,
+    store: &hueraki_spec::Store,
+    roots: &[PathBuf],
+    policy: RalPolicy<'_>,
+    receipts: Option<&Path>,
+    document: Option<&hueraki_spec::ReqSpecDocument>,
+    cache: &mut std::collections::BTreeMap<String, Result<RalReceipt, String>>,
+) -> (SpanState, String, u32, ObligationEvidence) {
+    let hueraki_spec::LineageAnchor::Obligation { path, .. } = &entry.anchor else {
+        unreachable!("only obligation anchors call obligation_span_state");
+    };
+    let mut evidence = (None, "unproved", policy.strict.then_some(false), None);
+    let broken = |reason: String, evidence| (SpanState::Broken, reason, entry.line_start, evidence);
+    if !is_within_root(roots, &entry.file) {
+        return broken(
+            "target is missing or outside the allowed roots".to_owned(),
+            evidence,
+        );
+    }
+    let Some(dir) = receipts else {
+        return broken("obligation needs --ral-receipts DIR".to_owned(), evidence);
+    };
+    let receipt = match cache
+        .entry(entry.file.clone())
+        .or_insert_with(|| ral_receipt(dir, &entry.file))
+    {
+        Ok(receipt) => receipt,
+        Err(err) => {
+            if err.contains("no receipt") || err.contains("no RAL receipt") {
+                evidence.1 = "missing";
+                return broken(format!("receipt missing: {err}"), evidence);
+            }
+            return broken(format!("unproved: {err}"), evidence);
+        }
+    };
+    evidence.0 = Some(receipt.name.clone());
+    evidence.1 = "accepted";
+    // A changed working file must be rechecked even when the old declaration
+    // and its query are both still visible in the accepted receipt.
+    match ral_working_source_matches(&entry.file, &receipt.source) {
+        Ok(false) => {
+            return (
+                SpanState::Changed,
+                "source differs from receipt source.ral; run ralc check again".to_owned(),
+                entry.line_start,
+                evidence,
+            );
+        }
+        Err(err) => return broken(err, evidence),
+        Ok(true) => {}
+    }
+    let target = match receipt.resolve(path) {
+        Ok(target) => target,
+        Err(err) => return broken(err, evidence),
+    };
+    let Some(document) = document else {
+        return broken("claim: obligation needs --spec".to_owned(), evidence);
+    };
+    let claim_id = match (
+        entry.claim.as_deref(),
+        store
+            .get(&entry.invariant_id)
+            .and_then(|invariant| invariant.claim.as_deref()),
+    ) {
+        (Some(a), Some(b)) if a != b => {
+            return broken(
+                format!("claim: conflicting links `{a}` and `{b}`"),
+                evidence,
+            );
+        }
+        (Some(a), _) | (_, Some(a)) => a,
+        _ => {
+            return broken(
+                "claim: obligation span has no linked claim".to_owned(),
+                evidence,
+            )
+        }
+    };
+    let Some(claim) = document.claims.iter().find(|c| c.id.as_str() == claim_id) else {
+        return broken(format!("claim: `{claim_id}` is not in the spec"), evidence);
+    };
+    if let Some(invariant) = store.get(&entry.invariant_id) {
+        if invariant.upstream_ref.starts_with("ral:") {
+            let expected = format!("ral:{}.{}", document.module, claim.id.as_str());
+            if invariant.upstream_ref != expected {
+                return broken(
+                    format!(
+                        "claim: upstream reference `{}` does not match `{expected}`",
+                        invariant.upstream_ref
+                    ),
+                    evidence,
+                );
+            }
+        }
+    }
+    if !matches!(
+        claim.status,
+        hueraki_core::ClaimStatus::Accepted | hueraki_core::ClaimStatus::Proposed
+    ) {
+        return broken(
+            format!("claim: `{claim_id}` is {}", claim.status.stable_name()),
+            evidence,
+        );
+    }
+    let Some((_, module, table)) = ral_forall(claim) else {
+        return broken(
+            format!("bound: claim `{claim_id}` has no single RAL forall binding"),
+            evidence,
+        );
+    };
+    if module != document.module
+        || !path.starts_with(table)
+        || !path[table.len()..].starts_with('.')
+    {
+        return broken(
+            format!(
+                "names: claim `{claim_id}` does not bind {module}.{table} in module {}",
+                document.module
+            ),
+            evidence,
+        );
+    }
+    let Some(attribute) = ral_claim_attribute(claim) else {
+        return broken(
+            format!("names: claim `{claim_id}` does not name one bound attribute"),
+            evidence,
+        );
+    };
+    let strength = if let Some(field) = target.field.as_ref() {
+        let expected = format!("{table}.{attribute}");
+        if path != &expected {
+            return broken(
+                format!(
+                    "no such field for claim `{claim_id}`: expected `{expected}`, found `{path}`"
+                ),
+                evidence,
+            );
+        }
+        if !ral_field_discharges(claim, field) {
+            return broken(
+                format!(
+                    "bound: `{expected}` does not imply claim `{claim_id}`; link an obligation path instead"
+                ),
+                evidence,
+            );
+        }
+        "discharges"
+    } else {
+        if !target.attributes.iter().any(|a| a == attribute) {
+            return broken(
+                format!(
+                    "names: obligation `{path}` does not declare row.{attribute} or after.row.{attribute} for claim `{claim_id}`"
+                ),
+                evidence,
+            );
+        }
+        if policy.selected(claim_id) {
+            match ral_discharge(receipt, &target, path, claim, attribute) {
+                Ok(strength) => strength,
+                Err(err) => return broken(format!("discharge: `{path}`: {err}"), evidence),
+            }
+        } else {
+            "enforces (declared)"
+        }
+    };
+    if policy.strict {
+        if let Err(err) = receipt.replay(&target) {
+            evidence.1 = "unproved";
+            return broken(format!("unproved: {err}"), evidence);
+        }
+        evidence.2 = Some(true);
+    }
+    evidence.3 = Some(strength);
+    let mut reason = String::new();
+    if claim.status == hueraki_core::ClaimStatus::Proposed {
+        reason.push_str("claim proposed; ");
+    }
+    reason.push_str("unit unchecked");
+    (SpanState::Ok, reason, target.line, evidence)
+}
 /// Build the printable closure view: one row per oracle entry with the state
 /// of each of its lineage spans.
 ///
@@ -19733,21 +22625,69 @@ impl ClosureView {
 /// `spans[].state` shows the problem. `stale-lineage` is a CLI-side token, not
 /// a `hueraki_oracles::ClosureStatus` variant: the oracle stays a pure function
 /// that never reads a file.
+#[cfg(test)]
 fn build_closure_view(
     store: &hueraki_spec::Store,
     report: &hueraki_oracles::ClosureReport,
     roots: &[PathBuf],
     strict: bool,
 ) -> ClosureView {
+    build_closure_view_with_receipts(
+        store,
+        report,
+        roots,
+        RalPolicy {
+            strict,
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+}
+
+fn build_closure_view_with_receipts(
+    store: &hueraki_spec::Store,
+    report: &hueraki_oracles::ClosureReport,
+    roots: &[PathBuf],
+    policy: RalPolicy<'_>,
+    receipts: Option<&Path>,
+    document: Option<&hueraki_spec::ReqSpecDocument>,
+) -> ClosureView {
     let mut entries = Vec::with_capacity(report.entries.len());
+    let strict = policy.strict;
+    let mut receipt_cache = std::collections::BTreeMap::new();
     for (id, status) in &report.entries {
         let spans: Vec<ClosureSpan> = store
             .lineage(id)
             .iter()
             .map(|e| {
-                // Issue #101: for a symbol-anchored span the range is the one
-                // the symbol resolves to now.
-                let (state, detail, (line_start, line_end)) = span_state_with_range(e, roots);
+                let (state, detail, (line_start, line_end), obligation) =
+                    if let hueraki_spec::LineageAnchor::Obligation { path, receipt } = &e.anchor {
+                        let (state, detail, line, evidence) = obligation_span_state(
+                            e,
+                            store,
+                            roots,
+                            policy,
+                            receipts,
+                            document,
+                            &mut receipt_cache,
+                        );
+                        (
+                            state,
+                            detail,
+                            (line, line),
+                            Some(ObligationCoverage {
+                                path: path.clone(),
+                                receipt: evidence.0.unwrap_or_else(|| receipt.clone()),
+                                verdict: evidence.1,
+                                replayed: evidence.2,
+                                strength: evidence.3,
+                            }),
+                        )
+                    } else {
+                        let (state, detail, range) = span_state_with_range(e, roots);
+                        (state, detail, range, None)
+                    };
                 ClosureSpan {
                     file: e.file.clone(),
                     line_start,
@@ -19755,12 +22695,16 @@ fn build_closure_view(
                     state,
                     detail,
                     has_stored_digest: e.evidence_digest.is_some(),
+                    obligation,
                 }
             })
             .collect();
         let count = |s: SpanState| spans.iter().filter(|x| x.state == s).count();
         let not_ok = spans.len() - count(SpanState::Ok);
-        let view = if strict && status.is_ok() && not_ok > 0 {
+        let obligation_failed = spans
+            .iter()
+            .any(|span| span.obligation.is_some() && span.state != SpanState::Ok);
+        let view = if status.is_ok() && not_ok > 0 && (strict || obligation_failed) {
             let mut reason = format!(
                 "{} span(s) changed, {} out of range, {} broken",
                 count(SpanState::Changed),
@@ -19772,8 +22716,9 @@ fn build_closure_view(
             // marker) says so in the reason, which names the symbol. A
             // line-range span adds nothing, so its reason is what it was.
             for (stored, span) in store.lineage(id).iter().zip(&spans) {
-                if stored.anchor != hueraki_spec::LineageAnchor::Lines
-                    && span.state == SpanState::Broken
+                if (stored.anchor != hueraki_spec::LineageAnchor::Lines
+                    && span.state == SpanState::Broken)
+                    || (span.obligation.is_some() && span.state != SpanState::Ok)
                 {
                     reason.push_str("; ");
                     reason.push_str(&span.detail);
@@ -19787,10 +22732,18 @@ fn build_closure_view(
                 spans,
             }
         } else {
+            let mut reason = closure_status_reason(*status).to_owned();
+            for span in spans
+                .iter()
+                .filter(|span| span.obligation.is_some() && !span.detail.is_empty())
+            {
+                reason.push_str("; ");
+                reason.push_str(&span.detail);
+            }
             ClosureEntryView {
                 id: id.clone(),
                 status: status.as_str().to_owned(),
-                reason: closure_status_reason(*status).to_owned(),
+                reason,
                 ok: status.is_ok(),
                 spans,
             }
@@ -19917,6 +22870,21 @@ fn render_closure_json_with(view: &ClosureView, callers: Option<&[Vec<CallerStat
                 span.line_end,
                 span.state.as_str()
             );
+            if let Some(obligation) = &span.obligation {
+                let _ = write!(
+                    out,
+                    ",\"obligation\":\"{}\",\"receipt\":\"{}\",\"verdict\":\"{}\"",
+                    closure_json_escape(&obligation.path),
+                    closure_json_escape(&obligation.receipt),
+                    obligation.verdict
+                );
+                if let Some(replayed) = obligation.replayed {
+                    let _ = write!(out, ",\"replayed\":{replayed}");
+                }
+                if let Some(strength) = obligation.strength {
+                    let _ = write!(out, ",\"strength\":\"{strength}\"");
+                }
+            }
             if let Some(callers) = callers {
                 let state = callers
                     .get(i)
@@ -21982,9 +24950,13 @@ fn effective_span<'a>(
     match &entry.anchor {
         hueraki_spec::LineageAnchor::Lines => Ok(std::borrow::Cow::Borrowed(entry)),
         hueraki_spec::LineageAnchor::Unknown(value) => Err(format!(
-            "unknown anchor `{}` in the store (only `symbol` is known); detach and re-attach the span",
+            "unknown anchor `{}` in the store (only `symbol` and `obligation` are known); detach and re-attach the span",
             value.escape_debug()
         )),
+        hueraki_spec::LineageAnchor::Obligation { .. } => Err(
+            "obligation span needs a current accepted RAL receipt, not its stored line range"
+                .to_owned(),
+        ),
         hueraki_spec::LineageAnchor::Symbol => {
             let Some(symbol) = entry.symbol.as_deref().filter(|s| !s.trim().is_empty()) else {
                 return Err("symbol-anchored span has no symbol".to_owned());
@@ -22426,6 +25398,7 @@ fn store_hygiene_problems(
 fn check_closure_impl(args: &[String]) -> i32 {
     let mut verbose = false;
     let mut store_dir: Option<String> = None;
+    let mut ral_receipts_dir: Option<String> = None;
     let mut saw_coverage_flag = false;
     let mut format = ClosureFormat::Table;
     let mut upstream_flag: Option<String> = None;
@@ -22435,12 +25408,19 @@ fn check_closure_impl(args: &[String]) -> i32 {
     let mut all_claims = false;
     let mut require_nonempty = false;
     let mut require_test = false;
+    let mut require_discharge = false;
     let mut caller_dirs: Vec<String> = Vec::new();
     // ADR-0011 §2 (N-14): a single-value flag given twice is a usage error.
     // `--claim` and `--callers` are repeatable.
     if let Some(flag) = repeated_flag(
         args,
-        &["--store", "--spec", "--upstream", "--format"],
+        &[
+            "--store",
+            "--spec",
+            "--upstream",
+            "--format",
+            "--ral-receipts",
+        ],
         &["--claim", "--callers"],
     ) {
         eprintln!("raki check: {flag} given more than once");
@@ -22459,9 +25439,17 @@ fn check_closure_impl(args: &[String]) -> i32 {
             },
             "--verbose" => verbose = true,
             "--strict" => strict = true,
+            "--ral-receipts" => match iter.next() {
+                Some(v) => ral_receipts_dir = Some(v.clone()),
+                None => {
+                    eprintln!("raki check: --ral-receipts requires a directory");
+                    return fail_code(SpecStatus::UsageError);
+                }
+            },
             "--all-claims" => all_claims = true,
             "--require-nonempty" => require_nonempty = true,
             "--require-test" => require_test = true,
+            "--require-discharge" => require_discharge = true,
             // A flag that takes a value and has none is a usage error. For
             // `--store` this used to fall back to the default store silently.
             "--store" => match iter.next() {
@@ -22519,7 +25507,7 @@ fn check_closure_impl(args: &[String]) -> i32 {
                 eprintln!("raki check: unknown flag `{other}`");
                 eprintln!(
                     "usage: raki check --coverage [--verbose] [--strict] [--require-nonempty] [--store <dir>]\n          \
-                     [--spec <reqspec-path> [--claim <id>]... [--all-claims] [--require-test]]\n          \
+                     [--spec <reqspec-path> [--claim <id>]... [--all-claims] [--require-test] [--ral-receipts DIR] [--require-discharge]]\n          \
                      [--format json|table] [--upstream <path>]\n          \
                      [--callers <dir>]...\n   \
                      or: raki check <reqspec-path>"
@@ -22536,6 +25524,41 @@ fn check_closure_impl(args: &[String]) -> i32 {
     }
     if spec_path.is_none() && (all_claims || !claim_ids.is_empty()) {
         eprintln!("raki check: --claim and --all-claims need --spec <reqspec-path>");
+        return fail_code(SpecStatus::UsageError);
+    }
+    if ral_receipts_dir.is_some() && spec_path.is_none() {
+        eprintln!("raki check: --ral-receipts needs --spec <reqspec-path>");
+        return fail_code(SpecStatus::UsageError);
+    }
+    if require_discharge
+        && (!strict || ral_receipts_dir.is_none() || (!all_claims && claim_ids.is_empty()))
+    {
+        eprintln!("raki check: --require-discharge needs --strict, --ral-receipts DIR, --spec and --claim ID or --all-claims");
+        return fail_code(SpecStatus::UsageError);
+    }
+    let ral_receipts_root = if let Some(dir) = ral_receipts_dir.as_deref() {
+        match Path::new(dir).canonicalize() {
+            Ok(path) if path.is_dir() => Some(path),
+            Ok(_) => {
+                eprintln!("raki check: --ral-receipts {dir}: not a directory");
+                return fail_code(SpecStatus::MissingInput);
+            }
+            Err(err) => {
+                eprintln!("raki check: --ral-receipts {dir}: {err}");
+                return fail_code(SpecStatus::MissingInput);
+            }
+        }
+    } else {
+        None
+    };
+    if strict
+        && ral_receipts_root.is_some()
+        && !std::process::Command::new("z3")
+            .arg("-version")
+            .output()
+            .is_ok_and(|output| output.status.success())
+    {
+        eprintln!("raki check: --strict --ral-receipts requires z3 on PATH");
         return fail_code(SpecStatus::UsageError);
     }
     // Issue #155: the test rule is a rule about claims, so it needs the spec
@@ -22662,10 +25685,45 @@ fn check_closure_impl(args: &[String]) -> i32 {
         return fail_code(SpecStatus::Refused);
     }
 
-    // Span states (ADR-0004): every lineage span of every invariant is read
-    // once, confined to `closure_roots` and capped (see `span_state_with_range`). Under
-    // `--strict` a non-`ok` span turns an `ok` row into `stale-lineage`.
-    let mut view = build_closure_view(&store, &report, &closure_roots, strict);
+    // Parse before inspecting obligation spans: no receipt may discharge an
+    // absent or malformed claim. The ordinary no-receipt path keeps the same
+    // closure semantics and the same JSON shape as before.
+    let document = if let Some(spec) = spec_path.as_deref() {
+        let source = match std::fs::read_to_string(spec) {
+            Ok(s) => s,
+            Err(err) => {
+                eprintln!("raki check: failed to read {spec}: {err}");
+                return fail_code(SpecStatus::MissingInput);
+            }
+        };
+        refuse_unknown_spec_format(Some(spec), &source);
+        match parse_spec(&source) {
+            Ok(document) => Some(document),
+            Err(diagnostics) => {
+                print_diagnostics(spec, diagnostics);
+                return fail_code(SpecStatus::MalformedInput);
+            }
+        }
+    } else {
+        None
+    };
+
+    // Receipt-backed spans are always fail-closed. Line and symbol spans
+    // retain the previous rule: a stale span fails the row only with strict.
+    let policy = RalPolicy {
+        strict,
+        require_discharge,
+        all: all_claims,
+        ids: &claim_ids,
+    };
+    let mut view = build_closure_view_with_receipts(
+        &store,
+        &report,
+        &closure_roots,
+        policy,
+        ral_receipts_root.as_deref(),
+        document.as_ref(),
+    );
 
     // Caller scan (ADR-0008), only with `--callers`: one caller state per
     // span. Under `--strict` an `ok` row with an `unreferenced` span becomes
@@ -22684,22 +25742,7 @@ fn check_closure_impl(args: &[String]) -> i32 {
     // Claim coverage (ADR-0004), only with `--spec`. Errors of the spec file
     // are operational (2 (`missing_input`) unreadable, 2 (`malformed_input`) does not parse) and an unknown
     // `--claim` id is a usage error (2); all of them come before any stdout.
-    if let Some(spec) = spec_path.as_deref() {
-        let source = match std::fs::read_to_string(spec) {
-            Ok(s) => s,
-            Err(err) => {
-                eprintln!("raki check: failed to read {spec}: {err}");
-                return fail_code(SpecStatus::MissingInput);
-            }
-        };
-        refuse_unknown_spec_format(Some(spec), &source);
-        let document = match parse_spec(&source) {
-            Ok(d) => d,
-            Err(diagnostics) => {
-                print_diagnostics(spec, diagnostics);
-                return fail_code(SpecStatus::MalformedInput);
-            }
-        };
+    if let (Some(spec), Some(document)) = (spec_path.as_deref(), document.as_ref()) {
         for id in &claim_ids {
             if !document.claims.iter().any(|c| c.id.as_str() == id) {
                 eprintln!("raki check: unknown claim `{id}`: no claim with that id in {spec}");
@@ -22711,7 +25754,50 @@ fn check_closure_impl(args: &[String]) -> i32 {
             eprintln!("{refusal}");
             return fail_code(SpecStatus::Refused);
         }
-        let claims = claim_coverage(&store, &document, &view);
+        let mut claims = claim_coverage(&store, document, &view);
+        if require_discharge {
+            let mut selected = false;
+            for c in &mut claims {
+                if !policy.selected(&c.id) {
+                    continue;
+                }
+                if !matches!(c.status, "accepted" | "proposed") {
+                    if claim_ids.contains(&c.id) {
+                        eprintln!(
+                            "raki check: --require-discharge needs an active claim: {}",
+                            c.id
+                        );
+                        return fail_code(SpecStatus::Refused);
+                    }
+                    continue;
+                }
+                selected = true;
+                // A plain line anchor or a deferred invariant must not turn
+                // deletion of the last obligation into a successful check.
+                let proved = view.entries.iter().any(|e| {
+                    e.ok && c.invariants.contains(&e.id)
+                        && store.get(&e.id).is_some_and(|i| {
+                            i.status == hueraki_spec::InvariantStatus::Implemented
+                                && e.spans.iter().zip(store.lineage(&e.id)).any(|(s, link)| {
+                                    s.obligation.is_some()
+                                        && s.state == SpanState::Ok
+                                        && link.claim.as_ref().or(i.claim.as_ref()) == Some(&c.id)
+                                })
+                        })
+                });
+                if !proved && c.coverage != "none" {
+                    c.coverage = "open";
+                    eprintln!(
+                        "coverage: claim {} has no discharged RAL implementation",
+                        c.id
+                    );
+                }
+            }
+            if !selected {
+                eprintln!("raki check: --require-discharge needs an active claim");
+                return fail_code(SpecStatus::Refused);
+            }
+        }
         // `--claim <id>` needs `implemented`; `--all-claims` fails on an active
         // claim (`accepted` or `proposed`) that is `open` or `none`. A claim
         // that fails both selectors counts once. `--spec` alone fails nothing.
@@ -22750,7 +25836,7 @@ fn check_closure_impl(args: &[String]) -> i32 {
         // spans. Only `--strict --all-claims`; never `--claim ID` alone,
         // so one unrelated record cannot fail the gate of a single claim.
         if strict && all_claims {
-            let problems = store_hygiene_problems(&store, &document);
+            let problems = store_hygiene_problems(&store, document);
             for line in &problems {
                 eprintln!("{line}");
             }
@@ -22784,6 +25870,23 @@ fn check_closure_impl(args: &[String]) -> i32 {
                 "coverage: total={total} failures={failures} claim_failures={}",
                 view.claim_failures
             );
+            if ral_receipts_root.is_some() {
+                for entry in &view.entries {
+                    for span in &entry.spans {
+                        if let Some(obligation) = &span.obligation {
+                            println!(
+                                "coverage: obligation {} {} ({}, receipt {}; verdict {}; {})",
+                                obligation.path,
+                                obligation.strength.unwrap_or("not established"),
+                                span.state.as_str(),
+                                obligation.receipt,
+                                obligation.verdict,
+                                span.detail
+                            );
+                        }
+                    }
+                }
+            }
             if verbose {
                 for entry in view.entries.iter().filter(|e| !e.ok) {
                     println!("  {} — {}", entry.id, entry.status);
@@ -22936,12 +26039,13 @@ fn lineage_entry_json(entry: &hueraki_spec::LineageEntry, roots: &[PathBuf]) -> 
     let stale = !matches!(
         &resolved,
         Ok(entry)
-            if is_within_root(roots, &entry.file)
-                && broken_target_reason(&entry.file, entry.line_start, entry.line_end)
-                    .is_none()
+            if matches!(entry.anchor, hueraki_spec::LineageAnchor::Obligation { .. })
+                || (is_within_root(roots, &entry.file)
+                    && broken_target_reason(&entry.file, entry.line_start, entry.line_end)
+                        .is_none())
     );
     let shown = resolved.as_deref().unwrap_or(entry);
-    json_object(&[
+    let fields = [
         ("invariant", json_string(&shown.invariant_id)),
         ("file", json_string(&shown.file)),
         ("line_start", shown.line_start.to_string()),
@@ -22952,7 +26056,16 @@ fn lineage_entry_json(entry: &hueraki_spec::LineageEntry, roots: &[PathBuf]) -> 
         ("stale", stale.to_string()),
         // Issue #155: `test` or `impl` (a block without the line is `impl`).
         ("kind", json_string(entry.kind().as_str())),
-    ])
+    ];
+    match &entry.anchor {
+        hueraki_spec::LineageAnchor::Obligation { path, receipt } => {
+            let mut fields = fields.to_vec();
+            fields.push(("obligation", json_string(path)));
+            fields.push(("receipt", json_string(receipt)));
+            json_object(&fields)
+        }
+        _ => json_object(&fields),
+    }
 }
 
 /// `lines` or `symbol`: how a span's range is found (ADR-0009). An anchor
@@ -22961,11 +26074,19 @@ fn anchor_name(anchor: &hueraki_spec::LineageAnchor) -> &'static str {
     match anchor {
         hueraki_spec::LineageAnchor::Lines => "lines",
         hueraki_spec::LineageAnchor::Symbol => "symbol",
+        hueraki_spec::LineageAnchor::Obligation { .. } => "obligation",
         hueraki_spec::LineageAnchor::Unknown(_) => "unknown",
     }
 }
 
 fn print_lineage_entry(entry: &hueraki_spec::LineageEntry, roots: &[PathBuf]) {
+    if let hueraki_spec::LineageAnchor::Obligation { path, receipt } = &entry.anchor {
+        println!(
+            "  {} {} obligation={} receipt={}",
+            entry.invariant_id, entry.file, path, receipt
+        );
+        return;
+    }
     let symbol = entry.symbol.as_deref().unwrap_or("-");
     let evidence = entry.evidence.as_deref().unwrap_or("-");
     // Broken-target annotation (DEC-RAKI-003 D5): mark entries whose file is
@@ -29083,6 +32204,7 @@ mod tests {
             state,
             detail: String::new(),
             has_stored_digest: true,
+            obligation: None,
         };
         let mut view = ClosureView {
             entries: vec![ClosureEntryView {
@@ -29114,6 +32236,120 @@ mod tests {
             "{}",
             render_closure_json(&view)
         );
+    }
+
+    #[test]
+    fn ral_field_requires_entailment_and_one_bound_attribute() {
+        let claim = |rule: &str| {
+            let text = format!(
+                "module accounts\n\
+                 person sam {{\n  email = \"sam@example.com\"\n}}\n\
+                 priority P0 = 0\n\
+                 source note = markdown(\"docs/n.md\") lines 1..1\n\
+                 policy link_dies_fast\n  owner sam\n  priority P0\n  source note\n{{\n\
+                   forall l : accounts.ResetLink\n  {rule}\n}}\n"
+            );
+            parse_spec(&text).expect("valid claim").claims.remove(0)
+        };
+        let narrow = RalField::Int(0, 60);
+        let wide = RalField::Int(0, 36000);
+        for rule in [
+            "must l.valid_minutes <= 60",
+            "must l.valid_minutes < 61",
+            "must l.valid_minutes >= 0",
+            "must l.valid_minutes > -1",
+            "must l.valid_minutes != 1440",
+            "must_not l.valid_minutes == 1440",
+            "must_not l.valid_minutes > 60",
+        ] {
+            let parsed = claim(rule);
+            assert_eq!(
+                ral_claim_attribute(&parsed),
+                Some("valid_minutes"),
+                "{rule}"
+            );
+            assert!(ral_field_discharges(&parsed, &narrow), "{rule}");
+        }
+        assert!(!ral_field_discharges(
+            &claim("must l.valid_minutes <= 60"),
+            &wide
+        ));
+        assert!(!ral_field_discharges(
+            &claim("must l.valid_minutes == 60"),
+            &narrow
+        ));
+        assert!(!ral_field_discharges(
+            &claim("must l.valid_minutes contains 60"),
+            &narrow
+        ));
+        assert!(!ral_field_discharges(
+            &claim("must l.valid_minutes <= \"60\""),
+            &narrow
+        ));
+        assert!(!ral_field_discharges(
+            &claim("should l.valid_minutes <= 60"),
+            &narrow
+        ));
+        assert!(!ral_field_discharges(
+            &claim("must l.valid_minutes <= 60"),
+            &RalField::Other
+        ));
+        let guarded = claim("where l.state == used\n  must l.valid_minutes <= 60");
+        assert!(!ral_field_discharges(&guarded, &narrow));
+        assert_eq!(
+            ral_claim_attribute(&claim("must x.valid_minutes <= 60")),
+            None
+        );
+        let pair = claim("must l.valid_minutes <= 60\n  must l.valid_hours <= 1");
+        assert_eq!(ral_claim_attribute(&pair), None);
+        let enum_field =
+            RalField::Enum("Status".into(), vec!["fresh".to_owned(), "used".to_owned()]);
+        assert!(ral_field_discharges(
+            &claim("must l.state != expired"),
+            &enum_field
+        ));
+        assert!(ral_field_discharges(
+            &claim("must_not l.state == expired"),
+            &enum_field
+        ));
+        assert!(!ral_field_discharges(
+            &claim("must l.state == fresh"),
+            &enum_field
+        ));
+    }
+
+    #[test]
+    fn obligation_json_adds_evidence_only_to_anchored_spans() {
+        let span = ClosureSpan {
+            file: "a.ral".to_owned(),
+            line_start: 4,
+            line_end: 4,
+            state: SpanState::Ok,
+            detail: "unit unchecked".to_owned(),
+            has_stored_digest: false,
+            obligation: Some(ObligationCoverage {
+                path: "ResetLink.valid_minutes".to_owned(),
+                receipt: "a.ral.check-1-2".to_owned(),
+                verdict: "accepted",
+                replayed: Some(true),
+                strength: Some("discharges"),
+            }),
+        };
+        let view = ClosureView {
+            entries: vec![ClosureEntryView {
+                id: "REQ-INV-001".to_owned(),
+                status: "ok".to_owned(),
+                reason: "covered; unit unchecked".to_owned(),
+                ok: true,
+                spans: vec![span],
+            }],
+            strict: true,
+            claims: None,
+            claim_failures: 0,
+        };
+        assert!(render_closure_json(&view).contains(
+            r#""state":"ok","obligation":"ResetLink.valid_minutes","receipt":"a.ral.check-1-2","verdict":"accepted","replayed":true,"strength":"discharges""#
+        ));
     }
 
     // ----- ADR-0008: caller scan and title limit -----
@@ -29343,6 +32579,7 @@ mod tests {
             state,
             detail: String::new(),
             has_stored_digest: true,
+            obligation: None,
         };
         let mut view = ClosureView {
             entries: vec![ClosureEntryView {
