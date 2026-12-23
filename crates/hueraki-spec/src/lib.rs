@@ -1759,6 +1759,16 @@ impl<'a> Parser<'a> {
                 continue;
             }
             if line.starts_with("forall ") || line.starts_with("where ") {
+                // A quoted text ends on its own line, so the solver can read
+                // the quotes of the joined lines as one text.
+                if line.matches('"').count() % 2 == 1 {
+                    let keyword = line.split(' ').next().unwrap_or(line);
+                    self.error(
+                        line_no,
+                        format!("unterminated double quote in a `{keyword}` line"),
+                    );
+                    continue;
+                }
                 draft.conditions.push(line.to_owned());
                 continue;
             }
@@ -14457,5 +14467,60 @@ policy cta_is_red
         .unwrap();
         assert!(matches!(Store::open(&root), Err(StoreError::Parse(_))));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// `claim_unterminated_guard_quote_refused`: a `forall` or `where` line
+    /// with an odd number of double quotes is an error on that line.
+    #[test]
+    fn claim_unterminated_guard_quote_refused_holds_for_forall_and_where_lines() {
+        // The body starts at line 13: `forall`, then `where`.
+        let spec = |forall: &str, guard: &str| {
+            format!(
+                "module shop\n\nperson omar {{\n  email = \"omar@example.com\"\n}}\n\
+                 priority P1 = 1\nsource note = markdown(\"note.md\") lines 1..2\n\
+                 requirement r\n  owner omar\n  priority P1\n  source note\n{{\n  \
+                 {forall}\n  {guard}\n  must x.y == 1\n}}\n"
+            )
+        };
+        let (forall, guard) = ("forall x : m.Item", "where x.k == a");
+        let errors = |forall: &str, guard: &str| -> Vec<(usize, String)> {
+            parse_reqspec(&spec(forall, guard))
+                .expect_err("the spec must not parse")
+                .into_iter()
+                .map(|d| (d.line, d.message))
+                .collect()
+        };
+        for odd in [
+            r#"where x.k == "a b"#,
+            r#"where x.k == a""#,
+            r#"where x.k == "a" and x.n == "b"#,
+        ] {
+            assert_eq!(
+                errors(forall, odd),
+                one_error(14, "unterminated double quote in a `where` line"),
+                "{odd}"
+            );
+        }
+        assert_eq!(
+            errors(r#"forall x : "m.Item"#, guard),
+            one_error(13, "unterminated double quote in a `forall` line")
+        );
+        // An odd quote on each line is two errors, not one closed text.
+        assert_eq!(errors(r#"forall x : "m"#, r#"where x.k == a""#).len(), 2);
+
+        // An even number of quotes, or none, is accepted and kept as written.
+        for (forall, guard) in [
+            (forall, guard),
+            (forall, r#"where x.k == "a b" and x.n == "c""#),
+            (forall, r#"where x.k == "a\""#),
+            (forall, "where x.k == a && where x.j == 1"),
+            (r#"forall x : "m.Item""#, guard),
+        ] {
+            let doc = parse_reqspec(&spec(forall, guard)).expect("the spec parses");
+            assert_eq!(
+                doc.claims[0].assertions[0].condition,
+                Some(format!("{forall} && {guard}"))
+            );
+        }
     }
 }

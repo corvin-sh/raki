@@ -189,6 +189,13 @@ whose `forall` types differ are never called disjoint by their guards; they
 are not compared on `v.attr` for another reason, the attribute is not the
 same (next section).
 
+A double-quoted value is one value, the text between the quotes as written:
+spaces are kept (`"a  b"` with two spaces is not `"a b"`), and `and`, `or`,
+`&&` and `==` inside the quotes are plain text. It is compared by that text,
+so a quoted value equals its bare spelling, `"a b"` and `"a c"` are disjoint,
+and `where c.n == "p and c.k == q"` has no test of `c.k`. There are no escapes
+(see [reqspec.md](reqspec.md#quoted-values-in-a-where-guard)).
+
 | Left guard | Right guard | Compared |
 |---|---|---|
 | `where c.mode == a` | `where c.mode == b` | no: disjoint |
@@ -328,6 +335,12 @@ not read: `must retention.mode == api.Mode.keep` and
 `must retention.mode == other.Mode.drop` are in the same profile and
 conflict. Two assertions on a `requires` property are compared whatever their
 profiles are.
+
+The condition is searched as written, and double quotes mean nothing to the
+search: a prefix inside a quoted guard value chooses the same profile as in
+the bare value, wherever it stands. So `where x.n == "api.z"` and
+`where x.n == api.z` are both in the `api.` profile, and neither is compared
+with a block that names no prefix.
 
 ### One Contradiction, One Conflict
 

@@ -128,6 +128,31 @@ conflict names each side by its claim and its owner. The contract test
 [`claim_contract_conflict_sides_pair_claim_with_owner_holds_for_a_claim_name_declared_twice`](../crates/hueraki-cli/tests/contract.rs)
 relies on it.
 
+### Quoted values in a `where` guard
+
+A value in a `where` guard may stand in double quotes. It is then the text
+between the quotes as written: it may contain spaces, and the words `and`,
+`or`, `&&` and `==` inside it are plain text, never guard syntax.
+
+```text
+where c.title == "terms and conditions" and c.mode == fast
+```
+
+There are no escapes: a quoted value cannot contain `"`, and a backslash is an
+ordinary character. How the solver compares quoted values is in
+[solver.md](solver.md#guards).
+
+A quote ends on the line it starts on. A `where` or `forall` line with an odd
+number of `"` characters is a parse error on that line:
+
+```text
+unterminated double quote in a `where` line
+unterminated double quote in a `forall` line
+```
+
+`raki check` prints it as `line N: <message>` on stderr and exits 1 with status
+`parse_error`; `raki conflicts` reports the same error and no solver result.
+
 ### The `hash` clause of a markdown source
 
 A `markdown(...)` source may end with `hash "<digest>"`, after the `lines`
