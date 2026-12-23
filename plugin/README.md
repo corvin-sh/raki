@@ -15,12 +15,19 @@ command `raki` with the arguments `["mcp"]`:
 
 Claude Code loads `.mcp.json` from the plugin root with the plugin, so the
 server starts when the plugin is enabled. `raki` must be on `PATH`
-(`make install`). Its ten tools (`check`, `conflicts`, `rank`,
-`backlog`, `inbox`, `lineage`, `propose`, `approve`, `apply`, `show`) are
-described in `docs/adr/0016-raki-mcp-stdio-server.md` and
-`docs/adr/0033-mcp-show-tool-and-strict-names.md`. `show` reads claims with
+(`make install`). Its twelve tools (`check`, `conflicts`, `rank`, `backlog`,
+`inbox`, `lineage`, `propose`, `approve`, `apply`, `show`, `invariant_add`, `lineage_attach`) are
+described in `docs/adr/0016-raki-mcp-stdio-server.md`,
+`docs/adr/0033-mcp-show-tool-and-strict-names.md` and
+`docs/adr/0034-mcp-link-tools-and-coverage.md`. `show` reads claims with
 their text and the names a spec uses; `propose` with `strict_names` only checks
-a candidate against those names and stores nothing. Each result carries the JSON
+a candidate against those names and stores nothing. `invariant_add` (arguments
+`id`, `claim`, `title`, `spec`, `store`, `expect_hash`, `idempotency_key`) adds
+an invariant for a claim, and `lineage_attach` (`invariant`, `file`, `by`,
+`lines` or `symbol`, `kind` `impl` or `test`, `store`, `expect_hash`,
+`idempotency_key`) links code and tests to it. `check` with `coverage` true
+(and `strict`, `require_test`, `claim`, `store`) says whether a claim is
+covered by code and by a test. Each result carries the JSON
 envelope and a `next` array; a command that fails is a tool error. The gates
 live in raki: `apply` writes only an approved proposal, `approve` refuses
 open conflicts.

@@ -38,12 +38,12 @@ Extracted from the dispatch `match` of `fn run` at `crates/hueraki-cli/src/main.
 | `conflicts REQSPEC-PATH [--format json\|text] [--explain] [--overlay-spec FILE]` | Do any claims contradict each other? Report all solver conflicts (L57): exit 0 for none, exit 1 for at least one conflict or when the solver could not decide (status `unknown`; the text is then `solver could not decide: N unsupported rule(s); run 'raki conflicts --explain'`, never `no conflicts`). `--explain`, in any position, adds to the text output the `status=`, `unsat_core=` and `diagnostic=` lines: the solver status (`Sat`, `Unsat` or `Unknown`), the conflicting rules (the unsat core, not guaranteed minimal) and each rule the solver could not model; it changes neither the exit code nor the JSON output, which always has these in `summary`. With an overlay spec (`--overlay-spec FILE`, else `$RAKI_OVERLAY_SPEC`) the claims of both files are solved as one spec; see [Two spec files](#two-spec-files---overlay-spec) |
 | `propose REQSPEC-PATH --claims FILE\|- [--max-priority LABEL] [--overlay-spec FILE] [--into public\|overlay] [--strict-names] [--format json\|text]` | Try before write (with an overlay spec, see [`propose` with an overlay spec](#propose-with-an-overlay-spec)): evaluate a candidate candidate (`-` = stdin) against the spec without writing anything; report candidate parse errors, introduced conflicts and their precedence outcome, and every candidate claim whose priority ranks above the cap; exit 0 clean, 1 parse error, introduced conflict or claim above the cap, 3 (`unknown`) when the spec without the candidate has solver status `Unknown` and the candidate could not be judged, 1 (`name_warnings`) with `--strict-names` when a candidate name reaches no claim of the spec (without the flag such a name is a stderr warning, see [Name check](#name-check-of-propose)), 2 (`refused`) when the candidate contains words held in the overlay, see [The quote overlay](#the-quote-overlay); `propose REQSPEC-PATH --cite-successors [--record]` offers the citation edits of `superseded-only` claims instead, see [Supersession](#supersession-supersedes) |
 | `propose REQSPEC-PATH --claims FILE\|- --record [--max-priority LABEL] [--overlay-spec FILE] [--into public\|overlay] [--store DIR] [--idempotency-key KEY] [--format json\|text]`, `approve --proposal PROPOSAL-ID --by WHO [--resolve CONFLICT-ID=CLAIM-ID]... [--allow-priority LABEL] [--store DIR] [--format json\|text]`, `apply --proposal PROPOSAL-ID (--token TOKEN \| --token-stdin) [--expect-hash V] [--store DIR] [--format json\|text]` | a spec write that goes through raki: store the checked candidate as a pending proposal, record who approved it (refused while an introduced conflict is open) and write the spec, only for an approved proposal with its single-use token and only while the spec has the version that was checked; `--token-stdin` reads the token from stdin so it is not in the process arguments; every JSON response names the allowed next commands in `next`; see [Proposals](#proposals) |
-| `mcp` | MCP server over stdio: JSON-RPC 2.0, one message per line; ten stateless tools over the spec commands and the proposal flow, write tools with an `idempotency_key`; see [MCP server](#mcp-server) |
+| `mcp` | MCP server over stdio: JSON-RPC 2.0, one message per line; twelve stateless tools over the spec commands and the proposal flow, write tools with an `idempotency_key`; see [MCP server](#mcp-server) |
 | `lineage REQSPEC-PATH NODE-ID [--format json\|text]` | Graph-lineage query for the claim graph (L714-L754) |
 | `lineage REQSPEC-PATH claim:CLAIM-ID [--store DIR] [--format json\|text]` | Same query for a claim node, plus the invariants and code spans linked to that claim with `--claim`, read from the spec store at `--store DIR` (default `./.hueraki/store`); see [Claim link](#claim-link) |
 | `lineage --invariant STORE-ID` | Forward query: invariant id → enforcing code spans (L714-L754) |
 | `lineage --file FILE-PATH` | Reverse query: file path → invariants depending on it (L714-L754) |
-| `lineage attach --invariant STORE-ID --file FILE-PATH (--lines A-B [--symbol SYM] [--replace] \| --symbol SYM) --by EMAIL [--evidence TEXT] [--span-kind test\|impl] [--date YYYY-MM-DD] [--store DIR] [--claim CLAIM-ID [--spec REQSPEC-PATH]] [--title TEXT] [--expect-hash V]` | attach a code span to a tracked invariant (L714-L754) and move a `proposed` or `deferred` invariant to `implemented` (a `deferred` one loses its `defer-trigger` and `defer-by` lines, [ADR-0007](../adr/0007-invariant-defer-and-attach-from-deferred.md)); an `invalid` invariant or an unknown id exits 1; without `--lines` the span is anchored on the definition of `SYM` and stays fresh when lines above it change, see [Symbol-anchored spans](#symbol-anchored-spans); `--replace` (with `--lines`) stores the span in place of the one line-range span the invariant has in the file, appends when it has none and exits 1 when it has two or more, see [Moving a span](#moving-a-span-attach---replace); an attach with a new range without `--replace` appends, see [Multi-span invariants](#multi-span-invariants); `--title` replaces the title of a `deferred` invariant as it becomes `implemented` and exits 1 on any other status, see [Planned work](#planned-work-invariant-defer); `--title` is at most 120 characters, see [Title limit](#title-limit); `--claim` records the claim the span implements, see [Claim link](#claim-link); `--date` defaults to the current UTC calendar date, see [Dates are UTC](#dates-are-utc) |
+| `lineage attach --invariant STORE-ID --file FILE-PATH (--lines A-B [--symbol SYM] [--replace] \| --symbol SYM) --by EMAIL [--evidence TEXT] [--span-kind test\|impl] [--date YYYY-MM-DD] [--store DIR] [--claim CLAIM-ID [--spec REQSPEC-PATH]] [--title TEXT] [--expect-hash V] [--idempotency-key KEY]` | attach a code span to a tracked invariant (L714-L754) and move a `proposed` or `deferred` invariant to `implemented` (a `deferred` one loses its `defer-trigger` and `defer-by` lines, [ADR-0007](../adr/0007-invariant-defer-and-attach-from-deferred.md)); an `invalid` invariant or an unknown id exits 1 (for an unknown id, add the invariant with `invariant add` first, or with `invariant promote` when it comes from a port candidate); with `--idempotency-key` a retry of the same call writes nothing, see [Keys of `invariant add` and `lineage attach`](#keys-of-invariant-add-and-lineage-attach); without `--lines` the span is anchored on the definition of `SYM` and stays fresh when lines above it change, see [Symbol-anchored spans](#symbol-anchored-spans); `--replace` (with `--lines`) stores the span in place of the one line-range span the invariant has in the file, appends when it has none and exits 1 when it has two or more, see [Moving a span](#moving-a-span-attach---replace); an attach with a new range without `--replace` appends, see [Multi-span invariants](#multi-span-invariants); `--title` replaces the title of a `deferred` invariant as it becomes `implemented` and exits 1 on any other status, see [Planned work](#planned-work-invariant-defer); `--title` is at most 120 characters, see [Title limit](#title-limit); `--claim` records the claim the span implements, see [Claim link](#claim-link); `--date` defaults to the current UTC calendar date, see [Dates are UTC](#dates-are-utc) |
 | `lineage attach --remove --invariant STORE-ID --file FILE-PATH (--lines A-B [--symbol SYM] \| --symbol SYM) [--store DIR] [--expect-hash V]` | remove a lineage span (L714-L754); removing the last span of an `implemented` invariant demotes it to `proposed`; `--symbol` is optional when file and lines pick one span of the invariant; without `--lines`, `--symbol` removes the symbol-anchored span; `--symbol` with no value exits 2; see [`raki lineage attach --remove`](#raki-lineage-attach---remove) |
 | `drift --upstream UPSTREAM-PATH --target TARGET-PATH [--store DIR] [--format json\|table]` | drift report; exit 0 = no drift, 1 = drift present (L755-L761); exit 2 when `--upstream` is not the directory the last `raki port` recorded for the target ([ADR-0006](../adr/0006-invariants-for-new-code.md), see `docs/drift-format.md`) |
 | `drift --from PREVIOUS-PATH --to CURRENT-PATH [--source-root DIR] [--require-pinned] [--format json\|text]` | Two spec files: the baseline-comparison drift detector (L762-L775); also reads the cited lines of every pinned markdown source of `CURRENT-PATH`, see [Pinned sources](#pinned-sources). The kind of the two files is read from their content, see [The four forms of `raki drift`](#the-four-forms-of-raki-drift) |
@@ -1875,6 +1875,14 @@ the four commands that write it, of the store after the command.
 | `lineage --file PATH` | `lineage-file` | `file` (path), `store` (path), `matches` (number), `store_hash` | span, as for `lineage --invariant` |
 | `lineage attach` | `lineage-attach` | `invariant`, `file` (strings), `line_start`, `line_end` (numbers), `anchor` (`lines` or `symbol`), `symbol` (string or null), `kind` (`test` or `impl`), `action` (`appended`, `refreshed` or `replaced`), `replaced` (`{"line_start", "line_end"}` of the span `--replace` removed, or null), `status_change` (`{"from", "to"}` or null), `store` (path), `store_hash` | `[]` |
 | `lineage attach --remove` | `lineage-detach` | `invariant`, `file` (strings), `line_start`, `line_end` (numbers; null for a symbol-anchored span), `anchor` (`lines` or `symbol`), `symbol` (string or null: the stored symbol of the removed span), `status_change` (`{"from", "to"}` or null), `store` (path), `store_hash` | `[]` |
+| `invariant add` | `invariant-add` | `invariant` (id), `invariant_status` (`proposed`), `claim` (id), `store` (path), `store_hash` | `[]` |
+
+`invariant add` is a ninth command with `--format json|text`
+([ADR-0034](../adr/0034-mcp-link-tools-and-coverage.md)). Its statuses are
+those of the table above; `busy` and `hash_mismatch` occur in it too. With
+`--idempotency-key`, `invariant add` and `lineage attach` have one more
+status, `not_permitted` (exit 2): the key is recorded for another call. See
+[Keys of `invariant add` and `lineage attach`](#keys-of-invariant-add-and-lineage-attach).
 
 The walkthrough of [Claim link](#claim-link) with `--format json`. The
 `# stdout:` lines are parts of the one JSON line each command prints.
@@ -1916,8 +1924,8 @@ raki check --coverage --format json   # exit 0
 
 raki lineage attach --invariant REQ-INV-404 --file src/lib.rs \
   --lines 1-2 --by dev@example.com --format json   # exit 1
-# stdout: {"schema":"raki.spec-report.v1","command":"lineage-attach","status":"not_found","summary":{},"items":[],"diagnostics":[{"kind":"not_found","file":null,"line":null,"severity":"error","message":"raki lineage attach: unknown invariant `REQ-INV-404`; run `raki invariant promote` first"}]}
-# stderr: raki lineage attach: unknown invariant `REQ-INV-404`; run `raki invariant promote` first
+# stdout: {"schema":"raki.spec-report.v1","command":"lineage-attach","status":"not_found","summary":{},"items":[],"diagnostics":[{"kind":"not_found","file":null,"line":null,"severity":"error","message":"raki lineage attach: unknown invariant `REQ-INV-404`; add it with `raki invariant add` first (or with `raki invariant promote` for a port candidate)"}]}
+# stderr: raki lineage attach: unknown invariant `REQ-INV-404`; add it with `raki invariant add` first (or with `raki invariant promote` for a port candidate)
 raki invariant list --store no-such-dir --format json   # exit 2
 # stdout: {"schema":"raki.spec-report.v1","command":"invariants-list","status":"missing_input","summary":{},"items":[],"diagnostics":[{"kind":"not_found","file":null,"line":null,"severity":"error","message":"raki invariant list: --store no-such-dir: not a directory"}]}
 raki lineage attach --remove --invariant REQ-INV-001 --file src/lib.rs \
@@ -1993,14 +2001,14 @@ the envelope `summary`. Text output carries none.
 | `check`, `conflicts`, `propose`, `inbox`, `lineage REQSPEC-PATH NODE-ID`, `rank`, `show` | `summary.spec_hash` |
 | `drift --from A --to B` (two spec files) | `summary.previous_spec_hash` and `summary.spec_hash` (the current file) |
 | `invariant list`, `lineage --invariant`, `lineage --file` | `summary.store_hash` |
-| `port`, `invariant promote`, `lineage attach`, `lineage attach --remove` (status `ok`) | `summary.store_hash`: the store after the command |
+| `port`, `invariant promote`, `invariant add`, `lineage attach`, `lineage attach --remove` (status `ok`) | `summary.store_hash`: the store after the command |
 | `invariant list --candidates` | none (it reads port drafts) |
 | `supersede --format json` | `version`: the version of the plan |
 | `check --coverage`, `drift --upstream`, `ingest`, `backlog`, `drift --from A --to B [--gate]` over two ingest outputs, `inbox --root` | none |
 
 An envelope with an error status has an empty `summary` and no version.
 `lineage REQSPEC-PATH NODE-ID --store DIR` prints `spec_hash` only.
-`invariant add|defer|remove|rename` have no JSON output; read the version
+`invariant defer|remove|rename` have no JSON output (and `invariant add` prints text without `--format json`); read the version
 after them with `invariant list --format json`. `invariant rename` rejects an empty `--to` before it opens the store.
 
 ### `--expect-hash V`
@@ -2461,7 +2469,8 @@ raki check spec.reqspec   # exit 0
 
 `raki mcp` serves the Model Context Protocol over the standard streams
 . A host starts it as a child process and reaches the
-spec commands and the proposal flow as ten tools.
+spec commands, the proposal flow and the two commands that link code to a
+claim as twelve tools.
 
 ```
 raki mcp
@@ -2506,13 +2515,13 @@ the repository whose `.hueraki/store` and spec paths the calls name.
 | -32700 | the line is not JSON the reader accepts | `null` |
 | -32600 | not a request object: an array, `jsonrpc` not `"2.0"`, `method` not a string, `id` neither a string nor an integer | `null` |
 | -32601 | unknown method | the request's |
-| -32602 | `tools/call` with an unknown tool, or arguments that do not fit the `inputSchema`, or a `lineage` call whose `spec` is `attach`; no command runs | the request's |
+| -32602 | `tools/call` with an unknown tool, or arguments that do not fit the `inputSchema`, or a `lineage` call whose `spec` is `attach`, or a `check` call with a coverage argument and without `coverage` true, or a `lineage_attach` call with neither `lines` nor `symbol`; no command runs | the request's |
 
 ### Tools
 
 | Tool | Command | Arguments (`*` required) | Write |
 |---|---|---|---|
-| `check` | `check SPEC` | `spec`* | no |
+| `check` | `check SPEC`; with `coverage` `check --coverage --spec SPEC [--claim ID] [--strict] [--require-test] [--store DIR]` | `spec`*, `coverage`, `strict`, `require_test` (booleans), `claim`, `store` | no |
 | `conflicts` | `conflicts SPEC` | `spec`* | no |
 | `rank` | `rank SPEC` | `spec`* | no |
 | `backlog` | `backlog --root ROOT [--severity S]` | `root`*, `severity` | no |
@@ -2522,12 +2531,15 @@ the repository whose `.hueraki/store` and spec paths the calls name.
 | `approve` | `approve --proposal P --by WHO [--resolve C=CLAIM]...` | `proposal`*, `by`*, `resolve` (array), `store`, `idempotency_key`* | yes |
 | `apply` | `apply --proposal P --token-stdin` (the token on stdin) | `proposal`*, `token`*, `expect_hash`, `store`, `idempotency_key`* | yes |
 | `show` | `show SPEC --limit N [--claim ID] [--subject NAME] [--after N] [--names]` | `spec`*, `claim`, `subject`, `names` (boolean), `limit` (integer, 1 to 200, default 50), `after` (integer) | no |
+| `invariant_add` | `invariant add --id ID --claim CLAIM --title TEXT --spec SPEC [--store DIR] [--expect-hash V]` | `id`*, `claim`*, `title`*, `spec`*, `store`, `expect_hash`, `idempotency_key`* | yes |
+| `lineage_attach` | `lineage attach --invariant ID --file PATH [--lines A-B] [--symbol NAME] [--span-kind KIND] --by EMAIL [--store DIR] [--expect-hash V]` | `invariant`*, `file`*, `by`*, `lines`, `symbol`, `kind` (`impl` or `test`), `store`, `expect_hash`, `idempotency_key`* | yes |
 
 Every `inputSchema` is an object schema with `additionalProperties: false`;
-every argument is a string, except `resolve` (an array of strings), `names` and
-`strict_names` (booleans, `false` is the same as no argument) and `limit` and
-`after` (integers in plain digits). A value of another type or out of range is
-a -32602.
+every argument is a string, except `resolve` (an array of strings), `names`,
+`strict_names`, `coverage`, `strict` and `require_test` (booleans, `false` is
+the same as no argument) and `limit` and `after` (integers in plain digits).
+`kind` of `lineage_attach` is one of the strings `impl` and `test`. A value of
+another type or out of range is a -32602.
 Beyond the schema, a string argument (and an array item) must not be empty,
 hold a NUL character or begin with `-`; `fragment` and `text` are exempt: they are text for the
 standard input of the command. `store` defaults to `.hueraki/store` of the working directory of the server.
@@ -2551,6 +2563,58 @@ A call returns at most `limit` items, 50 without the argument. When
 `summary.next_after`; when it is `false` nothing is left. An unknown `claim`
 is a tool error with status `missing_input` that names the id. The names are
 those of the one spec file, also when the server has `$RAKI_OVERLAY_SPEC`.
+
+#### `check` with `coverage`
+
+With `"coverage": true` the tool runs the coverage form of `raki check`
+(see [Span kind and `--require-test`](#span-kind-and---require-test)) over
+the claims of `spec` and the store: `claim` selects one claim, `strict` also
+fails a span whose code changed since it was attached, `require_test` also
+fails a claim without a span of kind `test`, and `store` names the store.
+Each of the four needs `coverage` true; without it the call is a -32602.
+Without `coverage` the tool runs `raki check SPEC` as before.
+
+The coverage form prints an object of its own, without a `status`:
+`result` holds it unchanged, and `status` is `ok` for exit 0 and `findings`
+for exit 1. A claim that is not covered is a finding, so `isError` is
+false. An unknown `claim` is a tool error with status `missing_input`, and
+a store without any invariant is one with status `refused`.
+
+#### `invariant_add` and `lineage_attach`: link code and tests to a claim
+
+`invariant_add` adds an invariant with the status `proposed` for a claim
+the spec declares; `lineage_attach` then links a span of a file to that
+invariant, which becomes `implemented`
+([ADR-0034](../adr/0034-mcp-link-tools-and-coverage.md)). `kind` says
+whether the span is code (`impl`, the default) or a test (`test`). A span is
+named by `lines` (`A-B`) or by `symbol` alone, which anchors it on the one
+definition of that symbol in the file, see
+[Symbol-anchored spans](#symbol-anchored-spans); a call with neither is a
+-32602. `file` is read from the working directory of the server.
+
+Both tools write the store under `store.lock`, accept `expect_hash` (the
+`summary.store_hash` of the last result) and require `idempotency_key`:
+see [Keys of `invariant add` and `lineage attach`](#keys-of-invariant-add-and-lineage-attach).
+The result holds the envelope of the command: `summary.invariant` and
+`summary.claim` for `invariant_add`; `summary.kind`, `summary.anchor`
+(`lines` or `symbol`), `summary.line_start` and `summary.line_end` for
+`lineage_attach`.
+
+These two commands either write or refuse, so for these two tools
+`isError` is true for every exit code other than 0, exit 1 included: a
+claim the spec does not declare (`invalid_input`), an id that is in the
+store (`refused`), an invariant that is not in the store or a symbol
+without exactly one definition (`not_found`). Nothing is written then.
+
+The tools have no argument for `--seam`, `--kind`, `--replace`, `--title`,
+`--evidence`, `--date` or the claim link of a span, and no tool removes a
+span or runs `invariant defer`, `remove`, `rename` or `promote`: use the
+command line for those.
+
+The path of an agent from a claim to its coverage, all through tools:
+`show` (read), `propose`, `approve`, `apply` (a new claim), `invariant_add`,
+`lineage_attach` with `kind` `impl`, `lineage_attach` with `kind` `test`,
+then `check` with `coverage`, `strict`, `require_test` and the claim.
 
 #### `propose` with `strict_names`
 
@@ -2585,12 +2649,16 @@ ended with an exit code other than 0 and 1: a usage error, a missing or
 malformed input, a held lock (`busy`), a hash mismatch, a refused
 `approve` or `apply`, an unknown proposal, a reused key. Exit 1 is a
 finding (conflicts, a `conflicts` run the solver could not decide): `isError` is false and `status` is what the command
-reported, never `ok`.
+reported, never `ok`. The exception is the two tools that write the store,
+`invariant_add` and `lineage_attach`: their exit 1 is a refused write, and
+`isError` is true.
 
 ### Idempotency keys
 
-`propose --record`, `approve` and `apply` accept `--idempotency-key KEY`;
-the three write tools require
+`propose --record`, `approve` and `apply` accept `--idempotency-key KEY`,
+and so do `invariant add` and `lineage attach`
+(see [Keys of `invariant add` and `lineage attach`](#keys-of-invariant-add-and-lineage-attach));
+the five write tools require
 `idempotency_key`. Without the flag a command behaves as before.
 
 - A key is 8 to 128 ASCII letters, digits, `-` or `_`, the first a letter or
@@ -4179,4 +4247,89 @@ raki show docs/examples/checkout.reqspec --names --limit 3 --format json   # exi
 
 ```json
 {"schema":"raki.spec-report.v1","command":"show","status":"ok","summary":{"names":3,"matched":14,"truncated":true,"next_after":3,"spec_hash":"8212e4133fea8c36"},"items":[{"kind":"subject","name":"api.POST(\"/checkout\")"},{"kind":"subject","name":"checkout.primary_cta"},{"kind":"subject","name":"conflict.lifecycle"}],"diagnostics":[]}
+```
+
+## Keys of `invariant add` and `lineage attach`
+
+[ADR-0034](../adr/0034-mcp-link-tools-and-coverage.md). The two commands
+that link code to a claim have the flags a caller needs to send a write
+again without writing twice.
+
+| Command | Flag | Meaning |
+|---|---|---|
+| `invariant add` | `--format json\|text` | `json` prints one `raki.spec-report.v1` envelope with the command `invariant-add`; `text` is the default and prints what the command printed before. |
+| `invariant add`, `lineage attach` | `--idempotency-key KEY` | A key of 8 to 128 ASCII letters, digits, `-` or `_`, the first a letter or a digit; any other value is a usage error (exit 2). Optional: without it each command behaves as before. `lineage attach --remove` does not accept it. |
+| `invariant add`, `lineage attach` | `--expect-hash V` | As before: the write is made only when the store has the version `V`, see [`--expect-hash V`](#--expect-hash-v). |
+
+- A call with a key that saved the store records the key: the file
+  `idempotency/<SHA-256 of the key>.key` of the store directory, schema
+  `raki.idempotency.v1`, written after `store.txt` is saved and while
+  `store.lock` is still held. It holds the command (`invariant-add` or
+  `lineage-attach`), a digest of the arguments, the invariant id as
+  `handle` and the JSON envelope of the call.
+- A refusal, a usage error and a failed call record nothing: the same key
+  can be sent again, and the call runs again.
+- The same command with the same key and the same arguments is a replay:
+  no invariant, no span and no file is written, and the exit code is 0. In
+  JSON mode the first envelope is printed again with `"replayed":true` as
+  its last key; in text mode the lines are
+  `replayed=true status=ok handle=INV-ID` and `next=`.
+- The key is looked up after the lock is taken and before `--expect-hash`
+  is compared and before the spec or the file of the span is read. A retry
+  that carries the `--expect-hash` of the first call is therefore a replay
+  and not a `hash_mismatch`, and a retried `invariant add` is not refused
+  as an id that exists.
+- The same key with another command or other arguments is refused: status
+  `not_permitted`, exit 2, nothing written. `--expect-hash` and its value
+  are arguments of the call; `--format` and the key are not.
+- When the store was saved and the key record cannot be written, the
+  command exits 2 (`io_error`) and says that the store was written. The
+  same call is then no replay: `invariant add` is refused because the id
+  exists, and `lineage attach` refreshes the same span in place.
+
+<!-- doc-test: fresh-dir -->
+```sh
+mkdir -p src
+cat > spec.reqspec <<'EOF'
+module shop
+person alice {
+  email = "alice@example.com"
+}
+priority P0 = 0
+source note = markdown("docs/checkout.md") lines 3..4
+requirement red_cta
+  owner alice
+  priority P0
+  source note
+{
+  subject checkout.cta
+  must design_ui.color == red
+}
+EOF
+cat > src/cta.rs <<'EOF'
+pub fn cta_color() -> &'static str {
+    "red"
+}
+EOF
+
+raki invariant add --id INV-CTA --claim claim_red_cta --title "The CTA is red" \
+  --spec spec.reqspec --idempotency-key add-cta-0001 --format json   # exit 0
+# stdout: {"schema":"raki.spec-report.v1","command":"invariant-add","status":"ok","summary":{"invariant":"INV-CTA","invariant_status":"proposed","claim":"claim_red_cta","store":".hueraki/store","store_hash":"
+raki invariant add --id INV-CTA --claim claim_red_cta --title "The CTA is red" \
+  --spec spec.reqspec --idempotency-key add-cta-0001 --format json   # exit 0
+# stdout: "items":[],"diagnostics":[],"replayed":true}
+raki invariant add --id INV-CTA --claim claim_red_cta --title "The CTA is red" \
+  --spec spec.reqspec   # exit 2
+# stderr: raki invariant add: invariant `INV-CTA` already exists in .hueraki/store; nothing was written
+raki lineage attach --invariant INV-CTA --file src/cta.rs --symbol cta_color \
+  --span-kind impl --by alice@example.com --idempotency-key attach-cta-0001   # exit 0
+# stdout: raki lineage attach: INV-CTA: proposed → implemented
+raki lineage attach --invariant INV-CTA --file src/cta.rs --symbol cta_color \
+  --span-kind impl --by alice@example.com --idempotency-key attach-cta-0001   # exit 0
+# stdout: replayed=true status=ok handle=INV-CTA
+raki lineage attach --invariant INV-CTA --file src/cta.rs --lines 1-3 \
+  --by alice@example.com --idempotency-key attach-cta-0001   # exit 2
+# stderr: nothing was written, use a new key
+raki check --coverage --strict --spec spec.reqspec --claim claim_red_cta --require-test   # exit 1
+# stderr: coverage: claim claim_red_cta has no test span (invariants: INV-CTA)
 ```

@@ -699,7 +699,7 @@ fn the_four_methods_are_answered_and_initialize_names_each_of_the_four_versions(
     );
     let listed = Json::parse(&lines[1]);
     assert_eq!(listed.get("result").keys(), ["tools"]);
-    assert_eq!(listed.get("result").get("tools").arr().len(), 10);
+    assert_eq!(listed.get("result").get("tools").arr().len(), 12);
     let checked = ToolResult::of(&lines[2]);
     assert_eq!(checked.status(), "ok");
     assert!(!checked.is_error);
@@ -759,7 +759,8 @@ fn an_answer_is_the_same_with_and_without_initialize() {
 // ADR-0016 section 4: the tool table
 // ---------------------------------------------------------------------------
 
-/// The ten tools with the command each one runs (ADR-0016 section 4, ADR-0033)
+/// The twelve tools with the command each one runs (ADR-0016 section 4,
+/// ADR-0033, ADR-0034)
 /// and arguments that fit the schema and make that command fail.
 fn tools_and_commands() -> Vec<(&'static str, &'static str, String)> {
     let key = "\"idempotency_key\":\"names-key-0001\"";
@@ -799,12 +800,24 @@ fn tools_and_commands() -> Vec<(&'static str, &'static str, String)> {
             format!("{{\"proposal\":\"{UNKNOWN_PROPOSAL}\",\"token\":\"appr-0\",{key}}}"),
         ),
         ("show", "show", format!("{{{spec}}}")),
+        (
+            "invariant_add",
+            "invariant add",
+            format!("{{\"id\":\"INV-1\",\"claim\":\"claim_a\",\"title\":\"t\",{spec},{key}}}"),
+        ),
+        (
+            "lineage_attach",
+            "lineage attach",
+            format!(
+                "{{\"invariant\":\"INV-404\",\"file\":\"src/lib.rs\",\"by\":\"{BY}\",\"lines\":\"1-2\",{key}}}"
+            ),
+        ),
     ]
 }
 
 /// `tools/list` gives each tool exactly the keys `name`, `description` and
 /// `inputSchema`, and an `inputSchema` exactly the keys `type`,
-/// `properties`, `required` and `additionalProperties`. There are ten
+/// `properties`, `required` and `additionalProperties`. There are twelve
 /// tools. A name is the name of the command the tool runs with `-` and the
 /// space written as `_`, and has no prefix: the command of each tool is the
 /// one that writes `raki <command>:` to the standard error of the server
@@ -819,8 +832,8 @@ fn each_tool_has_three_keys_and_the_name_of_its_command() {
     );
     let listed = Json::parse(&lines[0]);
     let tools = listed.get("result").get("tools").arr();
-    assert_eq!(tools.len(), 10);
-    assert_eq!(table.len(), 10);
+    assert_eq!(tools.len(), 12);
+    assert_eq!(table.len(), 12);
     for (tool, (name, command, _)) in tools.iter().zip(&table) {
         assert_eq!(tool.keys(), ["name", "description", "inputSchema"]);
         assert_eq!(tool.get("name").str(), *name);

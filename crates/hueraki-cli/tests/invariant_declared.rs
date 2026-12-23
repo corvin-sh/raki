@@ -286,9 +286,11 @@ fn candidate_provenance_is_written_by_promote_and_by_no_other_create_path() {
     assert_eq!(store.matches("type: invariant\n").count(), 3, "{store}");
 }
 
-/// ADR-0012 section 4: `invariant add`, `defer`, `remove` and `rename` have
-/// no JSON output and print no version. `--format` is an unknown flag of
-/// each (exit 2, empty stdout, nothing written); what each prints is one
+/// ADR-0012 section 4: `invariant defer`, `remove` and `rename` have no
+/// JSON output and print no version. `--format` is an unknown flag of each
+/// (exit 2, empty stdout, nothing written). `invariant add` accepts
+/// `--format` since ADR-0034 section 2 (`tests/mcp_link.rs`), so that part
+/// is not run for it. What each of the four prints without the flag is one
 /// line of text without the version of the store it found or left;
 /// `invariants list --format json` gives the version after them.
 #[test]
@@ -343,7 +345,12 @@ fn no_invariant_subcommand_takes_format_or_prints_a_version() {
 
         // `--format json` and `--format text`: a usage error, nothing printed
         // on stdout, nothing written.
-        for format in ["json", "text"] {
+        let formats: &[&str] = if *name == "add" {
+            &[]
+        } else {
+            &["json", "text"]
+        };
+        for format in formats.iter().copied() {
             let mut with_format = args.clone();
             with_format.extend(["--format", format]);
             let r = run_in(&ws, &with_format);

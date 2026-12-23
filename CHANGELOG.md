@@ -4,6 +4,28 @@ All notable changes to this project are recorded here.
 
 ## Unreleased
 
+- Two new MCP tools, the eleventh and twelfth: `invariant_add` (arguments `id`,
+  `claim`, `title`, `spec`, `store`, `expect_hash`, `idempotency_key`) adds an
+  invariant for a claim, and `lineage_attach` (`invariant`, `file`, `by`,
+  `lines` or `symbol`, `kind` `impl` or `test`, `store`, `expect_hash`,
+  `idempotency_key`) links a code or test span to it. A write these tools
+  refuse is a tool error (`isError` true), also when the command exits 1.
+- The MCP tool `check` has the optional arguments `coverage`, `strict`,
+  `require_test` (booleans), `claim` and `store`. With `coverage` true it runs
+  `raki check --coverage --spec SPEC` with those options; a claim that is not
+  covered gives the status `findings`. Without `coverage` it does what it did.
+- `raki invariant add` accepts `--format json|text`: `json` prints one
+  envelope with the command `invariant-add`. Without the flag the output is
+  unchanged.
+- `raki invariant add` and `raki lineage attach` accept `--idempotency-key KEY`.
+  A second call with the same key and arguments writes nothing and prints the
+  first response again (`"replayed":true` in JSON); the same key with other
+  arguments is refused with status `not_permitted`. Without the flag both
+  commands behave as before.
+- For an invariant that is not in the store, `raki lineage attach` now says to
+  add it with `raki invariant add` first, or with `raki invariant promote` for a
+  port candidate. Before, the message and the usage text named only
+  `invariant promote`, which is wrong for new code.
 - New MCP tool `show`, the tenth: an agent can read one claim by id, the claims
   on one subject, or with `names` the subjects, `forall` types and attributes a
   spec uses. A result has at most `limit` items (default 50, at most 200) and
