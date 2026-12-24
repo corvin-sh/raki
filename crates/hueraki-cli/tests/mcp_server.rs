@@ -1660,7 +1660,7 @@ fn tools_list_names_the_twelve_tools_with_closed_schemas() {
         for key in properties.keys() {
             let kind = properties.get(key).get("type").str();
             let expected = match key {
-                "claims" | "resolve" => "array",
+                "claims" | "resolve" | "supersede" => "array",
                 "names" | "strict_names" | "coverage" | "strict" | "require_test" => "boolean",
                 "limit" | "after" => "integer",
                 _ => "string",

@@ -1822,7 +1822,7 @@ fn propose_without_record_stays_read_only() {
     assert_eq!(
         r.stderr,
         "raki propose: unknown argument `--store`\n\
-         usage: raki propose <path> --claims <file|-> [--max-priority <label>] [--strict-names] [--format json|text]\n"
+         usage: raki propose <path> --claims <file|-> [--max-priority <label>] [--supersede <claim-id>]... [--strict-names] [--format json|text]\n"
     );
     // `--record` as the value of `--claims` is a file name.
     let r = ws.raki(&["propose", SPEC, "--claims", "--record"]);

@@ -4,6 +4,13 @@ All notable changes to this project are recorded here.
 
 ## Unreleased
 
+- `raki propose --supersede CLAIM-ID` (repeatable) retires claims of the spec
+  in the same proposal that adds the new ones. The candidate is judged against
+  the spec as it would be after the change, `approve` names each retired claim
+  and its owner, and `apply` sets the status `superseded` in the head of each
+  and changes nothing else in it. A retired claim above the priority cap needs
+  `approve --allow-priority`. The MCP `propose` tool has the argument
+  `supersede`. See ADR-0035.
 - Two lines that ReqSpec accepts but that do not say what they seem to say now
   give a warning with the claim, the line and what to write instead: a `where`
   in a block without `forall`, and `must not` in two words (also `may not`,

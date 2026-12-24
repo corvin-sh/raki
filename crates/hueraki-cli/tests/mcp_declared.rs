@@ -921,7 +921,8 @@ fn the_proposal_tools_have_no_argument_for_the_priority_cap() {
             "fragment",
             "store",
             "idempotency_key",
-            "strict_names"
+            "strict_names",
+            "supersede"
         ]
     );
     assert_eq!(

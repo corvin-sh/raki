@@ -6835,7 +6835,7 @@ fn inbox_owner_view(path: Option<String>, email: Option<String>, format: SpecFor
 
 /// Usage line of `raki propose`, printed on a usage error.
 const PROPOSE_USAGE: &str =
-    "usage: raki propose <path> --claims <file|-> [--max-priority <label>] [--strict-names] [--format json|text]";
+    "usage: raki propose <path> --claims <file|-> [--max-priority <label>] [--supersede <claim-id>]... [--strict-names] [--format json|text]";
 
 /// Report a `raki propose` usage error (stderr line + usage, error envelope in
 /// JSON mode) and exit 2 (`usage_error`).
@@ -6906,27 +6906,32 @@ impl SpecTarget {
     }
 }
 
-/// `--overlay-spec FILE` and `--into public|overlay` of `raki propose`, and
-/// with [`ProposeLayer::resolve`] the overlay spec of the call.
+/// `--overlay-spec FILE`, `--into public|overlay` and `--supersede CLAIM` of
+/// `raki propose`, the flags both of its forms read the same way, and with
+/// [`ProposeLayer::resolve`] the overlay spec of the call.
 #[derive(Debug, Default)]
 struct ProposeLayer {
     /// The overlay spec: `--overlay-spec`, else `$RAKI_OVERLAY_SPEC`.
     overlay_spec: Option<String>,
     into: Option<SpecTarget>,
+    /// The ids of the claims the proposal retires (ADR-0035).
+    supersede: Vec<String>,
     /// The overlay file as a caller read it before taking `store.lock`.
     overlay_read: Option<std::io::Result<String>>,
 }
 
 impl ProposeLayer {
-    /// Take `--overlay-spec FILE` and `--into public|overlay` out of the
-    /// arguments of `raki propose`; every other argument stays, in order.
-    /// The value of another value flag is never read as one of the two.
-    /// `Err` is the message of a usage error: a flag twice, a flag without
-    /// its value, or an `--into` value that is not `public` or `overlay`.
+    /// Take `--overlay-spec FILE`, `--into public|overlay` and every
+    /// `--supersede CLAIM` out of the arguments of `raki propose`; every
+    /// other argument stays, in order. The value of another value flag is
+    /// never read as one of them. `Err` is the message of a usage error: a
+    /// flag twice (for `--supersede` a claim twice), a flag without its
+    /// value, or an `--into` value that is not `public` or `overlay`.
     fn take(args: &[String]) -> Result<(Vec<String>, Self), String> {
         let mut rest = Vec::with_capacity(args.len());
         let mut overlay_spec: Option<String> = None;
         let mut into: Option<SpecTarget> = None;
+        let mut supersede: Vec<String> = Vec::new();
         let mut iter = args.iter();
         while let Some(arg) = iter.next() {
             match arg.as_str() {
@@ -6956,6 +6961,16 @@ impl ProposeLayer {
                         }
                     };
                 }
+                SUPERSEDE_FLAG => match iter.next() {
+                    Some(id) if id.is_empty() || id.starts_with('-') => {
+                        return Err(format!("{SUPERSEDE_FLAG} requires a value (a claim id)"))
+                    }
+                    Some(id) if supersede.contains(id) => {
+                        return Err(format!("{SUPERSEDE_FLAG} names `{id}` more than once"))
+                    }
+                    Some(id) => supersede.push(id.clone()),
+                    None => return Err(format!("{SUPERSEDE_FLAG} requires a value (a claim id)")),
+                },
                 "--claims" | "--format" | "--store" | MAX_PRIORITY_FLAG | IDEMPOTENCY_FLAG => {
                     rest.push(arg.clone());
                     rest.extend(iter.next().cloned());
@@ -6968,6 +6983,7 @@ impl ProposeLayer {
             ProposeLayer {
                 overlay_spec,
                 into,
+                supersede,
                 overlay_read: None,
             },
         ))
@@ -7041,6 +7057,204 @@ type ProposeArgs = (Option<String>, String, Option<String>);
 
 /// `propose --max-priority LABEL` (ADR-0015 §9): the cap of one call.
 const MAX_PRIORITY_FLAG: &str = "--max-priority";
+
+/// `propose --supersede CLAIM` (ADR-0035), repeatable: the proposal retires
+/// that claim of the spec.
+const SUPERSEDE_FLAG: &str = "--supersede";
+
+/// A claim that a proposal retires (ADR-0035), with the alias of its owner.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SupersededClaim {
+    claim: String,
+    owner: String,
+}
+
+impl SupersededClaim {
+    /// The line of the text output of `propose` and `approve`.
+    fn line(&self) -> String {
+        format!(
+            "superseded_claim: claim={} owner={}",
+            self.claim, self.owner
+        )
+    }
+
+    /// The JSON array of `superseded_claims`.
+    fn json_array(claims: &[Self]) -> String {
+        let items: Vec<String> = claims
+            .iter()
+            .map(|retired| {
+                json_object(&[
+                    ("claim", json_string(&retired.claim)),
+                    ("owner", json_string(&retired.owner)),
+                ])
+            })
+            .collect();
+        format!("[{}]", items.join(","))
+    }
+}
+
+/// The edit that gives one claim of `text` the status `superseded`: the byte
+/// range to replace and what to put there. An explicit `status` line of the
+/// head gets the new word; a head without one gets a `status superseded`
+/// line after its last field, with the indentation and the line end of that
+/// field. The lines are read as the parser reads them, trimmed. `Err` holds
+/// how many claims of `text` have the id, when it is not one.
+fn supersede_edit(text: &str, claim: &str) -> Result<(std::ops::Range<usize>, String), usize> {
+    // Where the scan is: outside a block, in a claim head (and whether it is
+    // the head of `claim`), or inside a block.
+    enum At {
+        Top,
+        Head(bool),
+        Block,
+    }
+    let mut edits = Vec::new();
+    let mut found = 0;
+    let mut at = At::Top;
+    let mut offset = 0_usize;
+    for raw in text.split_inclusive('\n') {
+        let start = offset;
+        offset += raw.len();
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        match at {
+            At::Head(_) if line == "{" => at = At::Block,
+            At::Head(ours) => {
+                if ours {
+                    let content = raw.trim_end();
+                    let indent = &raw[..raw.len() - raw.trim_start().len()];
+                    let status = line.strip_prefix("status ").map(str::trim);
+                    let edit = match status {
+                        Some(word) => {
+                            let end = start + content.len();
+                            (end - word.len()..end, "superseded".to_owned())
+                        }
+                        None => {
+                            let line_end = if raw.ends_with("\r\n") { "\r\n" } else { "\n" };
+                            (
+                                offset..offset,
+                                format!("{indent}status superseded{line_end}"),
+                            )
+                        }
+                    };
+                    // A `status` line is the place to edit wherever it
+                    // stands; else it is the end of the last field.
+                    let place: &mut Option<(std::ops::Range<usize>, String)> =
+                        &mut edits[found - 1];
+                    if status.is_some() || place.as_ref().is_none_or(|(range, _)| range.is_empty())
+                    {
+                        *place = Some(edit);
+                    }
+                }
+            }
+            At::Block => {
+                if line == "}" {
+                    at = At::Top;
+                }
+            }
+            At::Top => {
+                if let Some((_, name)) = hueraki_spec::claim_header_name(line) {
+                    let ours = claim.strip_prefix("claim_") == Some(name);
+                    if ours {
+                        found += 1;
+                        edits.push(None);
+                    }
+                    at = At::Head(ours);
+                } else if line.ends_with('{') {
+                    at = At::Block;
+                }
+            }
+        }
+    }
+    match (found, edits.pop().flatten()) {
+        (1, Some(edit)) => Ok(edit),
+        _ => Err(found),
+    }
+}
+
+/// `text` with every claim of `claims` retired (ADR-0035): the edits of
+/// [`supersede_edit`] made, every other byte copied. `Err` names a claim
+/// that `text` does not declare exactly once.
+fn supersede_claims(text: &str, claims: &[SupersededClaim]) -> Result<String, String> {
+    let mut edits = Vec::with_capacity(claims.len());
+    for retired in claims {
+        edits.push(supersede_edit(text, &retired.claim).map_err(|found| {
+            format!(
+                "the file to write declares {found} claims with the id `{}`, not one",
+                retired.claim
+            )
+        })?);
+    }
+    // From the end of the text, so an earlier range keeps its offsets.
+    edits.sort_by_key(|(range, _)| std::cmp::Reverse(range.start));
+    let mut out = text.to_owned();
+    for (range, new) in edits {
+        out.replace_range(range, &new);
+    }
+    Ok(out)
+}
+
+/// The claims a proposal retires, for the ids of `--supersede` (ADR-0035
+/// section 2). `base` is the spec, joined with an overlay spec if there is
+/// one, and `file` the text of the one file the proposal writes, which is
+/// the `target` spec. `Err` is the message of a usage error: an id that is
+/// not declared or is declared more than once, a claim that is not in force,
+/// or a claim of the other file.
+fn propose_superseded_claims(
+    ids: &[String],
+    base: &hueraki_spec::ReqSpecDocument,
+    file: &str,
+    target: SpecTarget,
+) -> Result<Vec<SupersededClaim>, String> {
+    let mut retired = Vec::with_capacity(ids.len());
+    for id in ids {
+        let declared: Vec<&hueraki_core::Claim> = base
+            .claims
+            .iter()
+            .filter(|claim| claim.id.as_str() == id)
+            .collect();
+        let claim = match declared.as_slice() {
+            [claim] => claim,
+            [] => {
+                return Err(format!(
+                    "{SUPERSEDE_FLAG} `{id}`: the spec declares no claim with that id"
+                ))
+            }
+            more => {
+                return Err(format!(
+                    "{SUPERSEDE_FLAG} `{id}`: the spec declares {} claims with that id, so it is \
+                     not clear which one is meant",
+                    more.len()
+                ))
+            }
+        };
+        if claim_status_is_inactive(claim.status) {
+            return Err(format!(
+                "{SUPERSEDE_FLAG} `{id}`: the claim has the status `{}` already, it is not in force",
+                claim.status.stable_name()
+            ));
+        }
+        if supersede_edit(file, id).is_err() {
+            return Err(format!(
+                "{SUPERSEDE_FLAG} `{id}`: this proposal writes the {} spec, and the claim is in \
+                 the other file; one proposal writes one file: choose it with --into \
+                 public|overlay, or make two proposals",
+                target.as_str()
+            ));
+        }
+        let owner = base
+            .people
+            .iter()
+            .find(|person| claim.owner.person_id.as_ref() == Some(&person.id))
+            .map_or(claim.owner.email.as_str(), person_alias);
+        retired.push(SupersededClaim {
+            claim: id.clone(),
+            owner: owner.to_owned(),
+        });
+    }
+    Ok(retired)
+}
 
 /// `approve --allow-priority LABEL` (ADR-0015 §9): the approver lifts the
 /// cap up to `LABEL`.
@@ -7367,8 +7581,10 @@ struct ProposeChecked {
     /// The label of the priority cap (ADR-0015 §9); `None` for a spec that
     /// declares no priority.
     priority_cap: Option<String>,
-    /// `(claim id, priority label)` of every fragment claim whose priority
-    /// ranks above the cap, in document order.
+    /// The claims of the spec that the proposal retires (ADR-0035).
+    superseded: Vec<SupersededClaim>,
+    /// `(claim id, priority label)` of every fragment claim, and then of
+    /// every retired claim, whose priority ranks above the cap.
     above_cap: Vec<(String, String)>,
     /// The file the fragment is for, when the report names it: an overlay
     /// spec is configured or `--into` was given (ADR-0020 section 7).
@@ -7517,6 +7733,12 @@ impl ProposeChecked {
             ));
             summary.push(("priority_above_cap", priority_pairs_json(&self.above_cap)));
         }
+        if !self.superseded.is_empty() {
+            summary.push((
+                "superseded_claims",
+                SupersededClaim::json_array(&self.superseded),
+            ));
+        }
         if let Some(target) = self.target {
             summary.push(("target", json_string(target.as_str())));
         }
@@ -7546,6 +7768,9 @@ impl ProposeChecked {
         );
         if let Some(target) = self.target {
             println!("target: {}", target.as_str());
+        }
+        for retired in &self.superseded {
+            println!("{}", retired.line());
         }
         for conflict in &self.conflicts {
             println!("{}", conflict.line);
@@ -7755,6 +7980,7 @@ fn propose_check(
     let ProposeLayer {
         overlay_spec,
         into,
+        supersede,
         overlay_read,
     } = layer;
     let mut layered: Option<(CheckInput, String)> = None;
@@ -7948,12 +8174,60 @@ fn propose_check(
         (false, _, _) => SpecTarget::Public,
     };
     let target = (layered.is_some() || into.is_some()).then_some(routed);
+    // ADR-0035: the file as it is once the named claims are retired. The
+    // fragment was parsed after the file as it stands, so its messages have
+    // the line numbers the caller knows; from here on the spec is judged as
+    // it would be after the change.
+    let file_text = match (routed, &layered) {
+        (SpecTarget::Overlay, Some((_, overlay_source))) => overlay_source.as_str(),
+        _ => spec_source.as_str(),
+    };
+    let superseded =
+        propose_superseded_claims(&supersede, &base, file_text, routed).map_err(usage_fail)?;
+    let file_after = supersede_claims(file_text, &superseded).map_err(usage_fail)?;
+    let judged = if superseded.is_empty() {
+        None
+    } else {
+        let input = match &layered {
+            None => CheckInput {
+                path: spec_path.clone(),
+                text: file_after.clone(),
+                overlay: None,
+            },
+            Some((input, overlay_source)) => {
+                let (public, overlay) = match routed {
+                    SpecTarget::Public => (&file_after, overlay_source),
+                    SpecTarget::Overlay => (&spec_source, &file_after),
+                };
+                let path = input.overlay.as_ref().map(|(path, _)| path.clone());
+                layered_input(
+                    "propose",
+                    spec_path.clone(),
+                    public,
+                    path.unwrap_or_default(),
+                    Some(Ok(overlay.clone())),
+                )
+                .map_err(|failure| ProposeFailure::new(failure.status, failure.messages))?
+                .0
+            }
+        };
+        let (text, before) = propose_candidate_text(&input.text, &fragment);
+        let with_fragment = CheckInput {
+            path: input.path.clone(),
+            text,
+            overlay: input.overlay.clone(),
+        };
+        let parsed = input
+            .parse_layered(None)
+            .and_then(|base| Ok((base, with_fragment.parse_layered(Some(before))?)));
+        Some(parsed.map_err(&fragment_fail)?)
+    };
     // What `apply` would write: the file the fragment is for, followed by
     // the fragment. A fragment for the public spec must parse with the
     // public file alone, because that file stands on its own.
     let (candidate_text, overlay) = match (routed, layered) {
         (SpecTarget::Overlay, Some((input, overlay_source))) => {
-            let (text, _) = propose_candidate_text(&overlay_source, &fragment);
+            let (text, _) = propose_candidate_text(&file_after, &fragment);
             let path = input.overlay.map(|(path, _)| path).unwrap_or_default();
             (
                 text,
@@ -7964,7 +8238,7 @@ fn propose_check(
             )
         }
         (_, Some(_)) => {
-            let (text, public_offset) = propose_candidate_text(&spec_source, &fragment);
+            let (text, public_offset) = propose_candidate_text(&file_after, &fragment);
             if let Err(diagnostics) = parse_spec(&text) {
                 eprintln!(
                     "raki propose: the claims file is for the public spec, which must parse \
@@ -7981,7 +8255,7 @@ fn propose_check(
             }
             (text, None)
         }
-        (_, None) => (candidate_text, None),
+        (_, None) => (propose_candidate_text(&file_after, &fragment).0, None),
     };
 
     // Advisories of the fragment only (the spec's own were printed above),
@@ -7994,6 +8268,7 @@ fn propose_check(
         .collect();
     print_advisories(&fragment_label, &advisories);
 
+    let (base, candidate) = judged.unwrap_or((base, candidate));
     let base_ids: BTreeSet<&hueraki_core::ClaimId> =
         base.claims.iter().map(|claim| &claim.id).collect();
     let fragment_ids: Vec<String> = candidate
@@ -8007,6 +8282,13 @@ fn propose_check(
         .claims
         .iter()
         .filter(|claim| !base_ids.contains(&claim.id))
+        // ADR-0035 section 4: to retire a claim above the cap takes the
+        // approver's word as much as to add one.
+        .chain(
+            base.claims
+                .iter()
+                .filter(|claim| superseded.iter().any(|s| s.claim == claim.id.as_str())),
+        )
         .filter(|claim| cap.is_some_and(|cap| claim.priority < cap))
         .map(|claim| (claim.id.to_string(), claim.priority.label().to_owned()))
         .collect();
@@ -8107,6 +8389,7 @@ fn propose_check(
         inactive,
         advisories,
         priority_cap: cap.map(|cap| cap.label().to_owned()),
+        superseded,
         above_cap,
         target,
         overlay,
@@ -8484,7 +8767,7 @@ const PROPOSAL_ID_BYTES: usize = 16;
 const APPROVAL_TOKEN_BYTES: usize = 32;
 
 const PROPOSE_RECORD_USAGE: &str =
-    "usage: raki propose <path> --claims <file|-> --record [--max-priority <label>] [--store <dir>] [--idempotency-key <key>] [--format json|text]";
+    "usage: raki propose <path> --claims <file|-> --record [--max-priority <label>] [--supersede <claim-id>]... [--store <dir>] [--idempotency-key <key>] [--format json|text]";
 const APPROVE_USAGE: &str = "usage: raki approve --proposal <proposal-id> --by <who> [--resolve <conflict-id>=<claim-id>]... [--allow-priority <label>] [--store <dir>] [--idempotency-key <key>] [--format json|text]";
 const APPLY_USAGE: &str = "usage: raki apply --proposal <proposal-id> (--token <token> | --token-stdin) [--expect-hash <version>] [--store <dir>] [--idempotency-key <key>] [--format json|text]";
 
@@ -8738,6 +9021,8 @@ struct ProposalRecord {
     /// `(claim id, priority label)` of every fragment claim above the
     /// priority cap of the `propose` call (ADR-0015 §9).
     above_cap: Vec<(String, String)>,
+    /// The claims the proposal retires (ADR-0035).
+    superseded: Vec<SupersededClaim>,
 }
 
 impl ProposalRecord {
@@ -8769,12 +9054,18 @@ impl ProposalRecord {
         for (claim, priority) in &self.above_cap {
             out.push_str(&format!("priority-above-cap: {claim} {priority}\n"));
         }
+        for retired in &self.superseded {
+            out.push_str(&format!(
+                "superseded-claim: {} {}\n",
+                retired.claim, retired.owner
+            ));
+        }
         out
     }
 
     /// Parse the record of proposal `id`. Strict: the nine fixed lines in
-    /// their order, then `conflict` lines, then `priority-above-cap` lines;
-    /// anything else is `None`.
+    /// their order, then `conflict` lines, then `priority-above-cap` lines,
+    /// then `superseded-claim` lines; anything else is `None`.
     fn parse(text: &str, id: &ProposalId) -> Option<Self> {
         let lines = record_lines(text)?;
         let keys = [
@@ -8798,7 +9089,22 @@ impl ProposalRecord {
         let value = |at: usize| fixed[at].1;
         let mut conflicts = Vec::new();
         let mut above_cap: Vec<(String, String)> = Vec::new();
+        let mut superseded: Vec<SupersededClaim> = Vec::new();
         for (key, line) in rest {
+            if *key == "superseded-claim" {
+                let (claim, owner) = line.split_once(' ')?;
+                if !is_record_token(claim) || !is_record_token(owner) {
+                    return None;
+                }
+                superseded.push(SupersededClaim {
+                    claim: claim.to_owned(),
+                    owner: owner.to_owned(),
+                });
+                continue;
+            }
+            if !superseded.is_empty() {
+                return None;
+            }
             if *key == "priority-above-cap" {
                 let (claim, priority) = line.split_once(' ')?;
                 if !is_record_token(claim)
@@ -8857,6 +9163,7 @@ impl ProposalRecord {
             created: value(8).to_owned(),
             conflicts,
             above_cap,
+            superseded,
         })
     }
 
@@ -9560,7 +9867,7 @@ fn propose_wants_record(args: &[String]) -> bool {
         match arg.as_str() {
             "--record" => return true,
             "--claims" | "--format" | "--store" | "--overlay-spec" | "--into"
-            | MAX_PRIORITY_FLAG | IDEMPOTENCY_FLAG => {
+            | MAX_PRIORITY_FLAG | SUPERSEDE_FLAG | IDEMPOTENCY_FLAG => {
                 iter.next();
             }
             _ => {}
@@ -9774,6 +10081,17 @@ fn propose_record(args: &[String]) -> ! {
             "a conflict of the proposed claims cannot be written to a proposal record",
         );
     }
+    if !checked
+        .superseded
+        .iter()
+        .all(|retired| is_record_token(&retired.claim) && is_record_token(&retired.owner))
+    {
+        call.fail(
+            SpecStatus::IoError,
+            RETRY,
+            "a superseded claim or its owner cannot be written to a proposal record",
+        );
+    }
 
     let dir = store_dir.join(PROPOSAL_DIR);
     let made_dir = !dir.is_dir();
@@ -9805,6 +10123,7 @@ fn propose_record(args: &[String]) -> ! {
             created: today_utc(),
             conflicts: conflicts.clone(),
             above_cap: checked.above_cap.clone(),
+            superseded: checked.superseded.clone(),
         };
         let in_use = proposal_state(&files) != ProposalState::Unknown;
         // The whole answer is known once the id is drawn. ADR-0016 §7: the
@@ -10254,6 +10573,13 @@ fn approve(args: &[String]) -> ! {
             fields.push(("allowed_priority", json_string(label)));
             fields.push(("raised_priorities", priority_pairs_json(&approval.raised)));
         }
+        // ADR-0035 section 3: the claims this approval retires.
+        if !record.superseded.is_empty() {
+            fields.push((
+                "superseded_claims",
+                SupersededClaim::json_array(&record.superseded),
+            ));
+        }
         // ADR-0022 section 4: a record that was just written is in no
         // commit, so nothing vouches for it yet.
         fields.push(("verified", "false".to_owned()));
@@ -10290,6 +10616,9 @@ fn approve(args: &[String]) -> ! {
                 "priority_raised: claim={claim} priority={priority} allowed_by={}",
                 approval.approved_by
             );
+        }
+        for retired in &record.superseded {
+            println!("{}", retired.line());
         }
         println!("verified: no -- {APPROVE_ATTESTED_DETAIL}");
         println!("next={}", next.join(","));
@@ -10480,8 +10809,9 @@ fn apply(args: &[String]) -> ! {
             "the spec or the claims file is not UTF-8; nothing was written".to_owned(),
         );
     };
-    // The text that is written is the text that was checked: the spec
-    // followed by the fragment, or for a source repair the spec with the
+    // The text that is written is the text that was checked: the spec, with
+    // the superseded claims of the record retired (ADR-0035), followed by
+    // the fragment, or for a source repair the spec with the
     // edits of the fragment file made (ADR-0021 section 4).
     let candidate = if rewrite {
         let rebuilt = parse_source_edits(&fragment_text)
@@ -10501,7 +10831,10 @@ fn apply(args: &[String]) -> ! {
             Err(reason) => malformed(&mut call, format!("{reason}; nothing was written")),
         }
     } else {
-        propose_candidate_text(&spec_text, &fragment_text).0
+        match supersede_claims(&spec_text, &record.superseded) {
+            Ok(after) => propose_candidate_text(&after, &fragment_text).0,
+            Err(reason) => malformed(&mut call, format!("{reason}; nothing was written")),
+        }
     };
     if hueraki_core::code::sha256(candidate.as_bytes()) != record.candidate_sha256 {
         malformed(
@@ -11097,6 +11430,7 @@ fn store_source_repair(
                     created: today_utc(),
                     conflicts: Vec::new(),
                     above_cap: Vec::new(),
+                    superseded: Vec::new(),
                 };
                 let mut record_text = record.render();
                 // ADR-0023 section 7: citation edits of the overlay spec.
@@ -11405,7 +11739,7 @@ fn propose_wants_cite(args: &[String]) -> bool {
         match arg.as_str() {
             "--cite-successors" => return true,
             "--claims" | "--format" | "--store" | "--overlay-spec" | "--into"
-            | MAX_PRIORITY_FLAG | IDEMPOTENCY_FLAG => {
+            | MAX_PRIORITY_FLAG | SUPERSEDE_FLAG | IDEMPOTENCY_FLAG => {
                 iter.next();
             }
             _ => {}
@@ -12290,13 +12624,14 @@ const MCP_TOOLS: [McpTool; 12] = [
     },
     McpTool {
         name: "propose",
-        description: "Check a fragment (text) against a spec and store it as a proposal. With strict_names: only checks, stores no proposal.",
+        description: "Check a fragment, store it as a proposal; supersede retires claims. With strict_names: only checks, stores no proposal.",
         args: &[
             MCP_SPEC,
             mcp_arg("fragment", McpArgKind::Fragment, true),
             MCP_STORE,
             MCP_KEY,
             mcp_arg("strict_names", McpArgKind::Flag, false),
+            mcp_arg("supersede", McpArgKind::List, false),
         ],
     },
     McpTool {
@@ -12616,10 +12951,16 @@ fn mcp_command_line(
             // ADR-0033 §5: the read-only form. It records nothing, so it
             // takes neither the store nor the key.
             push(&["propose", &text("spec"), "--claims", "-", STRICT_NAMES_FLAG]);
+            for claim in arguments.list("supersede") {
+                push(&[SUPERSEDE_FLAG, claim]);
+            }
             return Ok((argv, Some(text("fragment"))));
         }
         "propose" => {
             push(&["propose", &text("spec"), "--claims", "-", "--record"]);
+            for claim in arguments.list("supersede") {
+                push(&[SUPERSEDE_FLAG, claim]);
+            }
             stdin = Some(text("fragment"));
         }
         "approve" => {
@@ -14372,8 +14713,8 @@ Exit 0 no conflicts; 1 conflicts found, or the solver could not decide
 ";
 
 const HELP_PROPOSE: &str = "usage: raki propose <path> --claims <file|-> [--max-priority <label>]
-         [--overlay-spec <file>] [--into public|overlay] [--strict-names]
-         [--format json|text]
+         [--supersede <claim-id>]... [--overlay-spec <file>]
+         [--into public|overlay] [--strict-names] [--format json|text]
        raki propose <path> --claims <file|-> --record [--store <dir>]
          [--idempotency-key <key>] [same flags as above]
        raki propose <path> --cite-successors [--overlay-spec <file>]
@@ -14386,6 +14727,9 @@ Without --record it writes nothing.
   --max-priority <label>  the priority cap; default the second-highest
                           priority the spec declares. A claim above the
                           cap is `priority_above_cap`, exit 1
+  --supersede <claim-id>  retire this claim of the spec: the candidate is
+                          judged without it, and `raki apply` sets its
+                          status to `superseded`; repeatable
   --overlay-spec <file>   judge <path>, the overlay spec and the
                           candidate as one spec; a candidate citing a
                           private source goes to the overlay spec
@@ -34502,13 +34846,30 @@ mod pinned_source_tests {
                 },
             ],
             above_cap: vec![("claim_new".to_owned(), "P0".to_owned())],
+            superseded: vec![SupersededClaim {
+                claim: "claim_old".to_owned(),
+                owner: "alice".to_owned(),
+            }],
         };
         let text = record.render();
         assert!(
-            text.ends_with("priority-above-cap: claim_new P0\n"),
+            text.ends_with("priority-above-cap: claim_new P0\nsuperseded-claim: claim_old alice\n"),
             "{text}"
         );
         assert_eq!(ProposalRecord::parse(&text, &id), Some(record.clone()));
+        // The lines of the retired claims come last, two words each.
+        for (from, to) in [
+            (
+                "superseded-claim: claim_old alice\n",
+                "superseded-claim: claim_old\n",
+            ),
+            (
+                "priority-above-cap: claim_new P0\nsuperseded-claim: claim_old alice\n",
+                "superseded-claim: claim_old alice\npriority-above-cap: claim_new P0\n",
+            ),
+        ] {
+            assert_eq!(ProposalRecord::parse(&text.replace(from, to), &id), None);
+        }
         // A record without the line reads as "no claim above the cap" and
         // renders back without it.
         let plain = text.replace("priority-above-cap: claim_new P0\n", "");
