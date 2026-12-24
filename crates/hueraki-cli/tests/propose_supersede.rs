@@ -322,7 +322,23 @@ fn claim_propose_supersede_reports_changed_outcomes() {
     ] {
         assert!(json.stdout.contains(part), "{}", json.stdout);
     }
+    // The candidate can change the winner too; the line names no cause.
+    let guarded = "contribution fast make speed when gate=accepted\n";
+    let ws = Workspace::new(&spec.replace(guarded, ""));
+    let run = ws.propose(
+        "contribution fast make speed\n",
+        &["--supersede", "claim_gate"],
+    );
+    assert!(
+        run.stderr.contains(
+            "winner_before=- winner_after=claim_fast: this proposal changes which of these \
+             claims wins"
+        ),
+        "{}",
+        run.stderr
+    );
     // Retiring a side of the conflict ends it: no outcome changed.
+    let ws = Workspace::new(&spec);
     let run = ws.propose("", &["--supersede", "claim_slow", "--format", "json"]);
     assert!(!run.stdout.contains("changed_outcomes"), "{}", run.stdout);
 }
@@ -480,6 +496,42 @@ fn apply_refuses_a_record_with_an_edited_supersede_list() {
             run.stderr
         );
         assert_eq!(ws.read("spec.reqspec"), base());
+    }
+}
+
+/// `apply` retires what the approver confirmed: an approval record whose
+/// `retire-confirmed` lines are not the list of the proposal is refused.
+#[test]
+fn apply_refuses_an_approval_that_confirms_other_claims() {
+    let line = "retire-confirmed: claim_old_limit omar\n";
+    let more = format!("{line}retire-confirmed: claim_other alice\n");
+    for edit in ["", "retire-confirmed: claim_other alice\n", more.as_str()] {
+        let ws = Workspace::new(&base());
+        let id = ws.record("", &["--supersede", "claim_old_limit"]);
+        let approve = ["approve", "--proposal", &id, "--by", "alice"];
+        let approved = ws.run(
+            &[&approve[..], &["--retire", "claim_old_limit"]].concat(),
+            "",
+        );
+        let token = approved.stdout.lines().next().expect("token");
+        let path = format!(".hueraki/store/proposals/{id}.approval");
+        let record = ws.read(&path);
+        assert!(record.contains(line), "{record}");
+        ws.write(&path, &record.replace(line, edit));
+        let run = ws.run(&["apply", "--proposal", &id, "--token-stdin"], token);
+        assert_eq!(run.code, 2, "{}", run.stdout);
+        assert!(
+            run.stderr
+                .contains("not the claims that the proposal retires"),
+            "{}",
+            run.stderr
+        );
+        assert_eq!(ws.read("spec.reqspec"), base());
+
+        // With the record as `approve` wrote it the same token applies.
+        ws.write(&path, &record);
+        let run = ws.run(&["apply", "--proposal", &id, "--token-stdin"], token);
+        assert_eq!(run.code, 0, "{}", run.stderr);
     }
 }
 

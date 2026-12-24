@@ -45,7 +45,9 @@ or the last segment of `T`.
   in force of the base already use that term under other full types. Then the
   term stands for those types only: with `shop.Order` in use,
   `billing.Order` is `unknown_entity`, and the text names `shop.Order`. Its
-  attributes are then not known through the term.
+  attributes are then not known through the term. A claim that the same
+  proposal retires (ADR-0035) still counts as in force here, so that a
+  replacement cannot move to another type unseen.
 - Under such a type, an attribute on the `forall` variable that the term
   declares with an `attr` line is a known attribute. The name must be equal
   as a whole: `shipping.country` is not declared by `attr shipping : String`.

@@ -614,6 +614,20 @@ fn claim_term_stands_for_the_types_in_use() {
     let run = fixture(&spec, &right).propose(&["--strict-names"]);
     assert_eq!(run.code, Some(0), "{}", run.stderr);
 
+    // The proposal that retires the only claim on the type is checked against
+    // the type as well; a replacement on the right type passes.
+    let retire = ["--strict-names", "--supersede", "claim_order_total"];
+    let run = fixture(&spec, &wrong).propose(&retire);
+    assert_eq!(run.code, Some(1), "{}", run.stderr);
+    assert!(
+        run.stderr
+            .contains("the spec uses term `Order` as `shop.Order`"),
+        "{}",
+        run.stderr
+    );
+    let run = fixture(&spec, &right).propose(&retire);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+
     let gone = spec.replace(&used, &used.replace("status proposed", "status rejected"));
     let run = fixture(&gone, &wrong).propose(&["--strict-names"]);
     assert_eq!(run.code, Some(0), "{}", run.stderr);

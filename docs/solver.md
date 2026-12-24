@@ -60,9 +60,12 @@ With `--format json`, the `summary` of `conflicts`, `resolve`,
 the ids left out, in document order) **only when at least one claim is
 inactive**; the key is absent otherwise. In text mode the same ids are named in one stderr line.
 
-To close a conflict the owners decided, set `status superseded` or
-`status waived` in the header of the losing claim. The claim stays in the
-spec and is no longer solved.
+To close a conflict the owners decided, retire the losing claim with
+`raki propose --supersede` and `raki approve --retire`; `raki apply` sets
+`status superseded` in its header
+([Retiring a claim](reference/cli.md#retiring-a-claim-propose---supersede)).
+To waive a claim, set `status waived` in its header by hand. The claim stays
+in the spec and is no longer solved.
 
 ## Built-In Logic
 

@@ -7323,8 +7323,8 @@ impl ChangedOutcome {
     /// line.
     fn line(&self) -> String {
         format!(
-            "outcome changed: conflict={} claims={} winner_before={} winner_after={}: retiring a \
-             claim changes which of these claims wins",
+            "outcome changed: conflict={} claims={} winner_before={} winner_after={}: this \
+             proposal changes which of these claims wins",
             self.conflict,
             self.claims.join(","),
             self.before.as_deref().unwrap_or("-"),
@@ -7689,8 +7689,8 @@ struct ProposeChecked {
     priority_cap: Option<String>,
     /// The claims of the spec that the proposal retires (ADR-0035).
     superseded: Vec<SupersededClaim>,
-    /// The conflicts between claims that stay whose outcome the retiring
-    /// changes. Their lines are in `advisories` too.
+    /// The conflicts between claims that stay whose outcome a proposal that
+    /// retires claims changes. Their lines are in `advisories` too.
     changed_outcomes: Vec<ChangedOutcome>,
     /// `(claim id, priority label)` of every fragment claim, and then of
     /// every retired claim, whose priority ranks above the cap.
@@ -8387,10 +8387,15 @@ fn propose_check(
     print_advisories(&fragment_label, &advisories);
 
     // ADR-0035 section 1: retiring a claim can switch a guarded contribution
-    // on or off, and so change who wins between two claims that stay.
+    // on or off, and so change who wins between two claims that stay. A
+    // contribution of the fragment can do the same.
     let changed_outcomes = judged.as_ref().map_or_else(Vec::new, |(_, after)| {
         changed_outcomes(&conflict_outcomes(&base), &conflict_outcomes(after))
     });
+    // The name check reads the claims as they are before the change: a claim
+    // that this proposal retires still says which full type a term stands
+    // for (ADR-0036 section 1).
+    let claims_before = base.claims.clone();
     let (base, candidate) = judged.unwrap_or((base, candidate));
     let base_ids: BTreeSet<&hueraki_core::ClaimId> =
         base.claims.iter().map(|claim| &claim.id).collect();
@@ -8421,7 +8426,7 @@ fn propose_check(
     // nothing about it. One stderr line per warning; the same strings join
     // the advisories, which both forms of the command report.
     let name_warnings = fragment_name_warnings(
-        &base.claims,
+        &claims_before,
         &candidate.terms,
         candidate
             .claims
@@ -11144,6 +11149,17 @@ fn apply(args: &[String]) -> ! {
             "the candidate text does not have the digest the proposal recorded; \
              nothing was written"
                 .to_owned(),
+        );
+    }
+    // ADR-0035 section 3: what is retired is what the approver confirmed.
+    if approval.retired != record.superseded {
+        malformed(
+            &mut call,
+            format!(
+                "the claims that {} confirms as retired are not the claims that the proposal \
+                 retires; nothing was written",
+                files.approval.display()
+            ),
         );
     }
 

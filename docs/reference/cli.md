@@ -37,7 +37,7 @@ Extracted from the dispatch `match` of `fn run` at `crates/hueraki-cli/src/main.
 | `show REQSPEC-PATH [--claim CLAIM-ID] [--subject NAME] [--limit N] [--after N] [--format json\|text]` or `show REQSPEC-PATH --names [--limit N] [--after N] [--format json\|text]` | Print the fields and the source text of every claim, or of the claims with one id or on one subject; with `--names` the names the claims use and the declared terms; exit 0 on success, 1 on parse error, 2 for an unknown `--claim` (`missing_input`); see [Claim fields and text](#claim-fields-and-text-raki-show) |
 | `conflicts REQSPEC-PATH [--format json\|text] [--explain] [--overlay-spec FILE]` | Do any claims contradict each other? Report all solver conflicts (L57): exit 0 for none, exit 1 for at least one conflict or when the solver could not decide (status `unknown`; the text is then `solver could not decide: N unsupported rule(s); run 'raki conflicts --explain'`, never `no conflicts`). `--explain`, in any position, adds to the text output the `status=`, `unsat_core=` and `diagnostic=` lines: the solver status (`Sat`, `Unsat` or `Unknown`), the conflicting rules (the unsat core, not guaranteed minimal) and each rule the solver could not model; it changes neither the exit code nor the JSON output, which always has these in `summary`. With an overlay spec (`--overlay-spec FILE`, else `$RAKI_OVERLAY_SPEC`) the claims of both files are solved as one spec; see [Two spec files](#two-spec-files---overlay-spec) |
 | `propose REQSPEC-PATH --claims FILE\|- [--max-priority LABEL] [--supersede CLAIM-ID]... [--overlay-spec FILE] [--into public\|overlay] [--strict-names] [--format json\|text]` | Try before write (with an overlay spec, see [`propose` with an overlay spec](#propose-with-an-overlay-spec)): evaluate a candidate candidate (`-` = stdin) against the spec without writing anything; report candidate parse errors, introduced conflicts and their precedence outcome, and every candidate claim whose priority ranks above the cap; exit 0 clean, 1 parse error, introduced conflict or claim above the cap, 3 (`unknown`) when the spec without the candidate has solver status `Unknown` and the candidate could not be judged, 1 (`name_warnings`) with `--strict-names` when a candidate name reaches no claim of the spec (without the flag such a name is a stderr warning, see [Name check](#name-check-of-propose)), 2 (`refused`) when the candidate contains words held in the overlay, see [The quote overlay](#the-quote-overlay); `propose REQSPEC-PATH --cite-successors [--record]` offers the citation edits of `superseded-only` claims instead, see [Supersession](#supersession-supersedes) |
-| `propose REQSPEC-PATH --claims FILE\|- --record [--max-priority LABEL] [--supersede CLAIM-ID]... [--overlay-spec FILE] [--into public\|overlay] [--store DIR] [--idempotency-key KEY] [--format json\|text]`, `approve --proposal PROPOSAL-ID --by WHO [--resolve CONFLICT-ID=CLAIM-ID]... [--retire CLAIM-ID]... [--allow-priority LABEL] [--store DIR] [--format json\|text]`, `apply --proposal PROPOSAL-ID (--token TOKEN \| --token-stdin) [--expect-hash V] [--store DIR] [--format json\|text]` | a spec write that goes through raki: store the checked candidate as a pending proposal, record who approved it (refused while an introduced conflict is open) and write the spec, only for an approved proposal with its single-use token and only while the spec has the version that was checked; `--token-stdin` reads the token from stdin so it is not in the process arguments; every JSON response names the allowed next commands in `next`; see [Proposals](#proposals) |
+| `propose REQSPEC-PATH --claims FILE\|- --record [--max-priority LABEL] [--supersede CLAIM-ID]... [--overlay-spec FILE] [--into public\|overlay] [--store DIR] [--idempotency-key KEY] [--format json\|text]`, `approve --proposal PROPOSAL-ID --by WHO [--resolve CONFLICT-ID=CLAIM-ID]... [--retire CLAIM-ID]... [--allow-priority LABEL] [--store DIR] [--format json\|text]`, `apply --proposal PROPOSAL-ID (--token TOKEN \| --token-stdin) [--expect-hash V] [--store DIR] [--format json\|text]` | a spec write that goes through raki: store the checked candidate as a pending proposal, record who approved it (refused while an introduced conflict is open or a retired claim is not confirmed) and write the spec, only for an approved proposal with its single-use token and only while the spec has the version that was checked; `--token-stdin` reads the token from stdin so it is not in the process arguments; every JSON response names the allowed next commands in `next`; see [Proposals](#proposals) |
 | `mcp` | MCP server over stdio: JSON-RPC 2.0, one message per line; twelve stateless tools over the spec commands and the proposal flow, write tools with an `idempotency_key`; see [MCP server](#mcp-server) |
 | `lineage REQSPEC-PATH NODE-ID [--format json\|text]` | Graph-lineage query for the claim graph (L714-L754) |
 | `lineage REQSPEC-PATH claim:CLAIM-ID [--store DIR] [--format json\|text]` | Same query for a claim node, plus the invariants and code spans linked to that claim with `--claim`, read from the spec store at `--store DIR` (default `./.hueraki/store`); see [Claim link](#claim-link) |
@@ -365,6 +365,11 @@ introduced conflicts; equals the length of `items`), `resolved`, `escalated`
 and `inactive_claims` (array of strings) only when at least one claim of the
 spec or of the candidate is inactive (see
 [Inactive claims and soft conflicts](#inactive-claims-and-soft-conflicts)).
+`superseded_claims` (array of `{"claim","owner"}`) is present only with
+`--supersede`, and `changed_outcomes` (array of
+`{"conflict","claims","winner_before","winner_after"}`) only when such a
+proposal changes the winner between two claims that stay; see
+[Retiring a claim](#retiring-a-claim-propose---supersede).
 `base_status` and `base_solver_diagnostics` are present only when the base
 has solver status `Unknown` (see "Unknown base" above).
 `name_warnings` (array of objects) is present only when the candidate has a
@@ -2255,7 +2260,7 @@ change, and every command that opens the store reads it as before.
 |---|---|---|
 | `proposals/PROPOSAL-ID.proposal` | `propose --record`, once | The proposal record: the spec path, the spec version and SHA-256 at that moment, the SHA-256 of the candidate and of the candidate text, the verdict (`ok` or `conflicts`), the UTC date, one `conflict` line per introduced conflict with its `resolve` outcome (`resolved` or `escalate`) and its claims, one `priority-above-cap: CLAIM LABEL` line per candidate or superseded claim above the priority cap, and one `superseded-claim: CLAIM OWNER` line per claim that the proposal retires. |
 | `proposals/PROPOSAL-ID.fragment` | `propose --record`, once | The bytes of the candidate. |
-| `proposals/PROPOSAL-ID.approval` | `approve`, once | The approval record: who approved (`approved-by`: the alias of the person, see [Approver identity](#approver-identity---by-the-alias-and-verified)), the UTC date, the channel (`tty` when the standard input of `approve` is a terminal, else `pipe`), the spec version, the SHA-256 of the token, one `resolution` line per `--resolve`, and one `priority-raised: CLAIM LABEL` line per claim above the cap that `--allow-priority` let through, and one `retire-confirmed: CLAIM OWNER` line per `--retire`. |
+| `proposals/PROPOSAL-ID.approval` | `approve`, once | The approval record: who approved (`approved-by`: the alias of the person, see [Approver identity](#approver-identity---by-the-alias-and-verified)), the UTC date, the channel (`tty` when the standard input of `approve` is a terminal, else `pipe`), the spec version, the SHA-256 of the token, one `resolution` line per `--resolve`, one `priority-raised: CLAIM LABEL` line per claim above the cap that `--allow-priority` let through, and one `retire-confirmed: CLAIM OWNER` line per `--retire`. |
 | `proposals/PROPOSAL-ID.applied` | `apply`, once | The applied record: the UTC date, the old and the new spec version. |
 
 A proposal is pending until it has an approval record, approved until it
@@ -2313,8 +2318,10 @@ raki propose spec.reqspec --claims new.frag --supersede claim_old_limit --record
   winner_before=A winner_after=-` line on stderr and in `diagnostics` (`-`: no
   winner, the owners decide), and in JSON `summary.changed_outcomes`, an array
   of `{"conflict","claims","winner_before","winner_after"}`. This happens
-  when a `contribution` has a guard that names the retired claim. The status
-  and the exit code do not change.
+  when a `contribution` has a guard that names the retired claim, or when the
+  candidate itself has a `contribution`; the line does not say which. It is
+  looked for only with `--supersede`. The status and the exit code do not
+  change.
 - A superseded claim above the priority cap is listed as `priority_above_cap`
   like a new one: `approve` then needs `--allow-priority`.
 - To retire a claim and put nothing in its place, give an empty candidate:
@@ -2365,7 +2372,8 @@ identity](#approver-identity---by-the-alias-and-verified)). What this stage give
 ### `apply`
 
 `apply` writes the spec only for a proposal that is approved and not
-applied, with the token of its approval, while the spec bytes hash to the
+applied, with the token of its approval, when the approval confirms exactly the
+claims that the proposal retires (else `malformed_input`), and while the spec bytes hash to the
 version recorded at `propose` (and to `--expect-hash`, if given). The
 spec is written by temp file and rename, so a failed write leaves the old
 spec. The temp file is created with `create_new` (never following a
@@ -3877,7 +3885,8 @@ type names the `term` whose name is the type or its last segment
 the `attr` names of the term are known attributes. When claims in force
 already use the term under another full type, only that type is known: with
 `shop.Order` in use, `billing.Order` is an `unknown_entity`, and the warning
-names `shop.Order`. A `subject` is never known through a term.
+names `shop.Order`. A claim that the same proposal retires with `--supersede`
+still counts as in force here. A `subject` is never known through a term.
 
 Values are not part of the vocabulary and are not checked: a typo in a
 value (`shiped` for `shipped`) passes. That check waits for the declared

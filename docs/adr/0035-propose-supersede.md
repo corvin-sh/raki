@@ -58,9 +58,10 @@ fragment keep their line numbers.
 
 Retiring a claim can also change the outcome of a conflict between two claims
 that stay: a contribution with the guard `when CLAIM=accepted` counts only
-while that claim is accepted. `propose` compares the winner of each such
-conflict before and after the change and reports a difference as an
-`outcome changed` line on stderr and in `diagnostics`, and in JSON as
+while that claim is accepted. A contribution in the fragment can do the same.
+When a proposal retires a claim, `propose` compares the winner of each such
+conflict before and after the whole change and reports a difference, without
+naming a cause, as an `outcome changed` line on stderr and in `diagnostics`, and in JSON as
 `summary.changed_outcomes`. The status does not change.
 
 `--claims` stays required. An empty fragment retires claims and adds nothing.
@@ -107,7 +108,9 @@ proposal.
 
 `apply` builds the candidate text from the spec, the list and the fragment and
 compares it with the recorded `candidate-sha256`, as it did before. A list
-that was edited after `propose` gives another text and is refused. The
+that was edited after `propose` gives another text and is refused. `apply`
+also compares the `retire-confirmed` lines of the approval record with the
+list and refuses when they differ (`malformed_input`, nothing written). The
 version of the spec, the token, its single use and the store lock are checked
 as before. The idempotency key covers the flag, as it covers every argument.
 
@@ -153,5 +156,7 @@ person and call again with what the person agreed to.
   approved; it does not check that this is the owner.
 - As with `--resolve`, an agent that can call `approve` can also name the
   claims. The record says that they were named, not that a person read them.
+- A changed outcome is looked for only when the proposal retires a claim. A
+  fragment that changes a winner without `--supersede` gets no such line.
 - A changed outcome is reported by `propose` and not kept in the proposal
   record, so `approve` does not repeat it.
