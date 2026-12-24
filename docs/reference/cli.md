@@ -3,7 +3,7 @@ id: cli-reference
 title: "raki CLI reference"
 status: active
 created: 2026-06-22
-updated: 2026-12-23
+updated: 2026-12-25
 owner: "@hueraki-core-team"
 tags: [reference, cli, raki]
 ---
@@ -386,7 +386,9 @@ name warning; see [Name check](#name-check-of-propose).
 | `sides` | array of objects | One `{"claim", "owner"}` pair per claim of the conflict, for both outcomes; for `escalate` the owners of the sides are the owners the tie is escalated to. |
 
 `diagnostics`: for `ok`, `unknown` and `conflicts`, the non-fatal parse advisories of the
-candidate (the spec's own advisories go to stderr only). For a candidate
+candidate (the spec's own advisories go to stderr only), the
+[rule warnings](../reqspec.md#rule-warnings-a-line-that-does-not-say-what-it-seems-to-say)
+of the candidate among them. For a candidate
 `parse_error`, one `line N: message` string per diagnostic, where `N` is the
 1-based line of the **candidate text** — never a line of the spec or of the
 spec-plus-candidate concatenation. A document-level check that has no line of

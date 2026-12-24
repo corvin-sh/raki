@@ -3035,6 +3035,18 @@ impl CheckInput {
         }
     }
 
+    /// Print the non-fatal diagnostics of the parsed text on stderr as
+    /// [`print_advisories`] does, each with its own file and line.
+    fn print_advisories(&self, document: &hueraki_spec::ReqSpecDocument) {
+        for diagnostic in &document.diagnostics {
+            let (file, line) = self.locate(diagnostic.line);
+            eprintln!(
+                "raki: advisory — {file}: line {line}: {}",
+                diagnostic.message
+            );
+        }
+    }
+
     /// Print fatal diagnostics as [`print_diagnostics`] does, each under
     /// the file its line belongs to, with the line number in that file.
     fn print_diagnostics(&self, diagnostics: &[hueraki_spec::SpecDiagnostic]) {
@@ -3449,13 +3461,7 @@ fn parse_solver_spec(
     };
     match input.parse_layered(None) {
         Ok(document) => {
-            for diagnostic in &document.diagnostics {
-                let (file, line) = input.locate(diagnostic.line);
-                eprintln!(
-                    "raki: advisory — {file}: line {line}: {}",
-                    diagnostic.message
-                );
-            }
+            input.print_advisories(&document);
             let advisories = document
                 .diagnostics
                 .iter()
@@ -3718,6 +3724,7 @@ fn check(args: &CheckArgs, format: SpecFormat) {
         }
     };
     note_check_does_not_solve(&input);
+    input.print_advisories(&document);
 
     // The overlay is read only for a spec that has a `url(...)` source.
     let overlay = overlay_dir(args.overlay.as_deref());

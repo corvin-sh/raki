@@ -2,7 +2,7 @@
 id: reqspec
 title: "ReqSpec"
 status: stable
-updated: 2026-12-13
+updated: 2026-12-25
 tags: [reference, reqspec, format, language, parser]
 ---
 
@@ -152,6 +152,29 @@ unterminated double quote in a `forall` line
 
 `raki check` prints it as `line N: <message>` on stderr and exits 1 with status
 `parse_error`; `raki conflicts` reports the same error and no solver result.
+
+### Rule warnings: a line that does not say what it seems to say
+
+Two kinds of body line parse, and then do nothing of what the writer meant.
+The parser keeps the rule as it reads it and adds a warning with the claim,
+the line and what to write instead:
+
+| Kind | The line | How it is read | Write instead |
+|---|---|---|---|
+| `where_without_forall` | a `where` line in a block with no `forall <name> : <Type>` line, most often a block that starts with `subject` | the `where` does not limit the rule: it counts in every case | `forall x : <Term>` in place of `subject`, and `x.<attribute>` in the `where` |
+| `not_in_name` | `must not a.b == c`, in two words; also `may not`, `should not` and `post not` | `must` on an attribute named `not a.b`: the line forbids nothing | `must_not a.b == c` (there is no `should_not`) |
+
+```text
+line 15: rule warning: claim=claim_no_card_data kind=not_in_name: `must not` is read as `must` on an attribute named `not cart.stores_card`, so this line forbids nothing; write `must_not cart.stores_card == true`
+```
+
+A rule warning is a parse advisory. It changes neither the exit code nor how
+the rule is solved. Every command that prints the parse advisories of a spec
+prints it: `raki check` for the spec, `raki propose` for the claims file, with
+its own line numbers. It is on stderr, and with `--format json` it is an entry of
+`diagnostics` with kind `parse` and severity `warning`. A claim with status
+`rejected`, `superseded` or `waived` is not solved and gets no rule warning.
+The free text after `pre` and `always` is not checked.
 
 ### The `hash` clause of a markdown source
 

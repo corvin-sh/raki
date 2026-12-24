@@ -4,6 +4,13 @@ All notable changes to this project are recorded here.
 
 ## Unreleased
 
+- Two lines that ReqSpec accepts but that do not say what they seem to say now
+  give a warning with the claim, the line and what to write instead: a `where`
+  in a block without `forall`, and `must not` in two words (also `may not`,
+  `should not` and `post not`). `raki check` prints it for the spec and
+  `raki propose` for the claims file; the exit code and the solver result do
+  not change. `raki check` now also prints the other parse advisories of the
+  spec on stderr in text mode, as the other commands do.
 - A double-quoted value in a `where` guard may contain spaces, and `and`, `or`,
   `&&` and `==` inside the quotes are plain text: `x.k == "a b"` and
   `x.k == "a c"` are now disjoint. A `where` or `forall` line with an odd number

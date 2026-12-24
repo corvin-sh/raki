@@ -2,7 +2,7 @@
 id: solver
 title: "Solver Contract"
 status: stable
-updated: 2026-12-05
+updated: 2026-12-25
 tags: [concept, solver, constraints, finite-domain]
 ---
 
@@ -172,6 +172,10 @@ A `where` line under a `forall` is the guard of the block: its assertions
 hold only for the entities the guard selects. Two assertions whose guards
 cannot hold for the same entity do not overlap, so they are never compared
 and never conflict.
+
+A `where` line in a block without a `forall` line guards nothing. The parser
+warns about it (see
+[rule warnings](reqspec.md#rule-warnings-a-line-that-does-not-say-what-it-seems-to-say)).
 
 The rule is narrow. Two guards are disjoint only when both blocks have the
 same `forall` type and each guard has an `==` test of the same attribute
