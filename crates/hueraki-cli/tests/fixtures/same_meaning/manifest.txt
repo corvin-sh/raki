@@ -1,0 +1,406 @@
+# Regression set: 30 cases of "the same meaning in other words".
+#
+# Each record is one case: two claims (a policy `claim_a` and a requirement
+# `claim_b`) in the spec file named by `file`. `tests/same_meaning.rs` reads
+# this file, checks every spec file against its record, runs `raki check` and
+# `raki conflicts` on it and compares the outcome with `target`.
+#
+# Format: records are separated by an empty line; a record is `key: value`
+# lines; a line that starts with `#` is a comment. `a` and `b` are the
+# assertions of claim A and claim B, one line each, and may repeat.
+# `subject_b` is given only when claim B has another subject than claim A.
+#
+#   id          the row id
+#   file        the spec file of the row, in this directory
+#   layer       the layer of meaning the row belongs to
+#   subject_a   the subject of claim A (and of claim B without `subject_b`)
+#   person      what a person says about the two claims
+#   at_425a3f8  what raki 0.4.0 (425a3f8) returned. A record only: no test
+#               compares a result with it.
+#   target      the outcome raki must give: `conflict`, `no conflict`, or
+#               `depends` for a row that nothing decides yet
+#   closed_by   what closes the row: `control`, an issue, or `open`
+#   group       `asserted`: the outcome is right today and the test fails
+#               when it changes; `gap`: the outcome is wrong today, the test
+#               reports the row with its target and never fails on it;
+#               `open`: the outcome depends on something that is not written
+#   note        free text (optional)
+#   reason      why an `open` row is open (only for group `open`)
+#
+# Moving a row: the change that makes a gap reachable moves its row from
+# `gap` to `asserted` in the same change, here in `group`, and updates the
+# counts in `tests/same_meaning.rs`. A wrong result is never written as a
+# target.
+
+id: D1a
+file: d1a.reqspec
+layer: value spelling
+subject_a: ui.banner
+a: must ui.color == red
+b: must ui.color == "#FF0000"
+person: agree
+at_425a3f8: conflict (false)
+target: no conflict
+closed_by: #509
+group: gap
+
+id: D1a'
+file: d1a_p.reqspec
+layer: value spelling
+subject_a: ui.banner
+a: must ui.color == red
+b: must ui.color == "red"
+person: agree
+at_425a3f8: no conflict
+target: no conflict
+closed_by: control
+group: asserted
+
+id: D1a''
+file: d1a_pp.reqspec
+layer: value spelling
+subject_a: ui.banner
+a: must ui.color == red
+b: must ui.color == RED
+person: agree
+at_425a3f8: conflict (false)
+target: no conflict
+closed_by: #509
+group: gap
+
+id: D1b
+file: d1b.reqspec
+layer: relation
+subject_a: ui.banner
+a: must ui.color == red
+b: must ui.rgb == "rgb(255, 0, 0)"
+person: agree
+at_425a3f8: no conflict (not compared)
+target: no conflict
+closed_by: open
+group: asserted
+note: right by accident today: the two attributes are not compared; compared once a conversion is declared
+
+id: D1b'
+file: d1b_p.reqspec
+layer: relation
+subject_a: ui.banner
+a: must ui.color == red
+b: must ui.rgb == "rgb(0, 255, 0)"
+person: clash
+at_425a3f8: no conflict (miss)
+target: conflict
+closed_by: open
+group: gap
+
+id: D1b''
+file: d1b_pp.reqspec
+layer: relation
+subject_a: ui.banner
+a: must ui.color == green
+b: must ui.r == 255
+b: must ui.g == 0
+b: must ui.b == 0
+person: clash
+at_425a3f8: no conflict (miss)
+target: conflict
+closed_by: open
+group: gap
+
+id: D1e
+file: d1e.reqspec
+layer: value spelling
+subject_a: ui.banner
+a: must ui.color == red
+b: must ui.color == красный
+person: agree
+at_425a3f8: conflict (false)
+target: no conflict
+closed_by: #509
+group: gap
+
+id: D2a
+file: d2a.reqspec
+layer: form
+subject_a: body.hand
+a: must body.side == left
+b: must_not body.side == right
+person: agree
+at_425a3f8: no conflict
+target: no conflict
+closed_by: control
+group: asserted
+
+id: D2b
+file: d2b.reqspec
+layer: form
+subject_a: body.hand
+a: must body.side == left
+b: must body.side == right
+person: clash
+at_425a3f8: conflict
+target: conflict
+closed_by: control
+group: asserted
+
+id: D2c
+file: d2c.reqspec
+layer: form
+subject_a: body.hand
+a: must body.side == left
+b: must body.is_right == true
+person: clash
+at_425a3f8: no conflict (miss)
+target: conflict
+closed_by: #511
+group: gap
+
+id: D2c'
+file: d2c_p.reqspec
+layer: form
+subject_a: body.hand
+a: must body.side == left
+b: must body.is_right == false
+person: agree
+at_425a3f8: no conflict (not compared)
+target: no conflict
+closed_by: #511
+group: asserted
+note: right by accident today: the two attributes are not compared
+
+id: D2d
+file: d2d.reqspec
+layer: form
+subject_a: t
+a: must t.timeout <= 60
+b: must_not t.timeout > 60
+person: agree
+at_425a3f8: no conflict
+target: no conflict
+closed_by: control
+group: asserted
+
+id: D2d'
+file: d2d_p.reqspec
+layer: form
+subject_a: t
+a: must t.timeout == 30
+b: must_not t.timeout <= 60
+person: clash
+at_425a3f8: conflict
+target: conflict
+closed_by: control
+group: asserted
+
+id: D2e
+file: d2e.reqspec
+layer: closed domain
+subject_a: body.hand
+a: must_not body.side == right
+b: must_not body.side == left
+person: clash (two values)
+at_425a3f8: no conflict (miss)
+target: conflict
+closed_by: #511
+group: gap
+
+id: D2e'
+file: d2e_p.reqspec
+layer: closed domain
+subject_a: body.hand
+a: must body.side != right
+b: must body.side != left
+person: clash (two values)
+at_425a3f8: no conflict (miss)
+target: conflict
+closed_by: #511
+group: gap
+
+id: E1
+file: e1.reqspec
+layer: value spelling
+subject_a: f
+a: must f.enabled == true
+b: must f.enabled == "yes"
+person: agree
+at_425a3f8: conflict (false)
+target: no conflict
+closed_by: #509
+group: gap
+
+id: E1'
+file: e1_p.reqspec
+layer: value spelling
+subject_a: f
+a: must f.enabled == true
+b: must f.enabled == 1
+person: agree
+at_425a3f8: conflict (false)
+target: no conflict
+closed_by: #509
+group: gap
+
+id: E2
+file: e2.reqspec
+layer: form
+subject_a: f
+a: must f.enabled == false
+b: must f.disabled == true
+person: agree
+at_425a3f8: no conflict (not compared)
+target: no conflict
+closed_by: #511
+group: asserted
+note: right by accident today: the two attributes are not compared
+
+id: E2'
+file: e2_p.reqspec
+layer: form
+subject_a: f
+a: must f.enabled == true
+b: must f.disabled == true
+person: clash
+at_425a3f8: no conflict (miss)
+target: conflict
+closed_by: #511
+group: gap
+
+id: E3
+file: e3.reqspec
+layer: name
+subject_a: accounts.reset_link
+subject_b: accounts.resetLink
+a: must auth.valid_minutes <= 60
+b: must auth.valid_minutes == 1440
+person: clash
+at_425a3f8: no conflict (miss)
+target: conflict
+closed_by: #508
+group: gap
+
+id: E3'
+file: e3_p.reqspec
+layer: name
+subject_a: accounts.reset_link
+subject_b: accounts.reset-link
+a: must auth.valid_minutes <= 60
+b: must auth.valid_minutes == 1440
+person: clash
+at_425a3f8: no conflict (miss)
+target: conflict
+closed_by: #508
+group: gap
+
+id: E5
+file: e5.reqspec
+layer: relation
+subject_a: tree.node
+subject_b: tree.root
+a: must node.parent == root
+b: must root.children contains nothing
+person: clash
+at_425a3f8: no conflict (miss)
+target: conflict
+closed_by: open
+group: gap
+
+id: E6
+file: e6.reqspec
+layer: unit
+subject_a: c
+a: must c.timeout_ms <= 60000
+b: must c.deadline_s >= 120
+person: clash (one quantity)
+at_425a3f8: no conflict (miss)
+target: conflict
+closed_by: #510 with #506
+group: gap
+
+id: E7
+file: e7.reqspec
+layer: derived quantity
+subject_a: s
+a: must s.rps >= 100
+b: must s.interval_ms <= 5
+person: agree (5 ms is 200 rps)
+at_425a3f8: no conflict (not compared)
+target: no conflict
+closed_by: #511
+group: asserted
+note: right by accident today: the two attributes are not compared; the target is no conflict by a declared derivation
+
+id: E8
+file: e8.reqspec
+layer: relation
+subject_a: u
+a: must u.daily_quota == 1000
+b: must u.monthly_quota == 20000
+person: depends
+at_425a3f8: no conflict (not compared)
+target: depends
+closed_by: open
+group: open
+reason: the outcome depends on a relation between the daily and the monthly quota that is not declared
+
+id: E9
+file: e9.reqspec
+layer: form
+subject_a: t
+a: must t.minutes <= 60
+b: must t.minutes < 61
+person: agree
+at_425a3f8: no conflict
+target: no conflict
+closed_by: control
+group: asserted
+
+id: E10
+file: e10.reqspec
+layer: unit
+subject_a: t
+a: must t.lifetime == 60
+b: must t.lifetime == "1 hour"
+person: agree
+at_425a3f8: conflict (false)
+target: no conflict
+closed_by: #510
+group: gap
+
+id: E12
+file: e12.reqspec
+layer: relation
+subject_a: x
+a: must x.roles contains "admin"
+b: must x.roles == "admin"
+person: agree
+at_425a3f8: could not decide
+target: no conflict
+closed_by: open
+group: gap
+
+id: E13
+file: e13.reqspec
+layer: name (hierarchy)
+subject_a: checkout
+subject_b: checkout.cta
+a: must checkout.color == red
+b: must checkout.color == blue
+person: depends
+at_425a3f8: no conflict (not compared)
+target: depends
+closed_by: open
+group: open
+reason: the outcome depends on a hierarchy between checkout and checkout.cta that is not declared
+
+id: E14
+file: e14.reqspec
+layer: unit
+subject_a: t
+a: must t.lifetime == 3600
+b: must t.lifetime == 60
+person: clash as written
+at_425a3f8: conflict
+target: conflict
+closed_by: control
+group: asserted
+note: bare numbers conflict; with units (3600 s and 60 min) the target becomes no conflict, which #510 adds as its own row

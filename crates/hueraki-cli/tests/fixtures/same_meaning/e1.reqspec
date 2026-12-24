@@ -1,0 +1,32 @@
+module m
+
+person sam {
+  email = "sam@example.com"
+}
+
+person rita {
+  email = "rita@example.com"
+}
+
+priority P0 = 0
+priority P1 = 1
+
+source note = markdown("docs/n.md") lines 1..1
+
+policy claim_a
+  owner sam
+  priority P0
+  source note
+{
+  subject f
+  must f.enabled == true
+}
+
+requirement claim_b
+  owner rita
+  priority P1
+  source note
+{
+  subject f
+  must f.enabled == "yes"
+}
