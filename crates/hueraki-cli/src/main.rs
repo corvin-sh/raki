@@ -7214,12 +7214,13 @@ fn supersede_claims(text: &str, claims: &[SupersededClaim]) -> Result<String, St
 /// one, and `file` the text of the one file the proposal writes, which is
 /// the `target` spec. `Err` is the message of a usage error: an id that is
 /// not declared or is declared more than once, a claim that is not in force,
-/// or a claim of the other file.
+/// or a claim of the other file. `target` is `None` without an overlay spec:
+/// there is then no other file.
 fn propose_superseded_claims(
     ids: &[String],
     base: &hueraki_spec::ReqSpecDocument,
     file: &str,
-    target: SpecTarget,
+    target: Option<SpecTarget>,
 ) -> Result<Vec<SupersededClaim>, String> {
     let mut retired = Vec::with_capacity(ids.len());
     for id in ids {
@@ -7250,6 +7251,12 @@ fn propose_superseded_claims(
             ));
         }
         if supersede_edit(file, id).is_err() {
+            let Some(target) = target else {
+                return Err(format!(
+                    "{SUPERSEDE_FLAG} `{id}`: the head of the claim was not found in the text \
+                     of the spec"
+                ));
+            };
             return Err(format!(
                 "{SUPERSEDE_FLAG} `{id}`: this proposal writes the {} spec, and the claim is in \
                  the other file; one proposal writes one file: choose it with --into \
@@ -7269,6 +7276,91 @@ fn propose_superseded_claims(
     }
     Ok(retired)
 }
+
+/// The outcome of every conflict of a document, by conflict id: its claims
+/// and the winner, `None` for a conflict that goes to its owners.
+type ConflictOutcomes = std::collections::BTreeMap<String, (Vec<String>, Option<String>)>;
+
+fn conflict_outcomes(document: &hueraki_spec::ReqSpecDocument) -> ConflictOutcomes {
+    let claims = document
+        .claims
+        .iter()
+        .map(|claim| (claim.id.clone(), claim.clone()))
+        .collect();
+    let statuses = statuses_from_claims(&document.claims);
+    solve_document(document)
+        .conflicts
+        .iter()
+        .map(|conflict| {
+            let winner = match hueraki_core::resolve_conflict_weighted(
+                conflict,
+                &claims,
+                &statuses,
+                &document.contributions,
+                &document.objectives,
+            ) {
+                hueraki_core::Resolution::Resolved(defeat) => Some(defeat.winner.to_string()),
+                hueraki_core::Resolution::Escalate(_) => None,
+            };
+            let ids = conflict.claims.iter().map(ToString::to_string).collect();
+            (conflict.id.to_string(), (ids, winner))
+        })
+        .collect()
+}
+
+/// A conflict that the spec has before and after a proposal, with another
+/// outcome (ADR-0035 section 1). `None` is a conflict without a winner.
+#[derive(Debug, PartialEq, Eq)]
+struct ChangedOutcome {
+    conflict: String,
+    claims: Vec<String>,
+    before: Option<String>,
+    after: Option<String>,
+}
+
+impl ChangedOutcome {
+    /// The string of `diagnostics`, and after `raki propose: ` the stderr
+    /// line.
+    fn line(&self) -> String {
+        format!(
+            "outcome changed: conflict={} claims={} winner_before={} winner_after={}: retiring a \
+             claim changes which of these claims wins",
+            self.conflict,
+            self.claims.join(","),
+            self.before.as_deref().unwrap_or("-"),
+            self.after.as_deref().unwrap_or("-"),
+        )
+    }
+
+    /// The object of `summary.changed_outcomes`.
+    fn json(&self) -> String {
+        json_object(&[
+            ("conflict", json_string(&self.conflict)),
+            ("claims", json_string_array(self.claims.iter())),
+            ("winner_before", json_opt_string(self.before.as_deref())),
+            ("winner_after", json_opt_string(self.after.as_deref())),
+        ])
+    }
+}
+
+fn changed_outcomes(before: &ConflictOutcomes, after: &ConflictOutcomes) -> Vec<ChangedOutcome> {
+    after
+        .iter()
+        .filter_map(|(id, (claims, winner))| {
+            let (_, old) = before.get(id)?;
+            (old != winner).then(|| ChangedOutcome {
+                conflict: id.clone(),
+                claims: claims.clone(),
+                before: old.clone(),
+                after: winner.clone(),
+            })
+        })
+        .collect()
+}
+
+/// `approve --retire CLAIM` (ADR-0035 section 3): the approver confirms one
+/// claim that the proposal retires.
+const RETIRE_FLAG: &str = "--retire";
 
 /// `approve --allow-priority LABEL` (ADR-0015 §9): the approver lifts the
 /// cap up to `LABEL`.
@@ -7597,6 +7689,9 @@ struct ProposeChecked {
     priority_cap: Option<String>,
     /// The claims of the spec that the proposal retires (ADR-0035).
     superseded: Vec<SupersededClaim>,
+    /// The conflicts between claims that stay whose outcome the retiring
+    /// changes. Their lines are in `advisories` too.
+    changed_outcomes: Vec<ChangedOutcome>,
     /// `(claim id, priority label)` of every fragment claim, and then of
     /// every retired claim, whose priority ranks above the cap.
     above_cap: Vec<(String, String)>,
@@ -7752,6 +7847,14 @@ impl ProposeChecked {
                 "superseded_claims",
                 SupersededClaim::json_array(&self.superseded),
             ));
+        }
+        if !self.changed_outcomes.is_empty() {
+            let changed: Vec<String> = self
+                .changed_outcomes
+                .iter()
+                .map(ChangedOutcome::json)
+                .collect();
+            summary.push(("changed_outcomes", format!("[{}]", changed.join(","))));
         }
         if let Some(target) = self.target {
             summary.push(("target", json_string(target.as_str())));
@@ -8196,8 +8299,9 @@ fn propose_check(
         (SpecTarget::Overlay, Some((_, overlay_source))) => overlay_source.as_str(),
         _ => spec_source.as_str(),
     };
+    let other_file = layered.is_some().then_some(routed);
     let superseded =
-        propose_superseded_claims(&supersede, &base, file_text, routed).map_err(usage_fail)?;
+        propose_superseded_claims(&supersede, &base, file_text, other_file).map_err(usage_fail)?;
     let file_after = supersede_claims(file_text, &superseded).map_err(usage_fail)?;
     let judged = if superseded.is_empty() {
         None
@@ -8282,6 +8386,11 @@ fn propose_check(
         .collect();
     print_advisories(&fragment_label, &advisories);
 
+    // ADR-0035 section 1: retiring a claim can switch a guarded contribution
+    // on or off, and so change who wins between two claims that stay.
+    let changed_outcomes = judged.as_ref().map_or_else(Vec::new, |(_, after)| {
+        changed_outcomes(&conflict_outcomes(&base), &conflict_outcomes(after))
+    });
     let (base, candidate) = judged.unwrap_or((base, candidate));
     let base_ids: BTreeSet<&hueraki_core::ClaimId> =
         base.claims.iter().map(|claim| &claim.id).collect();
@@ -8320,6 +8429,11 @@ fn propose_check(
             .filter(|claim| !base_ids.contains(&claim.id)),
     );
     let mut advisories = diagnostic_strings(&advisories);
+    for changed in &changed_outcomes {
+        let line = changed.line();
+        eprintln!("raki propose: {line}");
+        advisories.push(line);
+    }
     for warning in &name_warnings {
         let line = warning.line();
         eprintln!("raki propose: {line}");
@@ -8405,6 +8519,7 @@ fn propose_check(
         advisories,
         priority_cap: cap.map(|cap| cap.label().to_owned()),
         superseded,
+        changed_outcomes,
         above_cap,
         target,
         overlay,
@@ -8454,6 +8569,8 @@ struct SpecVocabulary {
     assertions: Vec<VocabAssertion>,
     /// Every declared term with the names of its attributes.
     terms: std::collections::BTreeMap<String, Vec<String>>,
+    /// The `forall` types of the claims in force.
+    types_in_force: std::collections::BTreeSet<String>,
 }
 
 impl SpecVocabulary {
@@ -8477,6 +8594,9 @@ impl SpecVocabulary {
                     hueraki_solver::assertion_subject(claim, assertion).map(str::to_owned);
                 let forall = hueraki_solver::forall_type(assertion).map(str::to_owned);
                 vocabulary.subjects.extend(subject.clone());
+                if !claim_status_is_inactive(claim.status) {
+                    vocabulary.types_in_force.extend(forall.clone());
+                }
                 vocabulary.forall_types.extend(forall);
                 vocabulary.assertions.push(VocabAssertion {
                     attribute: hueraki_solver::AttributeId::of(assertion),
@@ -8497,6 +8617,21 @@ impl SpecVocabulary {
         self.terms
             .get_key_value(name)
             .map(|(name, attributes)| (name.as_str(), attributes.as_slice()))
+    }
+
+    /// The `forall` types that claims in force use for the term of
+    /// `forall_type`, when that type is not one of them (ADR-0036 section
+    /// 1): the term then stands for those types only. Empty otherwise.
+    fn types_in_use_instead(&self, forall_type: &str) -> Vec<&str> {
+        let last = |ty: &str| ty.rsplit('.').next().map(str::to_owned);
+        if self.types_in_force.contains(forall_type) {
+            return Vec::new();
+        }
+        self.types_in_force
+            .iter()
+            .filter(|known| last(known) == last(forall_type))
+            .map(String::as_str)
+            .collect()
     }
 
     /// The names as a list (ADR-0033 section 4, ADR-0036): the subjects, the
@@ -8623,14 +8758,28 @@ fn fragment_name_warnings<'a>(
             let subject = hueraki_solver::assertion_subject(claim, assertion);
             let forall = hueraki_solver::forall_type(assertion);
             found.extend(subject.and_then(unknown_subject));
-            let term = forall.and_then(|ty| vocabulary.term_of(ty));
+            let named = forall.and_then(|ty| vocabulary.term_of(ty));
+            let instead = match (named, forall) {
+                (Some(_), Some(ty)) => vocabulary.types_in_use_instead(ty),
+                _ => Vec::new(),
+            };
+            let term = named.filter(|_| instead.is_empty());
             if let Some(forall) =
                 forall.filter(|ty| term.is_none() && !vocabulary.forall_types.contains(*ty))
             {
+                let known = match named {
+                    Some((term, _)) => format!(
+                        "; the spec uses term `{term}` as `{}`",
+                        instead.join("`, `")
+                    ),
+                    None => String::new(),
+                };
                 found.push(warning(
                     NAME_UNKNOWN_ENTITY,
                     forall,
-                    format!("forall type `{forall}` is the forall type of no claim of the spec"),
+                    format!(
+                        "forall type `{forall}` is the forall type of no claim of the spec{known}"
+                    ),
                 ));
             }
             let attribute = hueraki_solver::AttributeId::of(assertion);
@@ -8834,7 +8983,7 @@ const APPROVAL_TOKEN_BYTES: usize = 32;
 
 const PROPOSE_RECORD_USAGE: &str =
     "usage: raki propose <path> --claims <file|-> --record [--max-priority <label>] [--supersede <claim-id>]... [--store <dir>] [--idempotency-key <key>] [--format json|text]";
-const APPROVE_USAGE: &str = "usage: raki approve --proposal <proposal-id> --by <who> [--resolve <conflict-id>=<claim-id>]... [--allow-priority <label>] [--store <dir>] [--idempotency-key <key>] [--format json|text]";
+const APPROVE_USAGE: &str = "usage: raki approve --proposal <proposal-id> --by <who> [--resolve <conflict-id>=<claim-id>]... [--retire <claim-id>]... [--allow-priority <label>] [--store <dir>] [--idempotency-key <key>] [--format json|text]";
 const APPLY_USAGE: &str = "usage: raki apply --proposal <proposal-id> (--token <token> | --token-stdin) [--expect-hash <version>] [--store <dir>] [--idempotency-key <key>] [--format json|text]";
 
 /// `count` bytes read from `source`, as lowercase hex. Nothing but the bytes
@@ -9310,6 +9459,9 @@ struct ApprovalRecord {
     /// `(claim id, priority label)` of every claim above the priority cap
     /// that the approver let through with `--allow-priority` (ADR-0015 §9).
     raised: Vec<(String, String)>,
+    /// The claims whose retiring the approver confirmed with `--retire`
+    /// (ADR-0035 section 3): every claim the proposal retires.
+    retired: Vec<SupersededClaim>,
 }
 
 impl ApprovalRecord {
@@ -9328,6 +9480,12 @@ impl ApprovalRecord {
         }
         for (claim, priority) in &self.raised {
             out.push_str(&format!("priority-raised: {claim} {priority}\n"));
+        }
+        for retired in &self.retired {
+            out.push_str(&format!(
+                "retire-confirmed: {} {}\n",
+                retired.claim, retired.owner
+            ));
         }
         out
     }
@@ -9353,8 +9511,22 @@ impl ApprovalRecord {
         let value = |at: usize| fixed[at].1;
         let mut resolutions = Vec::new();
         let mut raised: Vec<(String, String)> = Vec::new();
+        let mut retired: Vec<SupersededClaim> = Vec::new();
         for (key, line) in rest {
             let (first, second) = line.split_once(' ')?;
+            if *key == "retire-confirmed" {
+                if !is_record_token(first) || !is_record_token(second) {
+                    return None;
+                }
+                retired.push(SupersededClaim {
+                    claim: first.to_owned(),
+                    owner: second.to_owned(),
+                });
+                continue;
+            }
+            if !retired.is_empty() {
+                return None;
+            }
             if *key == "priority-raised" {
                 if !is_record_token(first)
                     || hueraki_core::PriorityRank::parse_label(second).is_err()
@@ -9389,6 +9561,7 @@ impl ApprovalRecord {
             token_sha256: value(6).to_owned(),
             resolutions,
             raised,
+            retired,
         })
     }
 
@@ -9802,6 +9975,8 @@ struct ProposalArgs {
     store: Option<String>,
     idempotency_key: Option<String>,
     resolves: Vec<String>,
+    /// `--retire CLAIM` of `approve` (ADR-0035 section 3).
+    retires: Vec<String>,
     /// `--allow-priority LABEL` of `approve` (ADR-0015 §9).
     allow_priority: Option<String>,
 }
@@ -9907,6 +10082,10 @@ fn parse_proposal_args(call: &mut ProposalCall, args: &[String], flags: &[&str])
             }
             "--resolve" => {
                 parsed.resolves.push(value.clone());
+                continue;
+            }
+            RETIRE_FLAG => {
+                parsed.retires.push(value.clone());
                 continue;
             }
             "--proposal" => &mut parsed.proposal,
@@ -10367,6 +10546,31 @@ fn approve_resolutions(
     Ok((resolutions, unresolved))
 }
 
+/// The claims the proposal retires that the `--retire` flags of an `approve`
+/// call do not name (ADR-0035 section 3). `Err` is the message of a usage
+/// error: a claim that the proposal does not retire, or one given twice.
+fn approve_unconfirmed(
+    record: &ProposalRecord,
+    retires: &[String],
+) -> Result<Vec<SupersededClaim>, String> {
+    for (at, claim) in retires.iter().enumerate() {
+        if !record.superseded.iter().any(|known| known.claim == *claim) {
+            return Err(format!(
+                "{RETIRE_FLAG} `{claim}`: the proposal does not retire that claim"
+            ));
+        }
+        if retires[..at].contains(claim) {
+            return Err(format!("{RETIRE_FLAG} names `{claim}` more than once"));
+        }
+    }
+    Ok(record
+        .superseded
+        .iter()
+        .filter(|known| !retires.contains(&known.claim))
+        .cloned()
+        .collect())
+}
+
 /// What would attest an approval that `approve` just recorded (ADR-0022
 /// section 4): the text after `verified: no -- ` and `verified_detail` of
 /// the JSON response.
@@ -10415,12 +10619,13 @@ fn approver_alias(spec: &[u8], overlay: Option<&[u8]>, by: &str) -> Option<Strin
 }
 
 /// `raki approve --proposal P --by WHO [--resolve CONFLICT=CLAIM]...
-/// [--store D]` (ADR-0015 §5, ADR-0022): the human step. Records who approved a
+/// [--retire CLAIM]... [--store D]` (ADR-0015 §5, ADR-0022): the human step. Records who approved a
 /// pending proposal, when and through which channel, and prints the
 /// approval token that `apply` needs. Refused, with nothing written, for an
 /// unknown, approved or applied proposal, for a spec that changed since
-/// `propose`, and while an introduced conflict is open and the call does
-/// not resolve it.
+/// `propose`, while an introduced conflict is open and the call does
+/// not resolve it, and while the call does not confirm each claim that the
+/// proposal retires.
 fn approve(args: &[String]) -> ! {
     const RETRY: &[&str] = &[NEXT_APPROVE];
     let mut call = ProposalCall::new("approve", args);
@@ -10431,6 +10636,7 @@ fn approve(args: &[String]) -> ! {
             "--proposal",
             "--by",
             "--resolve",
+            RETIRE_FLAG,
             ALLOW_PRIORITY_FLAG,
             "--store",
             IDEMPOTENCY_FLAG,
@@ -10534,6 +10740,35 @@ fn approve(args: &[String]) -> ! {
         );
     }
 
+    // ADR-0035 section 3: retiring a claim ends its conflicts, so the
+    // approver decides it by name, as an open conflict.
+    let unconfirmed = match approve_unconfirmed(&record, &parsed.retires) {
+        Ok(unconfirmed) => unconfirmed,
+        Err(message) => call.usage(&message),
+    };
+    if !unconfirmed.is_empty() {
+        let named: Vec<String> = unconfirmed
+            .iter()
+            .map(|retired| format!("{} (owner {})", retired.claim, retired.owner))
+            .collect();
+        call.refuse(
+            SpecStatus::NotPermitted,
+            &[NEXT_APPROVE, NEXT_PROPOSE],
+            &format!(
+                "proposal {} retires {} claim(s) that the approver has not confirmed: {}; \
+                 pass {RETIRE_FLAG} <claim-id> for each, or propose without them; nothing was \
+                 written",
+                id.as_str(),
+                unconfirmed.len(),
+                named.join(", ")
+            ),
+            &[(
+                "unconfirmed_claims",
+                SupersededClaim::json_array(&unconfirmed),
+            )],
+        );
+    }
+
     // ADR-0015 §9: a claim above the priority cap needs the approver's
     // `--allow-priority`, and no listed priority may rank above its label.
     let not_allowed: Vec<(String, String)> = record
@@ -10598,6 +10833,7 @@ fn approve(args: &[String]) -> ! {
         token_sha256: approval_token_digest(&token),
         resolutions,
         raised,
+        retired: record.superseded.clone(),
     };
     match write_new_file(&files.approval, approval.render().as_bytes()) {
         Ok(()) => {}
@@ -10640,10 +10876,10 @@ fn approve(args: &[String]) -> ! {
             fields.push(("raised_priorities", priority_pairs_json(&approval.raised)));
         }
         // ADR-0035 section 3: the claims this approval retires.
-        if !record.superseded.is_empty() {
+        if !approval.retired.is_empty() {
             fields.push((
                 "superseded_claims",
-                SupersededClaim::json_array(&record.superseded),
+                SupersededClaim::json_array(&approval.retired),
             ));
         }
         // ADR-0022 section 4: a record that was just written is in no
@@ -10683,7 +10919,7 @@ fn approve(args: &[String]) -> ! {
                 approval.approved_by
             );
         }
-        for retired in &record.superseded {
+        for retired in &approval.retired {
             println!("{}", retired.line());
         }
         println!("verified: no -- {APPROVE_ATTESTED_DETAIL}");
@@ -12707,6 +12943,7 @@ const MCP_TOOLS: [McpTool; 12] = [
             mcp_arg("proposal", McpArgKind::Text, true),
             mcp_arg("by", McpArgKind::Text, true),
             mcp_arg("resolve", McpArgKind::List, false),
+            mcp_arg("retire", McpArgKind::List, false),
             MCP_STORE,
             MCP_KEY,
         ],
@@ -13039,6 +13276,9 @@ fn mcp_command_line(
             ]);
             for resolve in arguments.list("resolve") {
                 push(&["--resolve", resolve]);
+            }
+            for retire in arguments.list("retire") {
+                push(&[RETIRE_FLAG, retire]);
             }
         }
         "apply" => {
@@ -14815,8 +15055,9 @@ Next: `raki approve`, then `raki apply`. See docs/reference/cli.md.
 ";
 
 const HELP_APPROVE: &str = "usage: raki approve --proposal <proposal-id> --by <who>
-         [--resolve <conflict-id>=<claim-id>]... [--allow-priority <label>]
-         [--store <dir>] [--idempotency-key <key>] [--format json|text]
+         [--resolve <conflict-id>=<claim-id>]... [--retire <claim-id>]...
+         [--allow-priority <label>] [--store <dir>]
+         [--idempotency-key <key>] [--format json|text]
 
 The human step. Records who approved (--by: the alias of a declared
 `person` of the spec, or an email address), the UTC date and the
@@ -14825,6 +15066,8 @@ hex) on its first stdout line; the store keeps only its SHA-256.
   --resolve <conflict-id>=<claim-id>
                           name the winning claim of each introduced
                           conflict; without it an open conflict refuses
+  --retire <claim-id>     confirm a claim that the proposal retires
+                          (`propose --supersede`); needed for each one
   --allow-priority <label>
                           allow claims above the priority cap up to
                           <label>; the record names each raised claim
@@ -34986,9 +35229,17 @@ mod pinned_source_tests {
             token_sha256: approval_token_digest(&token),
             resolutions: vec![("conflict_equality_2".to_owned(), "claim_new".to_owned())],
             raised: vec![("claim_new".to_owned(), "P0".to_owned())],
+            retired: record.superseded.clone(),
         };
         let text = approval.render();
-        assert!(text.ends_with("priority-raised: claim_new P0\n"), "{text}");
+        let tail = "priority-raised: claim_new P0\nretire-confirmed: claim_old alice\n";
+        assert!(text.ends_with(tail), "{text}");
+        for bad in [
+            "priority-raised: claim_new P0\nretire-confirmed: claim_old\n",
+            "retire-confirmed: claim_old alice\npriority-raised: claim_new P0\n",
+        ] {
+            assert_eq!(ApprovalRecord::parse(&text.replace(tail, bad), &id), None);
+        }
         assert!(!text.contains(&token) && !text.contains(&"5".repeat(64)));
         assert_eq!(approval.token_sha256.len(), 64);
         let parsed = ApprovalRecord::parse(&text, &id).expect("approval record");

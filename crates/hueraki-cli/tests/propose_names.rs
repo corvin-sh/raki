@@ -589,6 +589,36 @@ fn claim_undeclared_attribute_of_a_term_is_reported() {
     );
 }
 
+/// `claim_term_stands_for_the_types_in_use`: when claims in force use the
+/// term under a full type, only that type is known through the term, and the
+/// warning names it. A claim that is not in force does not count.
+#[test]
+fn claim_term_stands_for_the_types_in_use() {
+    let used = order_claim("order_total", "must o.total_cents >= 1");
+    let wrong = order_claim("bill", "must o.state == paid").replace("shop.Order", "billing.Order");
+    let spec = format!("{}{ORDER_TERM}{used}", base());
+    let run = fixture(&spec, &wrong).propose(&["--strict-names"]);
+    assert_eq!(run.code, Some(1), "{}", run.stderr);
+    assert_eq!(
+        warning_lines(&run.stderr),
+        [
+            "raki propose: name warning: claim=claim_bill kind=unknown_entity \
+             name=billing.Order: forall type `billing.Order` is the forall type of no claim of \
+             the spec; the spec uses term `Order` as `shop.Order`",
+            "raki propose: name warning: claim=claim_bill kind=unknown_attribute \
+             name=billing.Order.state: attribute `billing.Order.state` is used by no claim of \
+             the spec",
+        ]
+    );
+    let right = order_claim("bill", "must o.state == paid");
+    let run = fixture(&spec, &right).propose(&["--strict-names"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+
+    let gone = spec.replace(&used, &used.replace("status proposed", "status rejected"));
+    let run = fixture(&gone, &wrong).propose(&["--strict-names"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+}
+
 /// `claim_show_names_lists_declared_terms`: the terms come last, sorted,
 /// with their attributes, in text and in JSON; `--after` reaches them.
 #[test]

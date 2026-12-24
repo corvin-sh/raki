@@ -30,10 +30,12 @@ edited, and the rest of each holds unchanged.
   what the candidate text is when claims are retired.
 - ADR-0015 section 3, the lines of the proposal record: section 3 below adds
   one kind of line.
+- ADR-0015 section 5, when `approve` is refused, and the lines of the approval
+  record: section 3 below adds the confirmation of each retired claim.
 - ADR-0015 section 9, the priority cap: section 4 below also counts the
   retired claims.
 - [ADR-0016](0016-raki-mcp-stdio-server.md) section 4, the arguments of the
-  `propose` tool: section 5 below adds one.
+  `propose` and `approve` tools: section 5 below adds one to each.
 
 ## Decision
 
@@ -54,6 +56,13 @@ conflicts the fragment introduces and in the ones the spec has. The names of
 a retired claim stay known names (ADR-0027). The parse errors of the
 fragment keep their line numbers.
 
+Retiring a claim can also change the outcome of a conflict between two claims
+that stay: a contribution with the guard `when CLAIM=accepted` counts only
+while that claim is accepted. `propose` compares the winner of each such
+conflict before and after the change and reports a difference as an
+`outcome changed` line on stderr and in `diagnostics`, and in JSON as
+`summary.changed_outcomes`. The status does not change.
+
 `--claims` stays required. An empty fragment retires claims and adds nothing.
 
 ### 2. What is refused
@@ -73,13 +82,23 @@ Each of these is a usage error (exit 2), and nothing is stored:
 A fragment that declares the id of a retired claim again is refused as
 before: the id stays taken.
 
-### 3. The approver sees what is retired
+### 3. The approver confirms each retired claim
 
 The report of `propose` names each retired claim and the alias of its owner:
 one text line `superseded_claim: claim=ID owner=ALIAS` each, and in JSON
-`summary.superseded_claims`, an array of `{"claim","owner"}`. The response of
-`approve` has the same lines and the key `superseded_claims`. Without the
-flag the lines and the keys are absent, and every output is what it was.
+`summary.superseded_claims`, an array of `{"claim","owner"}`.
+
+`approve` needs `--retire CLAIM-ID` for each of these claims. To retire a claim
+ends its conflicts, so without this a proposal could go round the
+`--resolve` that an open conflict needs. A call that does not name every one
+is refused (exit 2, `not_permitted`) and writes nothing; the message and the
+JSON key `unconfirmed_claims` name the claims that are missing and their
+owners. A `--retire` of a claim that the proposal does not retire, or the same
+claim twice, is a usage error. The approval record gets one line
+`retire-confirmed: ID ALIAS` per claim, after the `priority-raised` lines, and
+the response of `approve` has the lines and the key `superseded_claims`.
+Without `--supersede` the lines and the keys are absent, and every output is
+what it was.
 
 The proposal record keeps the list, one line `superseded-claim: ID ALIAS`
 each, after the `priority-above-cap` lines. An older raki does not know the
@@ -103,7 +122,10 @@ argument for the cap, so such a claim is retired from the command line only.
 ### 5. MCP
 
 The `propose` tool gets the optional argument `supersede`, an array of claim
-ids, passed as one `--supersede` each. It works with `strict_names` too.
+ids, passed as one `--supersede` each. It works with `strict_names` too. The
+`approve` tool gets the optional argument `retire`, passed as one `--retire`
+each. Its refusal names the claims, so that an agent can put them before the
+person and call again with what the person agreed to.
 
 ## Alternatives considered
 
@@ -114,6 +136,8 @@ ids, passed as one `--supersede` each. It works with `strict_names` too.
   would need its own approval.
 - **Name the ids inside the fragment.** Rejected: that needs new grammar in
   the claims text. A flag needs none.
+- **Print the retired claims after the approval only.** Rejected: the approver
+  would learn what was decided when it is recorded already.
 - **Accept a retired claim that is `waived` or `rejected`.** Rejected: it is
   not in force, so there is nothing to replace, and its status says why.
 
@@ -127,3 +151,7 @@ ids, passed as one `--supersede` each. It works with `strict_names` too.
   linked to it. Moving them to the new claim is not part of this record.
 - The owner of a retired claim is named, not asked. `approve` records who
   approved; it does not check that this is the owner.
+- As with `--resolve`, an agent that can call `approve` can also name the
+  claims. The record says that they were named, not that a person read them.
+- A changed outcome is reported by `propose` and not kept in the proposal
+  record, so `approve` does not repeat it.

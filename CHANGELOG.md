@@ -7,22 +7,26 @@ All notable changes to this project are recorded here.
 - A word declared with `term`, in the spec or in the candidate, is a known name
   for `raki propose`: the matching `forall` type and the `attr` names of the
   term give no name warning and pass `--strict-names`. An attribute the term
-  does not declare is still reported. `raki show --names` lists the declared
+  does not declare is still reported, and so is a type with another module
+  prefix than the one that claims in force use. `raki show --names` lists the declared
   terms after the other names, with the new kind `term`. See ADR-0036.
 - `raki propose --supersede CLAIM-ID` (repeatable) retires claims of the spec
   in the same proposal that adds the new ones. The candidate is judged against
-  the spec as it would be after the change, `approve` names each retired claim
-  and its owner, and `apply` sets the status `superseded` in the head of each
+  the spec as it would be after the change; when that gives another winner to a
+  conflict between two claims that stay, `propose` says so. `approve` is
+  refused until the call names each retired claim with the new flag
+  `--retire CLAIM-ID`, and the approval record keeps them. `apply` sets the status `superseded` in the head of each
   and changes nothing else in it. A retired claim above the priority cap needs
-  `approve --allow-priority`. The MCP `propose` tool has the argument
-  `supersede`. See ADR-0035.
+  `approve --allow-priority`. The MCP tools have the arguments `supersede`
+  (`propose`) and `retire` (`approve`). See ADR-0035.
 - Two lines that ReqSpec accepts but that do not say what they seem to say now
   give a warning with the claim, the line and what to write instead: a `where`
   in a block without `forall`, and `must not` in two words (also `may not`,
   `should not` and `post not`). `raki check` prints it for the spec and
   `raki propose` for the claims file; the exit code and the solver result do
   not change. `raki check` now also prints the other parse advisories of the
-  spec on stderr in text mode, as the other commands do.
+  spec on stderr, with `--format text` and with `--format json`, as the other
+  commands do.
 - A double-quoted value in a `where` guard may contain spaces, and `and`, `or`,
   `&&` and `==` inside the quotes are plain text: `x.k == "a b"` and
   `x.k == "a c"` are now disjoint. A `where` or `forall` line with an odd number

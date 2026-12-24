@@ -41,7 +41,11 @@ there is one) and those that the candidate itself declares. A `forall` type
 names a term as in ADR-0029 section 4: `T` names the term whose name is `T`
 or the last segment of `T`.
 
-- A `forall` type that names a declared term is a known entity.
+- A `forall` type that names a declared term is a known entity, unless claims
+  in force of the base already use that term under other full types. Then the
+  term stands for those types only: with `shop.Order` in use,
+  `billing.Order` is `unknown_entity`, and the text names `shop.Order`. Its
+  attributes are then not known through the term.
 - Under such a type, an attribute on the `forall` variable that the term
   declares with an `attr` line is a known attribute. The name must be equal
   as a whole: `shipping.country` is not declared by `attr shipping : String`.
@@ -86,4 +90,5 @@ terms of a candidate or of an overlay spec are not on it.
   declared word is compared with nothing, and there is no warning that says
   so.
 - Two modules that each have an `Order` share the one term of the spec, as in
-  ADR-0029.
+  ADR-0029. The first claim in force decides which full type the term makes
+  known; the first claim about the second type gets a name warning.

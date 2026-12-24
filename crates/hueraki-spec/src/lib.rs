@@ -2055,14 +2055,14 @@ fn where_without_forall_warning(has_subject: bool) -> String {
 /// attribute (`property`), so the line forbids nothing. `None` for every
 /// other line, `pre` and `always` lines included.
 fn not_in_name_warning(line: &str, property: &str) -> Option<String> {
-    let (keyword, _) = line.split_once(' ')?;
-    let (not, name) = property.split_once(char::is_whitespace)?;
+    let (keyword, rest) = line.split_once(' ')?;
+    let (not, _) = property.split_once(char::is_whitespace)?;
     if !not.eq_ignore_ascii_case("not") {
         return None;
     }
-    // The predicate as written after `not`.
-    let (_, predicate) = line.split_once(name.trim())?;
-    let instead = format!("`must_not {}{predicate}`", name.trim());
+    // The rest of the line after `not`, as written.
+    let predicate = rest.trim_start().get(not.len()..)?.trim_start();
+    let instead = format!("`must_not {predicate}`");
     let advice = match keyword {
         "should" => format!(
             "there is no `should_not`: write {instead}, or keep `should` and turn the test \
@@ -14651,6 +14651,16 @@ policy cta_is_red
                     "named `not  x.y`",
                     "write `must_not x.y contains \"not x.y\"`",
                 ],
+            ),
+            (
+                "subject s.t\nmust not t == 1",
+                14,
+                ["named `not t`", "write `must_not t == 1`"],
+            ),
+            (
+                "subject s.t\nmust not st != 1",
+                14,
+                ["named `not st`", "write `must_not st != 1`"],
             ),
             (
                 "subject s.t\nmust NOT x.y == 1",

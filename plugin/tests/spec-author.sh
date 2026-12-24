@@ -5,8 +5,8 @@
 # with the fragment on stdin, then check and conflicts) against temporary
 # copies of docs/examples/checkout.reqspec and checks the JSON envelope of
 # each one. Also runs the full write step of the skill (both lines), the
-# documented edit of an existing claim (a `status superseded` or `status
-# waived` line in its header), and a fragment that holds a line
+# way to retire existing claims (`propose --supersede`, `approve --retire`,
+# `apply`), and a fragment that holds a line
 # `EOF`. The copies live in a temporary directory outside the repository that
 # is removed on exit. Writes nothing into the repository.
 #
@@ -219,105 +219,64 @@ expect "check after the write (spec without a trailing newline)" /dev/null 0 che
 own_line "fragment starts on its own line (spec without a trailing newline)" "$SPEC_NONL" "requirement checkout_cta_label"
 same "both write cases give the same spec" "$SPEC" "$SPEC_NONL"
 
-# 6. "The new claim wins" / "the existing one is waived": the edit of an
-#    existing claim that the skill documents. The losing claim gets a status
-#    line in its header; it stays in the file and is no longer solved.
+# 6. "The new claim wins": the skill retires the existing claims with
+#    `propose --supersede`, tells the person which ones, and passes the ids
+#    the person agreed to as `approve --retire`. `apply` writes the spec.
 RED_CLAIM="claim_checkout_red_center_cta"
 BRAND_CLAIM="claim_brand_primary_cta_color"
-SPEC_EDIT="$tmp_dir/checkout-edit.reqspec"
-BEFORE_EDIT="$tmp_dir/spec.before-edit"
-cp "$EXAMPLE" "$SPEC_EDIT" || fail "copy of the example spec to $SPEC_EDIT"
+mkdir -p "$tmp_dir/retire/.hueraki/store" || fail "retire: temporary store"
+STORE="$tmp_dir/retire/.hueraki/store"
+SPEC_RETIRE="$tmp_dir/retire/checkout.reqspec"
+cp "$EXAMPLE" "$SPEC_RETIRE" || fail "copy of the example spec to $SPEC_RETIRE"
 
-# Before the edit the red claim wins over the blue one, and no claim is
-# inactive: the key is absent.
+# Before, the red claim wins over the blue one, and no claim is retired.
 expect "propose blue fragment: the red claim wins" "$BAD" 1 propose conflicts \
-  '[i["winner"] for i in items if "'"$RED_CLAIM"'" in [o["id"] for o in i["other_claims"]]] == ["'"$RED_CLAIM"'"] and "inactive_claims" not in s' \
-  propose "$SPEC_EDIT" --claims -
+  '[i["winner"] for i in items if "'"$RED_CLAIM"'" in [o["id"] for o in i["other_claims"]]] == ["'"$RED_CLAIM"'"] and "superseded_claims" not in s' \
+  propose "$SPEC_RETIRE" --claims -
 
-# set_status <spec> <claim id> <status>: the edit itself. Adds `status
-# <status>` as the last header line of the claim, directly above `{`, or
-# changes the value of the status line the header already has. (The skill
-# does this with its Edit tool; the bytes that result are the same.)
-set_status() {
-  python3 -c '
-import sys
-spec, claim, status = sys.argv[1:4]
-name = claim[len("claim_"):]
-lines = open(spec).read().split("\n")
-starts = [i for i, l in enumerate(lines) if l.split() and l.split()[-1] == name and not l.startswith(" ")]
-if len(starts) != 1:
-    sys.exit("expected one header line of %s, got %d" % (claim, len(starts)))
-start = starts[0]
-brace = min(i for i in range(start, len(lines)) if lines[i] == "{")
-header = range(start + 1, brace)
-if not any(lines[i].split()[:1] == ["owner"] for i in header):
-    sys.exit("lines %d..%d are not the header of %s" % (start + 1, brace + 1, claim))
-have = [i for i in header if lines[i].split()[:1] == ["status"]]
-if len(have) > 1:
-    sys.exit("%s has more than one status line" % claim)
-if have:
-    lines[have[0]] = "  status " + status
-else:
-    lines.insert(brace, "  status " + status)
-open(spec, "w").write("\n".join(lines))
-' "$1" "$2" "$3" 2>"$err_file" || fail "edit: $(cat "$err_file")"
-}
+# With the red claim retired the brand policy still stands against blue: the
+# skill reports what remains.
+expect "propose --supersede red: only the brand policy is left" "$BAD" 1 propose conflicts \
+  's["superseded_claims"] == [{"claim": "'"$RED_CLAIM"'", "owner": "alice"}] and [o["id"] for i in items for o in i["other_claims"]] == ["'"$BRAND_CLAIM"'"]' \
+  propose "$SPEC_RETIRE" --claims - --supersede "$RED_CLAIM"
 
-# The edit: keep a copy, then one status line in the header of the red claim.
-cp "$SPEC_EDIT" "$BEFORE_EDIT" || fail "edit: copy of the spec before the edit"
-set_status "$SPEC_EDIT" "$RED_CLAIM" superseded
-[ "$(wc -l <"$SPEC_EDIT")" -eq "$(($(wc -l <"$BEFORE_EDIT") + 1))" ] || fail "edit: expected exactly one line more than before"
-[ "$(grep -cx '  status superseded' "$SPEC_EDIT")" -eq 1 ] || fail "edit: expected one status superseded line"
-# Every line of the claim is still there: nothing was removed by hand.
-[ "$(grep -v -x '  status superseded' "$SPEC_EDIT" | cmp -s - "$BEFORE_EDIT"; echo $?)" -eq 0 ] \
-  || fail "edit: the spec differs from the copy by more than the status line"
-echo "ok   edit: status superseded in the header of $RED_CLAIM"
+# With both retired nothing stands against blue. The brand policy is P0, above
+# the default cap, so the approver has to allow that priority as well.
+expect "propose --supersede of both: P0 is above the cap" "$BAD" 1 propose priority_above_cap \
+  's["conflicts"] == 0 and items == [] and [c["claim"] for c in s["priority_above_cap"]] == ["'"$BRAND_CLAIM"'"]' \
+  propose "$SPEC_RETIRE" --claims - --supersede "$RED_CLAIM" --supersede "$BRAND_CLAIM"
+same "propose --supersede left the spec unchanged" "$SPEC_RETIRE" "$EXAMPLE"
 
-# Re-run check, propose and conflicts; the edit counts only on what they say.
-# `check` still sees every claim.
-expect "check after the edit" /dev/null 0 check ok \
-  's["module"] == "checkout" and s["claims"] == 6' \
-  check "$SPEC_EDIT"
+# The stored form, the refusal that names the claims, the approval, the write.
+"$RAKI" propose "$SPEC_RETIRE" --claims - --supersede "$RED_CLAIM" --supersede "$BRAND_CLAIM" \
+  --record --store "$STORE" <"$BAD" >"$tmp_dir/record.out" 2>/dev/null
+ID=$(sed -n 's/^proposal=//p' "$tmp_dir/record.out")
+[ -n "$ID" ] || fail "retire: propose --record gave no proposal id"
+out=$("$RAKI" approve --proposal "$ID" --by bruna --allow-priority P0 --store "$STORE" --format json 2>/dev/null </dev/null)
+[ $? -eq 2 ] || fail "retire: approve without --retire was not refused"
+case "$out" in
+  *'"unconfirmed_claims":[{"claim":"'"$RED_CLAIM"'","owner":"alice"},{"claim":"'"$BRAND_CLAIM"'","owner":"bruna"}]'*) ;;
+  *) fail "retire: the refusal does not name both claims: $out" ;;
+esac
+[ ! -e "$STORE/proposals/$ID.approval" ] || fail "retire: the refused approve wrote a record"
+echo "ok   approve without --retire is refused and names both claims"
+"$RAKI" approve --proposal "$ID" --by bruna --allow-priority P0 --retire "$RED_CLAIM" \
+  --retire "$BRAND_CLAIM" --store "$STORE" </dev/null >"$tmp_dir/approve.out" 2>/dev/null \
+  || fail "retire: approve with --retire"
+head -n 1 "$tmp_dir/approve.out" | "$RAKI" apply --proposal "$ID" --token-stdin --store "$STORE" \
+  >/dev/null 2>&1 || fail "retire: apply"
+[ "$(grep -cx '  status superseded' "$SPEC_RETIRE")" -eq 2 ] || fail "retire: expected two status superseded lines"
+grep -v -x '  status superseded' "$SPEC_RETIRE" >"$tmp_dir/retire.rest"
+head -c "$(wc -c <"$EXAMPLE")" "$tmp_dir/retire.rest" | cmp -s - "$EXAMPLE" \
+  || fail "retire: apply changed more of the old claims than their status"
+echo "ok   apply wrote two status lines and the new claim"
+expect "check after apply" /dev/null 0 check ok 's["claims"] == 7' check "$SPEC_RETIRE"
 
-# The red claim is named as inactive and is gone from the propose result. The
-# brand policy still stands against blue: the skill reports what remains and
-# writes nothing yet.
-expect "propose after the edit: the red claim is inactive and no longer stands against blue" "$BAD" 1 propose conflicts \
-  's["proposed_claims"] == ["'"$BAD_CLAIM"'"] and s["inactive_claims"] == ["'"$RED_CLAIM"'"] and all("'"$RED_CLAIM"'" not in [o["id"] for o in i["other_claims"]] and i["winner"] != "'"$RED_CLAIM"'" for i in items) and [o for i in items for o in i["other_claims"]] == [{"id": "'"$BRAND_CLAIM"'", "owner": "bruna@example.com"}]' \
-  propose "$SPEC_EDIT" --claims -
-
-# With the red claim inactive `conflicts` names no conflict, and the solver
-# cannot decide: the skill must report "the solver could not decide", not
-# "none".
-expect "conflicts after the edit (unknown, 0 conflicts, solver undecided)" /dev/null 1 conflicts unknown \
-  's["conflicts"] == 0 and items == [] and s["solver_status"] == "unknown" and s["inactive_claims"] == ["'"$RED_CLAIM"'"]' \
-  conflicts "$SPEC_EDIT"
-
-# A second run of the edit on the same claim changes the value of the status
-# line; the header does not get a second one.
-SPEC_WAIVED="$tmp_dir/checkout-waived.reqspec"
-cp "$SPEC_EDIT" "$SPEC_WAIVED" || fail "edit: copy for the second status"
-set_status "$SPEC_WAIVED" "$RED_CLAIM" waived
-[ "$(wc -l <"$SPEC_WAIVED")" -eq "$(wc -l <"$SPEC_EDIT")" ] || fail "edit: a second status line was added"
-expect "propose with the red claim waived: same result as superseded" "$BAD" 1 propose conflicts \
-  's["inactive_claims"] == ["'"$RED_CLAIM"'"] and [o["id"] for i in items for o in i["other_claims"]] == ["'"$BRAND_CLAIM"'"]' \
-  propose "$SPEC_WAIVED" --claims -
-
-# The owners also waive the brand policy for this button. Now nothing stands
-# against the blue fragment, and propose names both claims it left out, in the
-# order of the spec. The solver cannot decide the base spec (its lineage and
-# temporal assertions), so propose exits 1 with status unknown (#218, ADR-0031).
-set_status "$SPEC_EDIT" "$BRAND_CLAIM" waived
-expect "check after the second edit" /dev/null 0 check ok \
-  's["claims"] == 6' \
-  check "$SPEC_EDIT"
-expect "propose after both edits: unknown base, the losing claims are inactive" "$BAD" 1 propose unknown \
-  's["proposed_claims"] == ["'"$BAD_CLAIM"'"] and s["conflicts"] == 0 and items == [] and s["base_status"] == "unknown" and s["inactive_claims"] == ["'"$BRAND_CLAIM"'", "'"$RED_CLAIM"'"]' \
-  propose "$SPEC_EDIT" --claims -
-
-# The copy made before the edit puts the spec back, byte for byte.
-cp "$BEFORE_EDIT" "$SPEC_EDIT" || fail "edit: restore of the copy"
-same "the copy puts the spec back" "$SPEC_EDIT" "$EXAMPLE"
+# `conflicts` names no conflict and the solver cannot decide the rest: the
+# skill must report "the solver could not decide", not "none".
+expect "conflicts after apply (unknown, 0 conflicts)" /dev/null 1 conflicts unknown \
+  's["conflicts"] == 0 and s["solver_status"] == "unknown" and s["inactive_claims"] == ["'"$BRAND_CLAIM"'", "'"$RED_CLAIM"'"]' \
+  conflicts "$SPEC_RETIRE"
 
 # 7. A fragment with a line that is exactly `EOF`, followed by a line that
 #    would be a shell command. The skill writes the fragment with its

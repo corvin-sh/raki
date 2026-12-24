@@ -74,7 +74,7 @@ impl Workspace {
         self.run(&args, fragment)
     }
 
-    /// The names of the files under `proposals/`.
+    /// How many files `proposals/` holds.
     fn proposals(&self) -> usize {
         std::fs::read_dir(self.0.join(".hueraki/store/proposals")).map_or(0, Iterator::count)
     }
@@ -84,6 +84,10 @@ impl Workspace {
     fn write_through(&self, fragment: &str, flags: &[&str], allow: &[&str]) -> String {
         let id = self.record(fragment, flags);
         let mut args = vec!["approve", "--proposal", &id, "--by", "alice"];
+        // The approver confirms each claim the call retires.
+        for pair in flags.windows(2).filter(|pair| pair[0] == "--supersede") {
+            args.extend(["--retire", pair[1]]);
+        }
         args.extend(allow);
         let approved = self.run(&args, "");
         assert_eq!(approved.code, 0, "{}", approved.stderr);
@@ -227,6 +231,115 @@ fn claim_apply_supersede_adds_only_the_status_line() {
     assert!(late.stderr.contains("changed since"), "{}", late.stderr);
 }
 
+/// `approve` is refused, and writes nothing, until the call names each claim
+/// the proposal retires, also for a claim of equal priority. A claim that it
+/// does not retire is a usage error. The approval record keeps the list.
+#[test]
+fn claim_approve_needs_each_retired_claim_confirmed() {
+    let ws = Workspace::new(&base());
+    let id = ws.record(
+        &claim("new_limit", "alice", "", 20),
+        &[
+            "--supersede",
+            "claim_old_limit",
+            "--supersede",
+            "claim_other",
+        ],
+    );
+    let stored = ws.proposals();
+    let approve = |more: &[&str]| {
+        let call = ["approve", "--proposal", &id, "--by", "alice"];
+        ws.run(&[&call[..], more].concat(), "")
+    };
+    let bare = approve(&["--format", "json"]);
+    assert_eq!(bare.code, 2, "{}", bare.stdout);
+    for part in [
+        r#""status":"not_permitted""#,
+        r#""unconfirmed_claims":[{"claim":"claim_old_limit","owner":"omar"},{"claim":"claim_other","owner":"alice"}]"#,
+        r#""next":["approve","propose"]"#,
+    ] {
+        assert!(bare.stdout.contains(part), "{part}: {}", bare.stdout);
+    }
+    let half = approve(&["--retire", "claim_old_limit"]);
+    assert_eq!(half.code, 2);
+    assert!(
+        half.stderr.contains("confirmed: claim_other (owner alice)"),
+        "{}",
+        half.stderr
+    );
+    let both = ["--retire", "claim_other", "--retire", "claim_old_limit"];
+    for (more, message) in [
+        ("claim_new_limit", "the proposal does not retire that claim"),
+        ("claim_other", "more than once"),
+    ] {
+        let run = approve(&[&both[..], &["--retire", more, "--format", "json"]].concat());
+        assert_eq!(run.code, 2, "{more}");
+        assert!(run.stdout.contains(r#""status":"usage_error""#));
+        assert!(run.stderr.contains(message), "{}", run.stderr);
+    }
+    assert_eq!(ws.proposals(), stored, "a refusal wrote a file");
+
+    assert_eq!(approve(&both).code, 0);
+    let approval = ws.read(&format!(".hueraki/store/proposals/{id}.approval"));
+    assert!(
+        approval.ends_with(
+            "retire-confirmed: claim_old_limit omar\nretire-confirmed: claim_other alice\n"
+        ),
+        "{approval}"
+    );
+
+    // A proposal that retires nothing takes no `--retire`.
+    let id = ws.record(&claim("free", "alice", "", 10), &[]);
+    let call = ["approve", "--proposal", &id, "--by", "alice"];
+    let run = ws.run(&[&call[..], &["--retire", "claim_other"]].concat(), "");
+    assert_eq!(run.code, 2);
+    assert_eq!(ws.run(&call, "").code, 0);
+}
+
+/// Retiring a claim that a contribution guard names can change the winner
+/// between two claims that stay. `propose` reports it and keeps its status.
+#[test]
+fn claim_propose_supersede_reports_changed_outcomes() {
+    let spec = format!(
+        "{HEAD}objective speed maximize\ncontribution fast make speed when gate=accepted\n{}{}{}",
+        claim("fast", "alice", "", 10),
+        claim("slow", "omar", "", 20),
+        claim("gate", "omar", "", 1).replace("cart.limit", "cart.gate"),
+    );
+    let ws = Workspace::new(&spec);
+    let run = ws.propose("", &["--supersede", "claim_gate"]);
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    assert!(
+        run.stderr
+            .contains("claims=claim_fast,claim_slow winner_before=claim_fast winner_after=-:"),
+        "{}",
+        run.stderr
+    );
+    let json = ws.propose("", &["--supersede", "claim_gate", "--format", "json"]);
+    for part in [
+        r#""changed_outcomes":[{"conflict":"conflict_"#,
+        r#""claims":["claim_fast","claim_slow"],"winner_before":"claim_fast","winner_after":null}]"#,
+    ] {
+        assert!(json.stdout.contains(part), "{}", json.stdout);
+    }
+    // Retiring a side of the conflict ends it: no outcome changed.
+    let run = ws.propose("", &["--supersede", "claim_slow", "--format", "json"]);
+    assert!(!run.stdout.contains("changed_outcomes"), "{}", run.stdout);
+}
+
+/// The names of a retired claim stay known: its replacement passes
+/// `--strict-names` when no other claim used the attribute.
+#[test]
+fn supersede_keeps_the_names_of_the_retired_claim_known() {
+    let ws = Workspace::new(&base());
+    let run = ws.propose(
+        &claim("new_limit", "alice", "", 20),
+        &["--supersede", "claim_old_limit", "--strict-names"],
+    );
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(!run.stderr.contains("name warning"), "{}", run.stderr);
+}
+
 /// CRLF line ends, comments, a tab indent and trailing spaces in the head
 /// are kept; an empty candidate retires a claim and adds nothing.
 #[test]
@@ -327,8 +440,17 @@ fn claim_supersede_above_the_cap_needs_allow_priority() {
         run.stdout
     );
     let id = ws.record("", &flags);
-    let refused = ws.run(&["approve", "--proposal", &id, "--by", "alice"], "");
+    let approve = ["approve", "--proposal", &id, "--by", "alice"];
+    let refused = ws.run(
+        &[&approve[..], &["--retire", "claim_old_limit"]].concat(),
+        "",
+    );
     assert_eq!(refused.code, 2, "{}", refused.stdout);
+    assert!(
+        refused.stderr.contains("above the cap"),
+        "{}",
+        refused.stderr
+    );
     ws.write_through("", &flags, &["--allow-priority", "P0"]);
     assert!(ws.read("spec.reqspec").contains("  status superseded\n"));
 }
@@ -340,7 +462,11 @@ fn apply_refuses_a_record_with_an_edited_supersede_list() {
     for edit in ["", "superseded-claim: claim_other alice\n"] {
         let ws = Workspace::new(&base());
         let id = ws.record("", &["--supersede", "claim_old_limit"]);
-        let approved = ws.run(&["approve", "--proposal", &id, "--by", "alice"], "");
+        let approve = ["approve", "--proposal", &id, "--by", "alice"];
+        let approved = ws.run(
+            &[&approve[..], &["--retire", "claim_old_limit"]].concat(),
+            "",
+        );
         let token = approved.stdout.lines().next().expect("token");
         let path = format!(".hueraki/store/proposals/{id}.proposal");
         let line = "superseded-claim: claim_old_limit omar\n";
@@ -457,4 +583,32 @@ fn claim_mcp_propose_takes_supersede() {
     assert!(stored.contains(named), "{stored}");
     assert!(stored.contains(r#""next":["approve"]"#), "{stored}");
     assert_eq!(ws.proposals(), 2, "one record and one fragment");
+}
+
+/// The MCP `approve` tool takes `retire`. Without it the refusal names the
+/// claims and their owners, for the agent to put before the person.
+#[test]
+fn claim_mcp_approve_takes_retire() {
+    let ws = Workspace::new(&base());
+    let id = ws.record("", &["--supersede", "claim_old_limit"]);
+    let stored = ws.proposals();
+    let call = |key: &str, extra: &str| {
+        let line = format!(
+            r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"approve","arguments":{{"proposal":"{id}","by":"alice","idempotency_key":"{key}"{extra}}}}}}}"#
+        );
+        let answer = ws.run(&["mcp"], &format!("{line}\n")).stdout;
+        answer.replace("\\\"", "\"")
+    };
+    let bare = call("retire-0003", "");
+    for part in [
+        r#""status":"not_permitted""#,
+        r#""unconfirmed_claims":[{"claim":"claim_old_limit","owner":"omar"}]"#,
+    ] {
+        assert!(bare.contains(part), "{bare}");
+    }
+    let wrong = call("retire-0004", r#","retire":["claim_other"]"#);
+    assert!(wrong.contains("does not retire that claim"), "{wrong}");
+    assert_eq!(ws.proposals(), stored, "a refusal wrote a file");
+    let done = call("retire-0005", r#","retire":["claim_old_limit"]"#);
+    assert!(done.contains(r#""status":"approved""#), "{done}");
 }

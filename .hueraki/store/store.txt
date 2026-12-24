@@ -6709,6 +6709,58 @@ adversarial-coverage: optional
 claim: claim_show_names_lists_declared_terms
 
 type: invariant
+id: REQ-INV-617
+title: approve refuses until --retire names each claim the proposal retires, and records them
+seam: model
+kind: validation
+detection: manual
+confidence: 3
+upstream-ref: claim:claim_approve_needs_each_retired_claim_confirmed
+enforcement-mechanism: runtime-check
+status: implemented
+adversarial-coverage: optional
+claim: claim_approve_needs_each_retired_claim_confirmed
+
+type: invariant
+id: REQ-INV-618
+title: propose --supersede reports a changed winner between two claims that stay
+seam: model
+kind: validation
+detection: manual
+confidence: 3
+upstream-ref: claim:claim_propose_supersede_reports_changed_outcomes
+enforcement-mechanism: runtime-check
+status: implemented
+adversarial-coverage: optional
+claim: claim_propose_supersede_reports_changed_outcomes
+
+type: invariant
+id: REQ-INV-619
+title: The MCP approve tool passes each id of retire as one --retire
+seam: model
+kind: validation
+detection: manual
+confidence: 3
+upstream-ref: claim:claim_mcp_approve_takes_retire
+enforcement-mechanism: runtime-check
+status: implemented
+adversarial-coverage: optional
+claim: claim_mcp_approve_takes_retire
+
+type: invariant
+id: REQ-INV-620
+title: A term makes only the full types known that claims in force use, when there are any
+seam: model
+kind: validation
+detection: manual
+confidence: 3
+upstream-ref: claim:claim_term_stands_for_the_types_in_use
+enforcement-mechanism: runtime-check
+status: implemented
+adversarial-coverage: optional
+claim: claim_term_stands_for_the_types_in_use
+
+type: invariant
 id: REQ-INV-EXPORT-ALLOWLIST-EXCEPTIONS
 title: allow-list exceptions: one gate, one file, owner != approver, expiry <= 90 days, decision id; bad entry exits 1
 seam: model
@@ -6815,13 +6867,13 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-001
 file: crates/hueraki-cli/src/main.rs
-line-start: 7933
-line-end: 8415
+line-start: 8036
+line-end: 8530
 symbol: propose_check
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: 9dc9b0afbb69d799
+evidence-digest: a15c4a10ab9c8412
 claim: claim_spec_report_envelope_schema
 span-kind: impl
 
@@ -8463,13 +8515,13 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-024
 file: crates/hueraki-cli/src/main.rs
-line-start: 10358
-line-end: 10627
+line-start: 10629
+line-end: 10929
 symbol: approve
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: 396396cc03c9677b
+evidence-digest: c44b36fca38df7ff
 claim: claim_approve_refuses_open_conflicts
 span-kind: impl
 
@@ -8554,13 +8606,13 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-025
 file: crates/hueraki-cli/src/main.rs
-line-start: 10358
-line-end: 10627
+line-start: 10629
+line-end: 10929
 symbol: approve
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: 396396cc03c9677b
+evidence-digest: c44b36fca38df7ff
 claim: claim_proposal_token_single_use
 span-kind: impl
 
@@ -8866,13 +8918,13 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-029
 file: crates/hueraki-cli/src/main.rs
-line-start: 12903
-line-end: 13059
+line-start: 13206
+line-end: 13365
 symbol: mcp_command_line
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: 3f623d1973e6b179
+evidence-digest: f5fbfcabc2d63221
 claim: claim_mcp_server_keeps_no_call_state
 span-kind: impl
 
@@ -9215,13 +9267,13 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-035
 file: crates/hueraki-cli/src/main.rs
-line-start: 9477
-line-end: 9529
+line-start: 10048
+line-end: 10104
 symbol: parse_proposal_args
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
-date: 2026-12-22
-evidence-digest: 491e9416e0e28dd3
+date: 2026-12-24
+evidence-digest: ca940dd445e7e818
 claim: claim_mcp_apply_token_not_on_argv
 span-kind: impl
 
@@ -9254,13 +9306,13 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-035
 file: crates/hueraki-cli/src/main.rs
-line-start: 12903
-line-end: 13059
+line-start: 13206
+line-end: 13365
 symbol: mcp_command_line
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: 3f623d1973e6b179
+evidence-digest: f5fbfcabc2d63221
 claim: claim_mcp_apply_token_not_on_argv
 span-kind: impl
 
@@ -9696,13 +9748,13 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-042
 file: crates/hueraki-cli/src/main.rs
-line-start: 10358
-line-end: 10627
+line-start: 10629
+line-end: 10929
 symbol: approve
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: 396396cc03c9677b
+evidence-digest: c44b36fca38df7ff
 claim: claim_approve_refuses_priority_above_cap
 span-kind: impl
 
@@ -11248,13 +11300,13 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-060
 file: crates/hueraki-cli/src/main.rs
-line-start: 7933
-line-end: 8415
+line-start: 8036
+line-end: 8530
 symbol: propose_check
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: 9dc9b0afbb69d799
+evidence-digest: a15c4a10ab9c8412
 claim: claim_propose_private_source_not_into_public
 span-kind: impl
 
@@ -11443,13 +11495,13 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-062
 file: crates/hueraki-cli/src/main.rs
-line-start: 10358
-line-end: 10627
+line-start: 10629
+line-end: 10929
 symbol: approve
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: 396396cc03c9677b
+evidence-digest: c44b36fca38df7ff
 claim: claim_approve_records_alias_not_email
 span-kind: impl
 
@@ -11872,13 +11924,13 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-069
 file: crates/hueraki-cli/src/main.rs
-line-start: 12584
-line-end: 12706
+line-start: 12886
+line-end: 13009
 symbol: MCP_TOOLS
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: 224c789cc5a5829e
+evidence-digest: 3623da7ea26a1724
 claim: claim_mcp_approve_description_says_unattested
 span-kind: impl
 
@@ -12405,13 +12457,13 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-074
 file: crates/hueraki-cli/src/main.rs
-line-start: 7933
-line-end: 8415
+line-start: 8036
+line-end: 8530
 symbol: propose_check
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: 9dc9b0afbb69d799
+evidence-digest: a15c4a10ab9c8412
 claim: claim_propose_unknown_base_not_ok
 span-kind: impl
 
@@ -12678,39 +12730,39 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-077
 file: crates/hueraki-cli/src/main.rs
-line-start: 7933
-line-end: 8415
+line-start: 8036
+line-end: 8530
 symbol: propose_check
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: 9dc9b0afbb69d799
+evidence-digest: a15c4a10ab9c8412
 claim: claim_propose_warns_on_unreachable_fragment_name
 span-kind: impl
 
 type: lineage
 invariant-id: REQ-INV-077
 file: crates/hueraki-cli/src/main.rs
-line-start: 8449
-line-end: 8457
+line-start: 8564
+line-end: 8574
 symbol: SpecVocabulary
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: 6b3702cbbb773e4d
+evidence-digest: 7dda681060244b55
 claim: claim_propose_warns_on_unreachable_fragment_name
 span-kind: impl
 
 type: lineage
 invariant-id: REQ-INV-077
 file: crates/hueraki-cli/src/main.rs
-line-start: 8586
-line-end: 8713
+line-start: 8721
+line-end: 8862
 symbol: fragment_name_warnings
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: c2908e3fa5076db2
+evidence-digest: 0566517641162c40
 claim: claim_propose_warns_on_unreachable_fragment_name
 span-kind: impl
 
@@ -17059,13 +17111,13 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-156
 file: crates/hueraki-cli/src/main.rs
-line-start: 10358
-line-end: 10627
+line-start: 10629
+line-end: 10929
 symbol: approve
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: 396396cc03c9677b
+evidence-digest: c44b36fca38df7ff
 claim: claim_approval_modified_after_commit_is_tampered
 span-kind: impl
 
@@ -18411,13 +18463,13 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-180
 file: crates/hueraki-cli/src/main.rs
-line-start: 34823
-line-end: 34965
+line-start: 35133
+line-end: 35283
 symbol: proposal_and_approval_records_round_trip_and_reject_edits
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: 578a9185b2bda4c1
+evidence-digest: 0aed2760c91ced88
 claim: claim_proposal_state_files
 span-kind: test
 
@@ -18515,13 +18567,13 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-182
 file: crates/hueraki-cli/src/main.rs
-line-start: 10358
-line-end: 10627
+line-start: 10629
+line-end: 10929
 symbol: approve
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: 396396cc03c9677b
+evidence-digest: c44b36fca38df7ff
 claim: claim_proposal_writes_hold_the_store_lock
 span-kind: impl
 
@@ -18554,13 +18606,13 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-183
 file: crates/hueraki-cli/src/main.rs
-line-start: 7933
-line-end: 8415
+line-start: 8036
+line-end: 8530
 symbol: propose_check
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: 9dc9b0afbb69d799
+evidence-digest: a15c4a10ab9c8412
 claim: claim_propose_record_runs_the_read_only_checker
 span-kind: impl
 
@@ -18671,13 +18723,13 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-185
 file: crates/hueraki-cli/src/main.rs
-line-start: 10358
-line-end: 10627
+line-start: 10629
+line-end: 10929
 symbol: approve
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: 396396cc03c9677b
+evidence-digest: c44b36fca38df7ff
 claim: claim_approve_refusals_write_nothing
 span-kind: impl
 
@@ -18749,13 +18801,13 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-186
 file: crates/hueraki-cli/src/main.rs
-line-start: 34823
-line-end: 34965
+line-start: 35133
+line-end: 35283
 symbol: proposal_and_approval_records_round_trip_and_reject_edits
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: 578a9185b2bda4c1
+evidence-digest: 0aed2760c91ced88
 claim: claim_bad_resolve_value_is_a_usage_error
 span-kind: test
 
@@ -18788,13 +18840,13 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-187
 file: crates/hueraki-cli/src/main.rs
-line-start: 10358
-line-end: 10627
+line-start: 10629
+line-end: 10929
 symbol: approve
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: 396396cc03c9677b
+evidence-digest: c44b36fca38df7ff
 claim: claim_approve_resolutions_are_a_record_only
 span-kind: impl
 
@@ -18840,13 +18892,13 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-188
 file: crates/hueraki-cli/src/main.rs
-line-start: 10358
-line-end: 10627
+line-start: 10629
+line-end: 10929
 symbol: approve
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: 396396cc03c9677b
+evidence-digest: c44b36fca38df7ff
 claim: claim_approve_records_channel_and_prints_token
 span-kind: impl
 
@@ -19074,13 +19126,13 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-192
 file: crates/hueraki-cli/src/main.rs
-line-start: 10358
-line-end: 10627
+line-start: 10629
+line-end: 10929
 symbol: approve
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: 396396cc03c9677b
+evidence-digest: c44b36fca38df7ff
 claim: claim_proposal_next_names_allowed_commands
 span-kind: impl
 
@@ -19152,13 +19204,13 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-193
 file: crates/hueraki-cli/src/main.rs
-line-start: 10358
-line-end: 10627
+line-start: 10629
+line-end: 10929
 symbol: approve
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: 396396cc03c9677b
+evidence-digest: c44b36fca38df7ff
 claim: claim_proposal_next_in_text_mode
 span-kind: impl
 
@@ -19230,13 +19282,13 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-194
 file: crates/hueraki-cli/src/main.rs
-line-start: 10358
-line-end: 10627
+line-start: 10629
+line-end: 10929
 symbol: approve
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: 396396cc03c9677b
+evidence-digest: c44b36fca38df7ff
 claim: claim_proposal_exit_codes
 span-kind: impl
 
@@ -19490,13 +19542,13 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-197
 file: crates/hueraki-cli/src/main.rs
-line-start: 7933
-line-end: 8415
+line-start: 8036
+line-end: 8530
 symbol: propose_check
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: 9dc9b0afbb69d799
+evidence-digest: a15c4a10ab9c8412
 claim: claim_propose_with_overlay_spec_checks_the_joined_candidate
 span-kind: impl
 
@@ -19568,13 +19620,13 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-199
 file: crates/hueraki-cli/src/main.rs
-line-start: 7933
-line-end: 8415
+line-start: 8036
+line-end: 8530
 symbol: propose_check
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: 9dc9b0afbb69d799
+evidence-digest: a15c4a10ab9c8412
 claim: claim_propose_routing_table
 span-kind: impl
 
@@ -19620,13 +19672,13 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-200
 file: crates/hueraki-cli/src/main.rs
-line-start: 7933
-line-end: 8415
+line-start: 8036
+line-end: 8530
 symbol: propose_check
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: 9dc9b0afbb69d799
+evidence-digest: a15c4a10ab9c8412
 claim: claim_into_flag_errors_store_nothing
 span-kind: impl
 
@@ -19698,13 +19750,13 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-201
 file: crates/hueraki-cli/src/main.rs
-line-start: 7933
-line-end: 8415
+line-start: 8036
+line-end: 8530
 symbol: propose_check
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: 9dc9b0afbb69d799
+evidence-digest: a15c4a10ab9c8412
 claim: claim_propose_report_names_the_target
 span-kind: impl
 
@@ -19737,13 +19789,13 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-202
 file: crates/hueraki-cli/src/main.rs
-line-start: 7933
-line-end: 8415
+line-start: 8036
+line-end: 8530
 symbol: propose_check
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: 9dc9b0afbb69d799
+evidence-digest: a15c4a10ab9c8412
 claim: claim_public_fragment_must_parse_with_public_file_alone
 span-kind: impl
 
@@ -20023,13 +20075,13 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-207
 file: crates/hueraki-cli/src/main.rs
-line-start: 10358
-line-end: 10627
+line-start: 10629
+line-end: 10929
 symbol: approve
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: 396396cc03c9677b
+evidence-digest: c44b36fca38df7ff
 claim: claim_undeclared_by_is_a_warning_not_a_refusal
 span-kind: impl
 
@@ -20062,13 +20114,13 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-208
 file: crates/hueraki-cli/src/main.rs
-line-start: 10358
-line-end: 10627
+line-start: 10629
+line-end: 10929
 symbol: approve
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: 396396cc03c9677b
+evidence-digest: c44b36fca38df7ff
 claim: claim_approve_prints_attested_no
 span-kind: impl
 
@@ -20114,13 +20166,13 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-209
 file: crates/hueraki-cli/src/main.rs
-line-start: 10358
-line-end: 10627
+line-start: 10629
+line-end: 10929
 symbol: approve
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: 396396cc03c9677b
+evidence-digest: c44b36fca38df7ff
 claim: claim_no_command_rewrites_an_approval_record
 span-kind: impl
 
@@ -20348,13 +20400,13 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-213
 file: crates/hueraki-cli/src/main.rs
-line-start: 12903
-line-end: 13059
+line-start: 13206
+line-end: 13365
 symbol: mcp_command_line
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: 3f623d1973e6b179
+evidence-digest: f5fbfcabc2d63221
 claim: claim_mcp_tools_cannot_lift_the_priority_cap
 span-kind: impl
 
@@ -20362,12 +20414,12 @@ type: lineage
 invariant-id: REQ-INV-213
 file: crates/hueraki-cli/tests/mcp_declared.rs
 line-start: 895
-line-end: 998
+line-end: 1005
 symbol: the_proposal_tools_have_no_argument_for_the_priority_cap
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: 3e2d702fba0203e4
+evidence-digest: 890114ad4cb15a9b
 claim: claim_mcp_tools_cannot_lift_the_priority_cap
 span-kind: test
 
@@ -20999,13 +21051,13 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-227
 file: crates/hueraki-cli/src/main.rs
-line-start: 12903
-line-end: 13059
+line-start: 13206
+line-end: 13365
 symbol: mcp_command_line
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: 3f623d1973e6b179
+evidence-digest: f5fbfcabc2d63221
 claim: claim_mcp_store_and_expect_hash_arguments
 span-kind: impl
 
@@ -21090,13 +21142,13 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-228
 file: crates/hueraki-cli/src/main.rs
-line-start: 12903
-line-end: 13059
+line-start: 13206
+line-end: 13365
 symbol: mcp_command_line
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: 3f623d1973e6b179
+evidence-digest: f5fbfcabc2d63221
 claim: claim_mcp_tool_call_runs_a_child_without_shell
 span-kind: impl
 
@@ -21649,13 +21701,13 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-238
 file: crates/hueraki-cli/src/main.rs
-line-start: 10358
-line-end: 10627
+line-start: 10629
+line-end: 10929
 symbol: approve
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: 396396cc03c9677b
+evidence-digest: c44b36fca38df7ff
 claim: claim_approval_token_is_not_stored_for_replay
 span-kind: impl
 
@@ -21740,13 +21792,13 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-240
 file: crates/hueraki-cli/src/main.rs
-line-start: 10358
-line-end: 10627
+line-start: 10629
+line-end: 10929
 symbol: approve
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: 396396cc03c9677b
+evidence-digest: c44b36fca38df7ff
 claim: claim_mcp_approve_is_recorded_via_pipe
 span-kind: impl
 
@@ -21779,13 +21831,13 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-241
 file: crates/hueraki-cli/src/main.rs
-line-start: 12903
-line-end: 13059
+line-start: 13206
+line-end: 13365
 symbol: mcp_command_line
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: 3f623d1973e6b179
+evidence-digest: f5fbfcabc2d63221
 claim: claim_mcp_server_adds_no_path
 span-kind: impl
 
@@ -21832,12 +21884,12 @@ type: lineage
 invariant-id: REQ-INV-242
 file: crates/hueraki-cli/tests/mcp_declared.rs
 line-start: 895
-line-end: 998
+line-end: 1005
 symbol: the_proposal_tools_have_no_argument_for_the_priority_cap
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: 3e2d702fba0203e4
+evidence-digest: 890114ad4cb15a9b
 claim: claim_mcp_propose_inherits_overlay_spec_variable
 span-kind: test
 
@@ -41679,13 +41731,13 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-596
 file: crates/hueraki-cli/src/main.rs
-line-start: 7933
-line-end: 8415
+line-start: 8036
+line-end: 8530
 symbol: propose_check
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: 9dc9b0afbb69d799
+evidence-digest: a15c4a10ab9c8412
 claim: claim_proposal_inputs_are_regular_and_capped
 span-kind: impl
 
@@ -42186,13 +42238,13 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-599
 file: crates/hueraki-cli/src/main.rs
-line-start: 12903
-line-end: 13059
+line-start: 13206
+line-end: 13365
 symbol: mcp_command_line
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: 3f623d1973e6b179
+evidence-digest: f5fbfcabc2d63221
 claim: claim_mcp_show_result_is_bounded
 span-kind: impl
 
@@ -42251,19 +42303,6 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-600
 file: crates/hueraki-cli/src/main.rs
-line-start: 8449
-line-end: 8457
-symbol: SpecVocabulary
-anchor: symbol
-attributed-by: solve-crew@hueraki.dev
-date: 2026-12-24
-evidence-digest: 6b3702cbbb773e4d
-claim: claim_show_names_lists_spec_vocabulary
-span-kind: impl
-
-type: lineage
-invariant-id: REQ-INV-600
-file: crates/hueraki-cli/src/main.rs
 line-start: 8505
 line-end: 8532
 symbol: names
@@ -42271,6 +42310,19 @@ anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
 evidence-digest: e0b4cee918169a84
+claim: claim_show_names_lists_spec_vocabulary
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-600
+file: crates/hueraki-cli/src/main.rs
+line-start: 8564
+line-end: 8574
+symbol: SpecVocabulary
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-24
+evidence-digest: 7dda681060244b55
 claim: claim_show_names_lists_spec_vocabulary
 span-kind: impl
 
@@ -42290,13 +42342,13 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-601
 file: crates/hueraki-cli/src/main.rs
-line-start: 12903
-line-end: 13059
+line-start: 13206
+line-end: 13365
 symbol: mcp_command_line
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: 3f623d1973e6b179
+evidence-digest: f5fbfcabc2d63221
 claim: claim_mcp_propose_strict_names_records_nothing
 span-kind: impl
 
@@ -42329,19 +42381,6 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-602
 file: crates/hueraki-cli/src/main.rs
-line-start: 12584
-line-end: 12706
-symbol: MCP_TOOLS
-anchor: symbol
-attributed-by: solve-crew@hueraki.dev
-date: 2026-12-24
-evidence-digest: 224c789cc5a5829e
-claim: claim_mcp_link_tools_run_invariant_add_and_lineage_attach
-span-kind: impl
-
-type: lineage
-invariant-id: REQ-INV-602
-file: crates/hueraki-cli/src/main.rs
 line-start: 12801
 line-end: 12806
 symbol: mcp_is_error
@@ -42355,13 +42394,26 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-602
 file: crates/hueraki-cli/src/main.rs
-line-start: 12903
-line-end: 13059
+line-start: 12886
+line-end: 13009
+symbol: MCP_TOOLS
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-24
+evidence-digest: 3623da7ea26a1724
+claim: claim_mcp_link_tools_run_invariant_add_and_lineage_attach
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-602
+file: crates/hueraki-cli/src/main.rs
+line-start: 13206
+line-end: 13365
 symbol: mcp_command_line
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: 3f623d1973e6b179
+evidence-digest: f5fbfcabc2d63221
 claim: claim_mcp_link_tools_run_invariant_add_and_lineage_attach
 span-kind: impl
 
@@ -42381,13 +42433,13 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-603
 file: crates/hueraki-cli/src/main.rs
-line-start: 12903
-line-end: 13059
+line-start: 13206
+line-end: 13365
 symbol: mcp_command_line
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: 3f623d1973e6b179
+evidence-digest: f5fbfcabc2d63221
 claim: claim_mcp_check_coverage_runs_the_coverage_gate
 span-kind: impl
 
@@ -42751,7 +42803,7 @@ symbol: not_in_name_warning
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: d2c471ff26e40ab2
+evidence-digest: f30170fd3f93e491
 claim: claim_rule_line_traps_are_warned
 span-kind: impl
 
@@ -42759,25 +42811,25 @@ type: lineage
 invariant-id: REQ-INV-608
 file: crates/hueraki-spec/src/lib.rs
 line-start: 14606
-line-end: 14707
+line-end: 14717
 symbol: claim_rule_line_traps_are_warned_holds_for_every_form
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: 7d6c3476a7bcdd7e
+evidence-digest: 3b0f1ffd4d6170dd
 claim: claim_rule_line_traps_are_warned
 span-kind: test
 
 type: lineage
 invariant-id: REQ-INV-609
 file: crates/hueraki-cli/src/main.rs
-line-start: 7933
-line-end: 8415
+line-start: 8036
+line-end: 8530
 symbol: propose_check
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: 9dc9b0afbb69d799
+evidence-digest: a15c4a10ab9c8412
 claim: claim_propose_supersede_judges_the_spec_after_the_change
 span-kind: impl
 
@@ -42791,6 +42843,19 @@ anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
 evidence-digest: 30cb1975ed12b43e
+claim: claim_propose_supersede_judges_the_spec_after_the_change
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-609
+file: crates/hueraki-cli/tests/propose_supersede.rs
+line-start: 333
+line-end: 341
+symbol: supersede_keeps_the_names_of_the_retired_claim_known
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-24
+evidence-digest: a64eacbef683dc4c
 claim: claim_propose_supersede_judges_the_spec_after_the_change
 span-kind: test
 
@@ -42860,41 +42925,15 @@ claim: claim_apply_supersede_adds_only_the_status_line
 span-kind: test
 
 type: lineage
-invariant-id: REQ-INV-610
-file: crates/hueraki-cli/tests/propose_supersede.rs
-line-start: 339
-line-end: 358
-symbol: apply_refuses_a_record_with_an_edited_supersede_list
-anchor: symbol
-attributed-by: solve-crew@hueraki.dev
-date: 2026-12-24
-evidence-digest: b7da2f5afa57a004
-claim: claim_apply_supersede_adds_only_the_status_line
-span-kind: test
-
-type: lineage
-invariant-id: REQ-INV-610
-file: crates/hueraki-cli/tests/propose_supersede.rs
-line-start: 417
-line-end: 438
-symbol: supersede_is_part_of_the_idempotent_call
-anchor: symbol
-attributed-by: solve-crew@hueraki.dev
-date: 2026-12-24
-evidence-digest: 718564cefacfe6d2
-claim: claim_apply_supersede_adds_only_the_status_line
-span-kind: test
-
-type: lineage
 invariant-id: REQ-INV-611
 file: crates/hueraki-cli/src/main.rs
-line-start: 7204
-line-end: 7257
+line-start: 7219
+line-end: 7278
 symbol: propose_superseded_claims
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: 91180e0af9730988
+evidence-digest: 563b2091379e6c2f
 claim: claim_propose_supersede_refuses_a_claim_it_cannot_retire
 span-kind: impl
 
@@ -42927,52 +42966,52 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-612
 file: crates/hueraki-cli/src/main.rs
-line-start: 7933
-line-end: 8415
+line-start: 8036
+line-end: 8530
 symbol: propose_check
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: 9dc9b0afbb69d799
+evidence-digest: a15c4a10ab9c8412
 claim: claim_supersede_above_the_cap_needs_allow_priority
 span-kind: impl
 
 type: lineage
 invariant-id: REQ-INV-612
 file: crates/hueraki-cli/src/main.rs
-line-start: 10358
-line-end: 10627
+line-start: 10629
+line-end: 10929
 symbol: approve
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: 396396cc03c9677b
+evidence-digest: c44b36fca38df7ff
 claim: claim_supersede_above_the_cap_needs_allow_priority
 span-kind: impl
 
 type: lineage
 invariant-id: REQ-INV-612
 file: crates/hueraki-cli/tests/propose_supersede.rs
-line-start: 318
-line-end: 334
+line-start: 431
+line-end: 456
 symbol: claim_supersede_above_the_cap_needs_allow_priority
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: e99a229f6256f7a3
+evidence-digest: ce77265a819ede9f
 claim: claim_supersede_above_the_cap_needs_allow_priority
 span-kind: test
 
 type: lineage
 invariant-id: REQ-INV-613
 file: crates/hueraki-cli/src/main.rs
-line-start: 12903
-line-end: 13059
+line-start: 13206
+line-end: 13365
 symbol: mcp_command_line
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: 3f623d1973e6b179
+evidence-digest: f5fbfcabc2d63221
 claim: claim_mcp_propose_takes_supersede
 span-kind: impl
 
@@ -43005,13 +43044,13 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-614
 file: crates/hueraki-cli/src/main.rs
-line-start: 8586
-line-end: 8713
+line-start: 8721
+line-end: 8862
 symbol: fragment_name_warnings
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: c2908e3fa5076db2
+evidence-digest: 0566517641162c40
 claim: claim_declared_term_is_a_known_name
 span-kind: impl
 
@@ -43031,13 +43070,13 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-615
 file: crates/hueraki-cli/src/main.rs
-line-start: 8586
-line-end: 8713
+line-start: 8721
+line-end: 8862
 symbol: fragment_name_warnings
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: c2908e3fa5076db2
+evidence-digest: 0566517641162c40
 claim: claim_undeclared_attribute_of_a_term_is_reported
 span-kind: impl
 
@@ -43070,13 +43109,13 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-616
 file: crates/hueraki-cli/src/main.rs
-line-start: 8449
-line-end: 8457
+line-start: 8564
+line-end: 8574
 symbol: SpecVocabulary
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
-evidence-digest: 6b3702cbbb773e4d
+evidence-digest: 7dda681060244b55
 claim: claim_show_names_lists_declared_terms
 span-kind: impl
 
@@ -43091,6 +43130,201 @@ attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
 evidence-digest: e87a2d0c878020bc
 claim: claim_show_names_lists_declared_terms
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-617
+file: crates/hueraki-cli/src/main.rs
+line-start: 9447
+line-end: 9465
+symbol: ApprovalRecord
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-24
+evidence-digest: 1ebbbc99d391e94e
+claim: claim_approve_needs_each_retired_claim_confirmed
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-617
+file: crates/hueraki-cli/src/main.rs
+line-start: 10552
+line-end: 10572
+symbol: approve_unconfirmed
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-24
+evidence-digest: 7393cb0b73e2d7c3
+claim: claim_approve_needs_each_retired_claim_confirmed
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-617
+file: crates/hueraki-cli/src/main.rs
+line-start: 10629
+line-end: 10929
+symbol: approve
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-24
+evidence-digest: c44b36fca38df7ff
+claim: claim_approve_needs_each_retired_claim_confirmed
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-617
+file: crates/hueraki-cli/tests/propose_supersede.rs
+line-start: 238
+line-end: 297
+symbol: claim_approve_needs_each_retired_claim_confirmed
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-24
+evidence-digest: 690545218ce43347
+claim: claim_approve_needs_each_retired_claim_confirmed
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-617
+file: crates/hueraki-cli/tests/propose_supersede.rs
+line-start: 461
+line-end: 484
+symbol: apply_refuses_a_record_with_an_edited_supersede_list
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-24
+evidence-digest: 212c21c1cfee00fd
+claim: claim_approve_needs_each_retired_claim_confirmed
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-617
+file: crates/hueraki-cli/tests/propose_supersede.rs
+line-start: 543
+line-end: 564
+symbol: supersede_is_part_of_the_idempotent_call
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-24
+evidence-digest: 718564cefacfe6d2
+claim: claim_approve_needs_each_retired_claim_confirmed
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-618
+file: crates/hueraki-cli/src/main.rs
+line-start: 7284
+line-end: 7309
+symbol: conflict_outcomes
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-24
+evidence-digest: 2973656c484f23f8
+claim: claim_propose_supersede_reports_changed_outcomes
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-618
+file: crates/hueraki-cli/src/main.rs
+line-start: 7346
+line-end: 7359
+symbol: changed_outcomes
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-24
+evidence-digest: f4dc28e346e0b9c4
+claim: claim_propose_supersede_reports_changed_outcomes
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-618
+file: crates/hueraki-cli/src/main.rs
+line-start: 8036
+line-end: 8530
+symbol: propose_check
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-24
+evidence-digest: a15c4a10ab9c8412
+claim: claim_propose_supersede_reports_changed_outcomes
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-618
+file: crates/hueraki-cli/tests/propose_supersede.rs
+line-start: 302
+line-end: 328
+symbol: claim_propose_supersede_reports_changed_outcomes
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-24
+evidence-digest: 151135efb1c0782e
+claim: claim_propose_supersede_reports_changed_outcomes
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-619
+file: crates/hueraki-cli/src/main.rs
+line-start: 13206
+line-end: 13365
+symbol: mcp_command_line
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-24
+evidence-digest: f5fbfcabc2d63221
+claim: claim_mcp_approve_takes_retire
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-619
+file: crates/hueraki-cli/tests/propose_supersede.rs
+line-start: 591
+line-end: 614
+symbol: claim_mcp_approve_takes_retire
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-24
+evidence-digest: 8914ae3ff4f18441
+claim: claim_mcp_approve_takes_retire
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-620
+file: crates/hueraki-cli/src/main.rs
+line-start: 8625
+line-end: 8635
+symbol: types_in_use_instead
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-24
+evidence-digest: ee3aa3df48bdb146
+claim: claim_term_stands_for_the_types_in_use
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-620
+file: crates/hueraki-cli/src/main.rs
+line-start: 8721
+line-end: 8862
+symbol: fragment_name_warnings
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-24
+evidence-digest: 0566517641162c40
+claim: claim_term_stands_for_the_types_in_use
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-620
+file: crates/hueraki-cli/tests/propose_names.rs
+line-start: 596
+line-end: 620
+symbol: claim_term_stands_for_the_types_in_use
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-24
+evidence-digest: 620b244e0545ab46
+claim: claim_term_stands_for_the_types_in_use
 span-kind: test
 
 type: lineage

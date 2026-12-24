@@ -13,8 +13,9 @@ Each file `NNNN-title.md` in this directory records one decision. An ADR with
 - [ADR-0035](0035-propose-supersede.md), `propose --supersede`: replaces what
   `apply` writes in [ADR-0015](0015-propose-approve-apply.md) section 6 for a
   proposal that retires claims, adds lines to the proposal record of ADR-0015
-  section 3 and to the priority cap of its section 9, and adds an argument to
-  the `propose` tool of [ADR-0016](0016-raki-mcp-stdio-server.md) section 4.
+  section 3 and to the priority cap of its section 9, makes `approve` (its
+  section 5) ask for `--retire` for each of these claims, and adds an argument
+  to the `propose` and `approve` tools of [ADR-0016](0016-raki-mcp-stdio-server.md) section 4.
 - [ADR-0034](0034-mcp-link-tools-and-coverage.md), MCP tools `invariant_add`
   and `lineage_attach` and coverage through `check`: replaces the tool count
   and list of [ADR-0033](0033-mcp-show-tool-and-strict-names.md) section 1,

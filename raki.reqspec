@@ -491,7 +491,7 @@ policy plugin_hook_refuses_raw_spec_edits
   must e.hook_message contains "apply"
   must e.edit_target_file == unchanged
 }
-source stderr_reference = markdown("docs/reference/cli.md") lines 2818..2824
+source stderr_reference = markdown("docs/reference/cli.md") lines 2837..2843
 
 policy stderr_failure_never_panics
   owner cli_crew
@@ -681,7 +681,7 @@ policy quote_hash_absent_salt_never_tampered
   must_not q.quote_verdict == tampered
 }
 
-source propose_overlay_words_reference = markdown("docs/reference/cli.md") lines 2954..2958
+source propose_overlay_words_reference = markdown("docs/reference/cli.md") lines 2973..2977
 
 policy propose_refuses_overlay_words
   owner cli_crew
@@ -695,7 +695,7 @@ policy propose_refuses_overlay_words
   must_not f.proposal_record == written
   must_not f.refusal_message == prints_words
 }
-source check_flagged_source_reference = markdown("docs/reference/cli.md") lines 2991..2995
+source check_flagged_source_reference = markdown("docs/reference/cli.md") lines 3010..3014
 
 policy check_flagged_source_fails
   owner cli_crew
@@ -709,7 +709,7 @@ policy check_flagged_source_fails
   must s.intent_json_status == drift
   must_not s.intent_ok_line == printed
 }
-source check_current_evidence_reference = markdown("docs/reference/cli.md") lines 2996..2999
+source check_current_evidence_reference = markdown("docs/reference/cli.md") lines 3015..3018
 
 policy check_only_verified_is_evidence
   owner cli_crew
@@ -721,7 +721,7 @@ policy check_only_verified_is_evidence
   must e.evidence_flag == false
   must_not e.current_count == includes_source
 }
-source strict_sources_reference = markdown("docs/reference/cli.md") lines 3000..3003
+source strict_sources_reference = markdown("docs/reference/cli.md") lines 3019..3022
 
 policy strict_sources_refuses_unsafe_source
   owner cli_crew
@@ -734,7 +734,7 @@ policy strict_sources_refuses_unsafe_source
   must u.strict_error_line == printed_on_stderr
   must_not u.strict_check_outcome == ok
 }
-source public_private_source_reference = markdown("docs/reference/cli.md") lines 3004..3009
+source public_private_source_reference = markdown("docs/reference/cli.md") lines 3023..3028
 
 policy public_refuses_private_source
   owner cli_crew
@@ -748,7 +748,7 @@ policy public_refuses_private_source
   must v.public_json_diagnostic_kind == private_in_public
   must_not v.public_check_outcome == ok
 }
-source require_attested_reference = markdown("docs/reference/cli.md") lines 3010..3015
+source require_attested_reference = markdown("docs/reference/cli.md") lines 3029..3034
 
 policy require_attested_refuses_unattested
   owner cli_crew
@@ -762,7 +762,7 @@ policy require_attested_refuses_unattested
   must_not a.attested_reading == yes
   must_not a.attested_check_outcome == ok
 }
-source trust_rev_signers_reference = markdown("docs/reference/cli.md") lines 3016..3021
+source trust_rev_signers_reference = markdown("docs/reference/cli.md") lines 3035..3040
 
 policy trust_rev_reads_signers_at_revision
   owner cli_crew
@@ -777,7 +777,7 @@ policy trust_rev_reads_signers_at_revision
   must_not t.allowed_signers_read_from == working_tree
   must_not t.trust_rev_check_outcome == ok
 }
-source overlay_collision_reference = markdown("docs/reference/cli.md") lines 3180..3186
+source overlay_collision_reference = markdown("docs/reference/cli.md") lines 3199..3205
 
 policy overlay_collision_refused
   owner cli_crew
@@ -791,7 +791,7 @@ policy overlay_collision_refused
   must_not c.redeclared_id_binding == bound
   must_not c.overlay_check_outcome == ok
 }
-source propose_private_source_reference = markdown("docs/reference/cli.md") lines 3187..3191
+source propose_private_source_reference = markdown("docs/reference/cli.md") lines 3206..3210
 
 policy propose_private_source_not_into_public
   owner cli_crew
@@ -804,7 +804,7 @@ policy propose_private_source_not_into_public
   must_not p.fragment_write_target == public_spec
 }
 
-source source_repair_reference = markdown("docs/reference/cli.md") lines 3486..3492
+source source_repair_reference = markdown("docs/reference/cli.md") lines 3505..3511
 
 policy source_repin_needs_approved_proposal
   owner cli_crew
@@ -817,7 +817,7 @@ policy source_repin_needs_approved_proposal
   must_not r.source_repair_spec_writer == bulk_or_single_repin_call
 }
 
-source approve_alias_reference = markdown("docs/reference/cli.md") lines 3583..3588
+source approve_alias_reference = markdown("docs/reference/cli.md") lines 3602..3607
 
 policy approve_records_alias_not_email
   owner cli_crew
@@ -830,7 +830,7 @@ policy approve_records_alias_not_email
   must_not a.approval_record_holds == declared_person_email
 }
 
-source supersedes_attested_reference = markdown("docs/reference/cli.md") lines 3675..3679
+source supersedes_attested_reference = markdown("docs/reference/cli.md") lines 3694..3698
 
 policy supersedes_needs_attested_successor
   owner cli_crew
@@ -843,7 +843,7 @@ policy supersedes_needs_attested_successor
   must_not s.superseded_target_reads == replaced_by_successor
 }
 
-source supersedes_errors_reference = markdown("docs/reference/cli.md") lines 3680..3685
+source supersedes_errors_reference = markdown("docs/reference/cli.md") lines 3699..3704
 
 policy supersedes_unknown_or_cycle_fails
   owner cli_crew
@@ -856,7 +856,7 @@ policy supersedes_unknown_or_cycle_fails
   must_not s.supersedes_cycle_error_lines == one_per_member
 }
 
-source superseded_only_reference = markdown("docs/reference/cli.md") lines 3686..3689
+source superseded_only_reference = markdown("docs/reference/cli.md") lines 3705..3708
 
 policy superseded_only_claim_reported
   owner cli_crew
@@ -869,7 +869,7 @@ policy superseded_only_claim_reported
   must_not c.superseded_only_report_changes == check_exit_code
 }
 
-source cite_successors_reference = markdown("docs/reference/cli.md") lines 3690..3695
+source cite_successors_reference = markdown("docs/reference/cli.md") lines 3709..3714
 
 policy successor_citation_edit_needs_approved_proposal
   owner cli_crew
@@ -956,7 +956,7 @@ policy propose_unknown_base_not_ok
   must p.unknown_base_clean_fragment_exit_code == 1
 }
 
-source solver_overlay_spec_reference = markdown("docs/reference/cli.md") lines 3192..3196
+source solver_overlay_spec_reference = markdown("docs/reference/cli.md") lines 3211..3215
 
 policy solver_commands_read_overlay_spec
   owner cli_crew
@@ -1692,7 +1692,7 @@ policy check_without_url_source_is_unchanged
   must c.plain_check_output_and_exit == as_before
 }
 
-source check_state_lines_reference = markdown("docs/reference/cli.md") lines 3042..3047 hash "8329e626422cdbcc"
+source check_state_lines_reference = markdown("docs/reference/cli.md") lines 3061..3066 hash "8329e626422cdbcc"
 
 policy check_prints_one_state_line_per_url_source
   owner cli_crew
@@ -1742,7 +1742,7 @@ policy unflagged_intent_states_exit_0
   must s.unflagged_json_status == ok
 }
 
-source check_overlay_record_errors_reference = markdown("docs/reference/cli.md") lines 3416..3419 hash "84c4f89b3df7a0f9"
+source check_overlay_record_errors_reference = markdown("docs/reference/cli.md") lines 3435..3438 hash "84c4f89b3df7a0f9"
 
 policy malformed_or_unreadable_overlay_never_verifies
   owner cli_crew
@@ -1785,7 +1785,7 @@ policy strict_sources_error_codes
   must f.strict_codes contains "overlay-tracked"
 }
 
-source check_require_intent_reference = markdown("docs/reference/cli.md") lines 3029..3029 hash "40992aff8955a50f"
+source check_require_intent_reference = markdown("docs/reference/cli.md") lines 3048..3048 hash "40992aff8955a50f"
 
 policy require_intent_fails_every_lost_source
   owner cli_crew
@@ -1838,7 +1838,7 @@ policy only_a_self_statement_counts_toward_attestation
   must_not s.third_party_handle == counted_toward_attestation
 }
 
-source check_intent_json_reference = markdown("docs/reference/cli.md") lines 3421..3423 hash "6c2f8872b5ec000e"
+source check_intent_json_reference = markdown("docs/reference/cli.md") lines 3440..3442 hash "6c2f8872b5ec000e"
 
 policy check_intent_json
   owner cli_crew
@@ -2111,7 +2111,7 @@ policy approval_record_with_email_is_unattested_legacy
   must_not a.legacy_approval_counted_in == approvals_attested
 }
 
-source supersession_without_attestation_reference = markdown("docs/reference/cli.md") lines 3699..3702 hash "dbfc0e03ebf66352"
+source supersession_without_attestation_reference = markdown("docs/reference/cli.md") lines 3718..3721 hash "dbfc0e03ebf66352"
 
 policy supersession_is_unconditional_without_require_attested
   owner cli_crew
@@ -2159,7 +2159,7 @@ policy supersedes_errors_are_not_behind_a_flag
   must e.supersedes_error_new_status_values == 0
 }
 
-source supersedes_tombstone_reference = markdown("docs/reference/cli.md") lines 3712..3715 hash "235e8fb17b6a6505"
+source supersedes_tombstone_reference = markdown("docs/reference/cli.md") lines 3731..3734 hash "235e8fb17b6a6505"
 
 policy supersedes_is_not_matched_against_tombstones
   owner cli_crew
@@ -2172,7 +2172,7 @@ policy supersedes_is_not_matched_against_tombstones
   must t.purged_old_source_with_spec_line_state == "replaced by <alias>"
 }
 
-source replaced_source_counts_reference = markdown("docs/reference/cli.md") lines 3710..3712 hash "575fd4780839f046"
+source replaced_source_counts_reference = markdown("docs/reference/cli.md") lines 3729..3731 hash "575fd4780839f046"
 
 policy superseded_source_is_neither_evidence_nor_lost
   owner cli_crew
@@ -5431,7 +5431,7 @@ policy extract_version_error_exit_codes
   must e.extract_version_error_stdout == empty
 }
 
-source clidoc_l3028_3031 = markdown("docs/reference/cli.md") lines 2931..2933 hash "23133c76bbaebcd8"
+source clidoc_l3028_3031 = markdown("docs/reference/cli.md") lines 2950..2952 hash "23133c76bbaebcd8"
 
 policy ingest_presence_band_exit
   owner cli_crew
@@ -5694,7 +5694,7 @@ policy invariants_list_error_exits
   must i.invariants_list_error_stdout == empty
 }
 
-source clidoc_l3033_3037 = markdown("docs/reference/cli.md") lines 2935..2938 hash "8bebf6cc23d4ec06"
+source clidoc_l3033_3037 = markdown("docs/reference/cli.md") lines 2954..2957 hash "8bebf6cc23d4ec06"
 
 policy backlog_gates_on_backlog_findings_only
   owner cli_crew
@@ -6816,7 +6816,7 @@ policy export_guard_refuses_unallowed_identity
   must e.role_identity_source == configuration_not_code
 }
 
-source proposal_inputs_reference = markdown("docs/reference/cli.md") lines 3809..3814 hash "2ef65f591c73a15d"
+source proposal_inputs_reference = markdown("docs/reference/cli.md") lines 3828..3833 hash "2ef65f591c73a15d"
 
 policy proposal_inputs_are_regular_and_capped
   owner cli_crew
@@ -6993,11 +6993,11 @@ policy rule_line_traps_are_warned
   must_not w.rule_warning_given_for == claim_that_is_not_solved
 }
 
-source supersede_writes_adr = markdown("docs/adr/0035-propose-supersede.md") lines 42..57 hash "230ff8985f380454"
-source supersede_refusals_adr = markdown("docs/adr/0035-propose-supersede.md") lines 61..74 hash "ff411acfdea76795"
-source supersede_approver_adr = markdown("docs/adr/0035-propose-supersede.md") lines 78..93 hash "a2483fa104f7a1f5"
-source supersede_cap_adr = markdown("docs/adr/0035-propose-supersede.md") lines 97..101 hash "7f3d6caaf605ce52"
-source supersede_mcp_adr = markdown("docs/adr/0035-propose-supersede.md") lines 105..106 hash "0689a3d1b74f6582"
+source supersede_writes_adr = markdown("docs/adr/0035-propose-supersede.md") lines 44..66 hash "a74bb35b0ae7dc7f"
+source supersede_refusals_adr = markdown("docs/adr/0035-propose-supersede.md") lines 70..83 hash "ff411acfdea76795"
+source supersede_approver_adr = markdown("docs/adr/0035-propose-supersede.md") lines 87..112 hash "4b719a89a7f4e3e0"
+source supersede_cap_adr = markdown("docs/adr/0035-propose-supersede.md") lines 116..120 hash "7f3d6caaf605ce52"
+source supersede_mcp_adr = markdown("docs/adr/0035-propose-supersede.md") lines 124..128 hash "90b13ee8a9d84f67"
 
 policy propose_supersede_judges_the_spec_after_the_change
   owner cli_crew
@@ -7012,13 +7012,36 @@ policy propose_supersede_judges_the_spec_after_the_change
 policy apply_supersede_adds_only_the_status_line
   owner cli_crew
   priority P0
-  source supersede_approver_adr
+  source supersede_writes_adr
 {
   forall p : raki.SupersedingProposal
   must p.supersede_apply_edit_of_a_retired_claim == status_superseded_in_its_head_only
   must p.supersede_apply_writes == retired_and_new_claims_in_one_write
-  must p.supersede_record_and_approve_name == each_retired_claim_and_its_owner
+}
+
+policy approve_needs_each_retired_claim_confirmed
+  owner cli_crew
+  priority P0
+  source supersede_approver_adr
+{
+  forall p : raki.SupersedingProposal
+  must p.supersede_approve_without_each_retire_flag == refused_and_nothing_written
+  must p.supersede_approve_refusal_names == each_unconfirmed_claim_and_its_owner
+  must p.supersede_retire_flag_for_another_claim == usage_error
+  must p.supersede_approval_record_names == each_retired_claim_and_its_owner
   must p.supersede_edited_list_outcome == refused_by_candidate_digest
+  must p.supersede_idempotency_key_covers == the_retired_claims
+}
+
+policy propose_supersede_reports_changed_outcomes
+  owner cli_crew
+  priority P1
+  source supersede_writes_adr
+{
+  forall p : raki.SupersedingProposal
+  where p.supersede_winner_between_claims_that_stay == changed
+  must p.supersede_changed_outcome_report == conflict_claims_and_winner_before_and_after
+  must p.supersede_changed_outcome_effect_on_status == none
 }
 
 policy propose_supersede_refuses_a_claim_it_cannot_retire
@@ -7052,9 +7075,19 @@ policy mcp_propose_takes_supersede
   must t.mcp_propose_supersede_argument == optional_array_of_claim_ids
 }
 
-source declared_term_known_adr = markdown("docs/adr/0036-declared-terms-are-known-names.md") lines 38..46 hash "d5271d6768437ef7"
-source undeclared_attribute_adr = markdown("docs/adr/0036-declared-terms-are-known-names.md") lines 48..55 hash "dbd1a2c14e7d0fb4"
-source show_names_terms_adr = markdown("docs/adr/0036-declared-terms-are-known-names.md") lines 59..66 hash "689278d975ce98a4"
+policy mcp_approve_takes_retire
+  owner cli_crew
+  priority P0
+  source supersede_mcp_adr
+{
+  forall t : raki.McpApproveTool
+  must t.mcp_approve_retire_argument == optional_array_of_claim_ids
+  must t.mcp_approve_without_retire_of_a_retired_claim == refused_naming_the_claims
+}
+
+source declared_term_known_adr = markdown("docs/adr/0036-declared-terms-are-known-names.md") lines 39..51 hash "700c0f63143ad9fb"
+source undeclared_attribute_adr = markdown("docs/adr/0036-declared-terms-are-known-names.md") lines 52..59 hash "dbd1a2c14e7d0fb4"
+source show_names_terms_adr = markdown("docs/adr/0036-declared-terms-are-known-names.md") lines 63..70 hash "689278d975ce98a4"
 
 policy declared_term_is_a_known_name
   owner cli_crew
@@ -7062,9 +7095,19 @@ policy declared_term_is_a_known_name
   source declared_term_known_adr
 {
   forall p : raki.ProposeNameCheckRun
-  where p.forall_type_names_a_declared_term == yes
+  where p.forall_type_known_through_a_declared_term == yes
   must p.declared_term_forall_type == known_entity
   must p.declared_term_attr_names == known_attributes
+}
+
+policy term_stands_for_the_types_in_use
+  owner cli_crew
+  priority P1
+  source declared_term_known_adr
+{
+  forall p : raki.ProposeNameCheckRun
+  where p.claims_in_force_use_the_term_under == another_full_type
+  must p.other_module_prefix_report == unknown_entity_naming_the_type_in_use
 }
 
 policy undeclared_attribute_of_a_term_is_reported
