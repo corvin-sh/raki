@@ -493,6 +493,137 @@ fn names_of_the_overlay_spec_are_known() {
 }
 
 // ---------------------------------------------------------------------------
+// Declared terms (ADR-0036)
+// ---------------------------------------------------------------------------
+
+const ORDER_TERM: &str = "term Order owner al \"A request to buy one cart.\"\n  \
+                          attr state : String\n  attr shipping.country : String\n";
+
+fn order_claim(name: &str, assertion: &str) -> String {
+    claim(
+        "requirement",
+        name,
+        "P1",
+        &["forall o : shop.Order", assertion],
+    )
+}
+
+/// `claim_declared_term_is_a_known_name`: a term of the spec, of the
+/// candidate or of the overlay spec makes the matching `forall` type and its
+/// `attr` names known. Without the term the same candidate warns twice.
+#[test]
+fn claim_declared_term_is_a_known_name() {
+    let rule = order_claim("order_state", "must o.state == paid");
+    let nested = order_claim("order_country", "must o.shipping.country == de");
+    let undeclared = fixture(&base(), &rule).propose(&["--strict-names"]);
+    assert_eq!(undeclared.code, Some(1));
+    assert_eq!(warning_lines(&undeclared.stderr).len(), 2);
+
+    let with_term = format!("{}{ORDER_TERM}", base());
+    for (spec, fragment) in [
+        (with_term.clone(), rule.clone()),
+        (with_term, nested),
+        (base(), format!("{ORDER_TERM}{rule}")),
+        (base(), format!("{rule}{ORDER_TERM}")),
+    ] {
+        let run = fixture(&spec, &fragment).propose(&["--strict-names"]);
+        assert_eq!(run.code, Some(0), "{fragment}: {}", run.stderr);
+        assert!(run.stdout.ends_with(OK_LINE), "stdout: {}", run.stdout);
+        assert!(run.stderr.is_empty(), "stderr: {}", run.stderr);
+    }
+
+    let fx = fixture(&base(), &rule);
+    let overlay = fx._dir.write(
+        "overlay.reqspec",
+        &format!("extends \"shop\"\n{ORDER_TERM}"),
+    );
+    let layered = fx.propose(&["--strict-names", "--overlay-spec", &overlay]);
+    assert_eq!(layered.code, Some(0), "stderr: {}", layered.stderr);
+}
+
+/// `claim_undeclared_attribute_of_a_term_is_reported`: the term makes only
+/// its own attributes known, whole names only. An attribute that a claim of
+/// the spec uses stays known, and a term makes no `subject` known.
+#[test]
+fn claim_undeclared_attribute_of_a_term_is_reported() {
+    let spec = format!(
+        "{}{ORDER_TERM}{}",
+        base(),
+        order_claim("order_total", "must o.total_cents >= 1")
+    );
+    for (assertion, name) in [
+        ("must o.stat == paid", "shop.Order.stat"),
+        ("must o.shipping == fast", "shop.Order.shipping"),
+        ("must o.state.code == paid", "shop.Order.state.code"),
+    ] {
+        let fx = fixture(&spec, &order_claim("order_new", assertion));
+        let run = fx.propose(&["--strict-names"]);
+        assert_eq!(run.code, Some(1), "{assertion}");
+        assert_eq!(
+            warning_lines(&run.stderr),
+            [format!(
+                "raki propose: name warning: claim=claim_order_new kind=unknown_attribute \
+                 name={name}: attribute `{name}` is used by no claim of the spec and is not \
+                 declared by term `Order`"
+            )]
+        );
+    }
+    let used = fixture(
+        &spec,
+        &order_claim("order_cap", "must o.total_cents <= 900"),
+    );
+    assert_eq!(used.propose(&["--strict-names"]).code, Some(0));
+
+    let by_subject = claim(
+        "requirement",
+        "order_subject",
+        "P1",
+        &["subject shop.Order", "must shop.max_items <= 50"],
+    );
+    let run = fixture(&spec, &by_subject).propose(&["--strict-names"]);
+    assert_eq!(run.code, Some(1));
+    assert!(
+        run.stderr.contains("kind=unknown_entity name=shop.Order:"),
+        "stderr: {}",
+        run.stderr
+    );
+}
+
+/// `claim_show_names_lists_declared_terms`: the terms come last, sorted,
+/// with their attributes, in text and in JSON; `--after` reaches them.
+#[test]
+fn claim_show_names_lists_declared_terms() {
+    let spec = format!(
+        "{}{ORDER_TERM}term Cart owner al \"What a visitor collects.\"\n",
+        base()
+    );
+    let fx = fixture(&spec, "");
+    let before = raki(&["show", &fixture(&base(), "").spec, "--names"]);
+    let text = raki(&["show", &fx.spec, "--names"]);
+    assert_eq!(text.code, Some(0), "stderr: {}", text.stderr);
+    assert_eq!(
+        text.stdout,
+        format!(
+            "{}term Cart\nterm Order attributes=state,shipping.country\n",
+            before.stdout
+        )
+    );
+    let after = before.stdout.lines().count().to_string();
+    let json = raki(&[
+        "show", &fx.spec, "--names", "--after", &after, "--format", "json",
+    ]);
+    assert!(
+        json.stdout.contains(
+            "\"items\":[{\"kind\":\"term\",\"name\":\"Cart\",\"attributes\":[]},\
+             {\"kind\":\"term\",\"name\":\"Order\",\
+             \"attributes\":[\"state\",\"shipping.country\"]}]"
+        ),
+        "stdout: {}",
+        json.stdout
+    );
+}
+
+// ---------------------------------------------------------------------------
 // Known names stay silent
 // ---------------------------------------------------------------------------
 

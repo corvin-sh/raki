@@ -6184,7 +6184,7 @@ policy ingest_owner_directory_and_priority_rows
 # states only what the code does today (built code is the source of truth).
 # ----
 
-source b1_reqspec_l625_632 = markdown("docs/reqspec.md") lines 675..682 hash "95b848e4701ab987"
+source b1_reqspec_l625_632 = markdown("docs/reqspec.md") lines 676..683 hash "95b848e4701ab987"
 
 policy core_id_types_reject_invalid_identifiers
   owner cli_crew
@@ -7050,4 +7050,38 @@ policy mcp_propose_takes_supersede
 {
   forall t : raki.McpProposeTool
   must t.mcp_propose_supersede_argument == optional_array_of_claim_ids
+}
+
+source declared_term_known_adr = markdown("docs/adr/0036-declared-terms-are-known-names.md") lines 38..46 hash "d5271d6768437ef7"
+source undeclared_attribute_adr = markdown("docs/adr/0036-declared-terms-are-known-names.md") lines 48..55 hash "dbd1a2c14e7d0fb4"
+source show_names_terms_adr = markdown("docs/adr/0036-declared-terms-are-known-names.md") lines 59..66 hash "689278d975ce98a4"
+
+policy declared_term_is_a_known_name
+  owner cli_crew
+  priority P1
+  source declared_term_known_adr
+{
+  forall p : raki.ProposeNameCheckRun
+  where p.forall_type_names_a_declared_term == yes
+  must p.declared_term_forall_type == known_entity
+  must p.declared_term_attr_names == known_attributes
+}
+
+policy undeclared_attribute_of_a_term_is_reported
+  owner cli_crew
+  priority P1
+  source undeclared_attribute_adr
+{
+  forall p : raki.ProposeNameCheckRun
+  where p.attribute_declared_by_term_or_used_by_a_claim == no
+  must p.undeclared_attribute_report == unknown_attribute
+}
+
+policy show_names_lists_declared_terms
+  owner cli_crew
+  priority P1
+  source show_names_terms_adr
+{
+  forall s : raki.ShowNamesRun
+  must s.show_names_declared_terms == listed_last_with_their_attributes
 }

@@ -4,6 +4,11 @@ All notable changes to this project are recorded here.
 
 ## Unreleased
 
+- A word declared with `term`, in the spec or in the candidate, is a known name
+  for `raki propose`: the matching `forall` type and the `attr` names of the
+  term give no name warning and pass `--strict-names`. An attribute the term
+  does not declare is still reported. `raki show --names` lists the declared
+  terms after the other names, with the new kind `term`. See ADR-0036.
 - `raki propose --supersede CLAIM-ID` (repeatable) retires claims of the spec
   in the same proposal that adds the new ones. The candidate is judged against
   the spec as it would be after the change, `approve` names each retired claim

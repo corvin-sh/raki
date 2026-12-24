@@ -4332,6 +4332,11 @@ enum SpecName {
         alias: Option<String>,
         subjects: std::collections::BTreeSet<String>,
     },
+    /// A declared term with its attributes, in the order written (ADR-0036).
+    Term {
+        name: String,
+        attributes: Vec<String>,
+    },
 }
 
 impl SpecName {
@@ -4354,6 +4359,11 @@ impl SpecName {
                 ("alias", json_opt_string(alias.as_deref())),
                 ("subjects", json_string_array(subjects.iter())),
             ]),
+            SpecName::Term { name, attributes } => json_object(&[
+                ("kind", json_string("term")),
+                ("name", json_string(name)),
+                ("attributes", json_string_array(attributes.iter())),
+            ]),
         }
     }
 
@@ -4362,6 +4372,10 @@ impl SpecName {
         match self {
             SpecName::Subject(name) => format!("subject {name}"),
             SpecName::Forall(name) => format!("forall {name}"),
+            SpecName::Term { name, attributes } if attributes.is_empty() => format!("term {name}"),
+            SpecName::Term { name, attributes } => {
+                format!("term {name} attributes={}", attributes.join(","))
+            }
             SpecName::Attribute {
                 id,
                 alias,
@@ -4487,7 +4501,7 @@ fn show(args: Vec<String>, format: SpecFormat) {
 /// `raki show <path> --names` (ADR-0033 section 4): the names of the
 /// vocabulary the name check of `raki propose` reads.
 fn show_names(document: &hueraki_spec::ReqSpecDocument, options: &ShowOptions, format: SpecFormat) {
-    let names = SpecVocabulary::of(&document.claims).names();
+    let names = SpecVocabulary::of(&document.claims, &document.terms).names();
     let page = options.page((1..).zip(names).collect());
     if format == SpecFormat::Json {
         let items: Vec<String> = page.items.iter().map(SpecName::json).collect();
@@ -8299,6 +8313,7 @@ fn propose_check(
     // the advisories, which both forms of the command report.
     let name_warnings = fragment_name_warnings(
         &base.claims,
+        &candidate.terms,
         candidate
             .claims
             .iter()
@@ -8428,7 +8443,8 @@ struct VocabAssertion {
 }
 
 /// The vocabulary of a spec (ADR-0027 section 1): the entities and the
-/// attributes of its claims, whatever their status.
+/// attributes of its claims, whatever their status, and its declared terms
+/// (ADR-0036).
 #[derive(Default)]
 struct SpecVocabulary {
     /// Every name after `subject`.
@@ -8436,11 +8452,22 @@ struct SpecVocabulary {
     /// Every `forall` type of a claim that has an assertion.
     forall_types: std::collections::BTreeSet<String>,
     assertions: Vec<VocabAssertion>,
+    /// Every declared term with the names of its attributes.
+    terms: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 impl SpecVocabulary {
-    fn of<'a>(claims: impl IntoIterator<Item = &'a hueraki_core::Claim>) -> Self {
+    fn of<'a>(
+        claims: impl IntoIterator<Item = &'a hueraki_core::Claim>,
+        terms: &[hueraki_spec::TermDeclaration],
+    ) -> Self {
         let mut vocabulary = SpecVocabulary::default();
+        for term in terms {
+            let attributes = term.attributes.iter().map(|attr| attr.name.clone());
+            vocabulary
+                .terms
+                .insert(term.name.clone(), attributes.collect());
+        }
         for claim in claims {
             if let Some(subject) = &claim.subject {
                 vocabulary.subjects.insert(subject.entity_type.clone());
@@ -8460,9 +8487,21 @@ impl SpecVocabulary {
         vocabulary
     }
 
-    /// The names as a list (ADR-0033 section 4): the subjects, the `forall`
-    /// types and the full attribute ids, each group sorted and without
-    /// repeats.
+    /// The term a `forall` type names, with its attributes: the term whose
+    /// name is the type or its last segment, as the enum value check binds
+    /// it (ADR-0029 section 4).
+    fn term_of(&self, forall_type: &str) -> Option<(&str, &[String])> {
+        let name = forall_type
+            .rsplit_once('.')
+            .map_or(forall_type, |(_, last)| last);
+        self.terms
+            .get_key_value(name)
+            .map(|(name, attributes)| (name.as_str(), attributes.as_slice()))
+    }
+
+    /// The names as a list (ADR-0033 section 4, ADR-0036): the subjects, the
+    /// `forall` types, the full attribute ids and the declared terms, each
+    /// group sorted and without repeats.
     fn names(&self) -> Vec<SpecName> {
         use std::collections::{BTreeMap, BTreeSet};
         let mut attributes: BTreeMap<&str, (Option<&str>, BTreeSet<String>)> = BTreeMap::new();
@@ -8481,7 +8520,15 @@ impl SpecVocabulary {
                     alias: alias.map(str::to_owned),
                     subjects,
                 });
-        subjects.chain(forall_types).chain(attributes).collect()
+        let terms = self.terms.iter().map(|(name, attributes)| SpecName::Term {
+            name: name.clone(),
+            attributes: attributes.clone(),
+        });
+        subjects
+            .chain(forall_types)
+            .chain(attributes)
+            .chain(terms)
+            .collect()
     }
 }
 
@@ -8532,11 +8579,13 @@ impl NameWarning {
 
 /// The name check of `raki propose` (ADR-0027 section 2): the warnings of
 /// the `fragment` claims against the vocabulary of the `base` claims, in
-/// document order, one per claim, kind and name. Pure. The names of the
-/// fragment itself are never known names, and a base with no claim gives no
-/// warning.
+/// document order, one per claim, kind and name. Pure. The names that only
+/// the fragment uses are never known names, and a base with no claim gives
+/// no warning. `terms` are the declared terms of the spec and of the
+/// fragment: a declared word is a known name (ADR-0036).
 fn fragment_name_warnings<'a>(
     base: &[hueraki_core::Claim],
+    terms: &[hueraki_spec::TermDeclaration],
     fragment: impl IntoIterator<Item = &'a hueraki_core::Claim>,
 ) -> Vec<NameWarning> {
     use std::collections::BTreeSet;
@@ -8544,7 +8593,7 @@ fn fragment_name_warnings<'a>(
     if base.is_empty() {
         return Vec::new();
     }
-    let vocabulary = SpecVocabulary::of(base);
+    let vocabulary = SpecVocabulary::of(base, terms);
     let mut warnings: Vec<NameWarning> = Vec::new();
     for claim in fragment {
         let warning = |kind: &'static str, name: &str, message: String| NameWarning {
@@ -8574,7 +8623,10 @@ fn fragment_name_warnings<'a>(
             let subject = hueraki_solver::assertion_subject(claim, assertion);
             let forall = hueraki_solver::forall_type(assertion);
             found.extend(subject.and_then(unknown_subject));
-            if let Some(forall) = forall.filter(|ty| !vocabulary.forall_types.contains(*ty)) {
+            let term = forall.and_then(|ty| vocabulary.term_of(ty));
+            if let Some(forall) =
+                forall.filter(|ty| term.is_none() && !vocabulary.forall_types.contains(*ty))
+            {
                 found.push(warning(
                     NAME_UNKNOWN_ENTITY,
                     forall,
@@ -8589,10 +8641,24 @@ fn fragment_name_warnings<'a>(
                 .filter(|known| attribute.reaches(&known.attribute))
                 .collect();
             if reached.is_empty() {
+                // The attribute as an `attr` line writes it, when the
+                // property is on the `forall` variable.
+                let own = forall
+                    .filter(|_| attribute.alias().is_some())
+                    .and_then(|ty| name.strip_prefix(ty)?.strip_prefix('.'));
+                let undeclared = match (term, own) {
+                    (Some((_, declared)), Some(own)) if declared.iter().any(|a| a == own) => {
+                        continue;
+                    }
+                    (Some((term, _)), Some(_)) => {
+                        format!(" and is not declared by term `{term}`")
+                    }
+                    _ => String::new(),
+                };
                 found.push(warning(
                     NAME_UNKNOWN_ATTRIBUTE,
                     name,
-                    format!("attribute `{name}` is used by no claim of the spec"),
+                    format!("attribute `{name}` is used by no claim of the spec{undeclared}"),
                 ));
                 continue;
             }
@@ -14681,7 +14747,8 @@ written in the file, from its header to its closing `}`.
   --subject <name>
                   only the claims with exactly this subject
   --names         the names the claims use instead of the claims: every
-                  subject, `forall` type and full attribute id, the
+                  subject, `forall` type and full attribute id, and
+                  every declared `term` with its attributes, the
                   names `raki propose` knows
   --limit <n>     print at most <n> items, 1 to 200
   --after <n>     leave out everything up to place <n>: the place of a
@@ -34080,7 +34147,7 @@ mod spec_format_tests {
             .iter()
             .filter(|claim| claim.id.as_str() == "claim_frag")
             .collect();
-        let warnings = fragment_name_warnings(&base.claims, fragment.iter().copied());
+        let warnings = fragment_name_warnings(&base.claims, &[], fragment.iter().copied());
         let found: Vec<(&str, &str)> = warnings
             .iter()
             .map(|warning| (warning.kind, warning.name.as_str()))
@@ -34101,9 +34168,9 @@ mod spec_format_tests {
             "name warning: claim=claim_frag kind=unknown_entity name=s.b: subject `s.b` is \
              the subject of no claim of the spec"
         );
-        assert!(fragment_name_warnings(&[], fragment.iter().copied()).is_empty());
+        assert!(fragment_name_warnings(&[], &[], fragment.iter().copied()).is_empty());
         // The base against itself: every name is known.
-        assert!(fragment_name_warnings(&base.claims, base.claims.iter()).is_empty());
+        assert!(fragment_name_warnings(&base.claims, &[], base.claims.iter()).is_empty());
     }
 
     #[test]
