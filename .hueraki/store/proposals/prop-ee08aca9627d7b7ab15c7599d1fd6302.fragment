@@ -1,0 +1,32 @@
+
+source term_extension_adr = markdown("docs/adr/0036-term-extension-and-term-owner-approval.md") lines 58..65 hash "cec86cc50893c52b"
+
+policy fragment_term_header_repeat_extends_term
+  owner cli_crew
+  priority P1
+  source term_extension_adr
+{
+  forall t : raki.RepeatedTermHeader
+  where t.repeated_term_header == equal_header_in_a_later_text_with_attr_lines
+  must t.repeated_term_header_outcome == attributes_added_to_the_term
+  must t.repeated_term_blocks_in_the_written_file == 1
+  must_not t.repeated_term_header_with_other_owner_or_definition == accepted
+  must_not t.repeated_term_attribute_the_term_has == accepted
+  must_not t.leading_attr_line_of_a_later_text == read_into_the_last_term
+}
+
+source term_owner_approval_adr = markdown("docs/adr/0036-term-extension-and-term-owner-approval.md") lines 137..141 hash "3629c4e175eec6af"
+
+policy declaration_proposal_approved_by_term_owner_only
+  owner cli_crew
+  priority P1
+  source term_owner_approval_adr
+{
+  forall p : raki.TermProposal
+  where p.proposal_fragment_term_lines != none
+  must p.term_proposal_approver == person_the_term_line_names_as_owner
+  must p.term_proposal_other_by_exit_code == 2
+  must p.term_proposal_other_by_store_writes == 0
+  must p.term_proposal_fragment_digest_checked == before_the_owner_is_read
+  must_not p.term_proposal_other_by_outcome == approved
+}

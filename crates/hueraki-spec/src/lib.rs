@@ -69,6 +69,39 @@ pub struct ReqSpecDocument {
     /// `claim_x`. Filled by [`parse_reqspec`]; empty for a document built
     /// with [`ReqSpecDocument::new`] and the `push_*` methods.
     pub claim_spans: Vec<ClaimSpan>,
+    /// The `term` blocks as written, in the order written (ADR-0036): the
+    /// declaration of each term, and each block of a later text that adds
+    /// `attr` lines to it. `terms` holds one entry per term; this holds one
+    /// per block. Empty for a spec with no `term` line.
+    pub term_blocks: Vec<TermBlock>,
+}
+
+/// One `term` line with the `attr` lines that follow it, as written
+/// (ADR-0036): the declaration of a term, or a block of a later text that
+/// repeats the header and adds attributes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TermBlock {
+    pub name: String,
+    /// The owner alias the `term` line names.
+    pub owner: String,
+    /// The definition text between the quotes.
+    pub definition: String,
+    /// The line of the `term` line in the parsed text.
+    pub line: usize,
+    /// The line of the last `attr` line of the block; `line` when it has
+    /// none.
+    pub last_line: usize,
+    /// The line of the declaration of the term: `line` for the declaration
+    /// itself, an earlier line for an extension.
+    pub declared_line: usize,
+}
+
+impl TermBlock {
+    /// Whether the block adds `attr` lines to a term declared earlier.
+    #[must_use]
+    pub fn is_extension(&self) -> bool {
+        self.declared_line != self.line
+    }
 }
 
 /// The file lines of one claim, 1-based and inclusive: from its header line
@@ -262,6 +295,7 @@ impl ReqSpecDocument {
             terms: Vec::new(),
             enums: Vec::new(),
             claim_spans: Vec::new(),
+            term_blocks: Vec::new(),
         }
     }
 
@@ -402,10 +436,29 @@ pub fn unknown_reqspec_format(input: &str) -> Option<SpecDiagnostic> {
 /// version is refused with the one diagnostic of
 /// [`unknown_reqspec_format`].
 pub fn parse_reqspec(input: &str) -> Result<ReqSpecDocument, Vec<SpecDiagnostic>> {
+    parse_reqspec_layers(input, &[])
+}
+
+/// [`parse_reqspec`] for a text that is several texts joined in a fixed
+/// order (ADR-0036 section 1): a spec file followed by the fragment of
+/// `raki propose`, or a public file followed by an overlay file. `layers`
+/// holds, for each text but the last, the number of the last line of
+/// `input` that belongs to it, in rising order. With no entry the whole
+/// input is one text.
+///
+/// A `term` line of a later text that repeats the header of a term of an
+/// earlier text and has `attr` lines adds them to that term. Inside one
+/// text a second `term` line of one name is refused, as for a file. The
+/// `attr` lines of a term end where its text ends.
+pub fn parse_reqspec_layers(
+    input: &str,
+    layers: &[usize],
+) -> Result<ReqSpecDocument, Vec<SpecDiagnostic>> {
     if let Some(diagnostic) = unknown_reqspec_format(input) {
         return Err(vec![diagnostic]);
     }
     let mut parser = Parser::new(input);
+    parser.layers = layers.to_vec();
     let Some((marker_line, _)) = reqspec_format_marker(input) else {
         return parser.parse();
     };
@@ -499,6 +552,11 @@ struct Parser<'a> {
     claims: Vec<Claim>,
     /// The file lines of each claim of `claims`, by position.
     claim_spans: Vec<ClaimSpan>,
+    /// The `term` blocks read so far, declarations and extensions.
+    term_blocks: Vec<TermBlock>,
+    /// The last line of each text but the last, when the input is several
+    /// texts joined ([`parse_reqspec_layers`]).
+    layers: Vec<usize>,
     objectives: Vec<Objective>,
     contributions: Vec<Contribution>,
     /// Non-fatal advisories collected during a successful parse (DEFER-TELEO-16).
@@ -562,6 +620,16 @@ struct EnumUse {
 
 /// The text of the `expected ...` diagnostic of a malformed `term` line.
 const TERM_SHAPE: &str = "expected `term <Name> owner <person-alias> \"<definition>\"`";
+/// What follows `duplicate term "<Name>" (first at line N)` for a `term`
+/// line of a later text that differs from the declaration (ADR-0036 section
+/// 2).
+const TERM_OWNER_DIFFERS: &str = ": the owner differs";
+const TERM_DEFINITION_DIFFERS: &str = ": the definition differs";
+const TERM_OWNER_AND_DEFINITION_DIFFER: &str = ": the owner and the definition differ";
+/// The same for a `term` line of a later text that is equal to the
+/// declaration and adds no `attr` line.
+const TERM_REPEAT_WITHOUT_ATTR: &str = ": the header is repeated without an `attr` line";
+
 /// The text of the `expected ...` diagnostic of a malformed `attr` line.
 const ATTR_SHAPE: &str =
     "expected `attr <name> : <type>` or `attr <name> : <type> in <value>[, <value>...]`";
@@ -594,6 +662,8 @@ impl<'a> Parser<'a> {
             declared: BTreeMap::new(),
             claims: Vec::new(),
             claim_spans: Vec::new(),
+            term_blocks: Vec::new(),
+            layers: Vec::new(),
             objectives: Vec::new(),
             contributions: Vec::new(),
             warnings: Vec::new(),
@@ -611,6 +681,13 @@ impl<'a> Parser<'a> {
     }
 
     fn parse(mut self) -> Result<ReqSpecDocument, Vec<SpecDiagnostic>> {
+        self.scan();
+        self.finish()
+    }
+
+    /// Read every top-level statement of the text. References between
+    /// statements are resolved in [`Parser::finish`].
+    fn scan(&mut self) {
         while let Some((line_no, line)) = self.peek() {
             if line.starts_with("module ") {
                 self.parse_module(line_no, line);
@@ -666,7 +743,9 @@ impl<'a> Parser<'a> {
                 self.idx += 1;
             }
         }
+    }
 
+    fn finish(mut self) -> Result<ReqSpecDocument, Vec<SpecDiagnostic>> {
         self.resolve_intents();
         let terms = self.resolve_terms();
         self.check_enum_values(&terms);
@@ -713,6 +792,7 @@ impl<'a> Parser<'a> {
         document.terms = terms;
         document.enums = self.enums;
         document.claim_spans = self.claim_spans;
+        document.term_blocks = self.term_blocks;
         if let Err(err) = document.validate() {
             return Err(vec![SpecDiagnostic::new(1, err.to_string())]);
         }
@@ -885,42 +965,71 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// The number of the text a line belongs to: 0 for the first text, one
+    /// more for each entry of `layers` the line lies after.
+    fn layer(&self, line: usize) -> usize {
+        self.layers.iter().filter(|last| line > **last).count()
+    }
+
     /// `term <Name> owner <person-alias> "<definition>"` and the `attr`
     /// lines that follow it (ADR-0029 section 1). The `attr` lines are
     /// always consumed, so a term whose own line is in error costs no
     /// `outside a term` diagnostic.
+    ///
+    /// A `term` line of a later text that repeats the header of a term of
+    /// an earlier text adds its `attr` lines to that term (ADR-0036 section
+    /// 1). The `attr` lines of a block end where its text ends, so the
+    /// first lines of a later text are never read into a term of an earlier
+    /// one.
     fn parse_term(&mut self) {
         let Some((line_no, line)) = self.advance() else {
             return;
         };
+        let layer = self.layer(line_no);
+        // The header, and for an extension the place of the term it adds to
+        // in `terms`.
         let header = match parse_term_header(line) {
             Ok((name, owner, definition)) => self
-                .declare(DeclarationKind::Term, name, line_no)
-                .then_some((name, owner, definition)),
+                .term_header(layer, line_no, name, owner, definition)
+                .map(|extends| (name, owner, definition, extends)),
             Err(message) => {
                 self.error(line_no, message);
                 None
             }
         };
+        let extends = header.and_then(|(_, _, _, extends)| extends);
         let mut attributes: Vec<AttrDraft> = Vec::new();
+        let mut last_line = line_no;
         while let Some((attr_line, line)) = self.peek() {
             if line != "attr" && !line.starts_with("attr ") {
                 break;
             }
+            if self.layer(attr_line) != layer {
+                break;
+            }
             self.idx += 1;
+            last_line = attr_line;
             let Some((name, type_name, allowed)) = parse_attr_line(line) else {
                 self.error(attr_line, ATTR_SHAPE);
                 continue;
             };
-            let Some((term, _, _)) = header else {
+            let Some((term, _, _, _)) = header else {
                 continue;
             };
-            if let Some(first) = attributes.iter().find(|attr| attr.name == name) {
-                let first = first.line;
-                self.error(
-                    attr_line,
-                    format!("duplicate attr {name:?} in term {term:?} (first at line {first})"),
-                );
+            let known = extends
+                .and_then(|index| self.terms.get(index))
+                .into_iter()
+                .flat_map(|draft| draft.attributes.iter())
+                .chain(attributes.iter())
+                .find(|attr| attr.name == name)
+                .map(|attr| attr.line);
+            if let Some(first) = known {
+                let message = if extends.is_some() {
+                    duplicate_term_attribute_message(name, term, first)
+                } else {
+                    format!("duplicate attr {name:?} in term {term:?} (first at line {first})")
+                };
+                self.error(attr_line, message);
                 continue;
             }
             attributes.push(AttrDraft {
@@ -930,15 +1039,92 @@ impl<'a> Parser<'a> {
                 allowed: allowed.map(str::to_owned),
             });
         }
-        if let Some((name, owner, definition)) = header {
-            self.terms.push(TermDraft {
-                line: line_no,
-                name: name.to_owned(),
-                owner: owner.to_owned(),
-                definition: definition.to_owned(),
-                attributes,
-            });
+        let Some((name, owner, definition, extends)) = header else {
+            return;
+        };
+        let declared_line = match extends {
+            None => {
+                self.terms.push(TermDraft {
+                    line: line_no,
+                    name: name.to_owned(),
+                    owner: owner.to_owned(),
+                    definition: definition.to_owned(),
+                    attributes,
+                });
+                line_no
+            }
+            Some(index) => {
+                let declared_line = self.terms[index].line;
+                if last_line == line_no {
+                    self.error(
+                        line_no,
+                        format!(
+                            "{}{TERM_REPEAT_WITHOUT_ATTR}",
+                            duplicate_declaration_message("term", name, declared_line)
+                        ),
+                    );
+                    return;
+                }
+                self.terms[index].attributes.append(&mut attributes);
+                declared_line
+            }
+        };
+        self.term_blocks.push(TermBlock {
+            name: name.to_owned(),
+            owner: owner.to_owned(),
+            definition: definition.to_owned(),
+            line: line_no,
+            last_line,
+            declared_line,
+        });
+    }
+
+    /// Judge a well-formed `term` line of text number `layer`. `Some(None)`
+    /// for the declaration of a new term, `Some(Some(index))` for a line
+    /// that extends the term at `index` of `terms`, and `None`, with the
+    /// diagnostic added, for a line that is refused: a second block of the
+    /// name in one text, or a header of a later text that differs from the
+    /// declaration in owner or definition (ADR-0036 section 2).
+    fn term_header(
+        &mut self,
+        layer: usize,
+        line_no: usize,
+        name: &str,
+        owner: &str,
+        definition: &str,
+    ) -> Option<Option<usize>> {
+        let in_this_text = self
+            .term_blocks
+            .iter()
+            .find(|block| block.name == name && self.layer(block.line) == layer)
+            .map(|block| block.line);
+        if let Some(first) = in_this_text {
+            // A second block of the name in one text: the rule of every
+            // declaration id, also when the two headers are equal.
+            self.error(line_no, duplicate_declaration_message("term", name, first));
+            return None;
         }
+        let Some(index) = self.terms.iter().position(|draft| draft.name == name) else {
+            return self
+                .declare(DeclarationKind::Term, name, line_no)
+                .then_some(None);
+        };
+        let draft = &self.terms[index];
+        let detail = match (draft.owner == owner, draft.definition == definition) {
+            (true, true) => return Some(Some(index)),
+            (false, true) => TERM_OWNER_DIFFERS,
+            (true, false) => TERM_DEFINITION_DIFFERS,
+            (false, false) => TERM_OWNER_AND_DEFINITION_DIFFER,
+        };
+        let first = draft.line;
+        self.error(
+            line_no,
+            format!(
+                "{}{detail}",
+                duplicate_declaration_message("term", name, first)
+            ),
+        );
+        None
     }
 
     /// `enum <Name> = a, b, c` (ADR-0029 section 1). One line gives at most
@@ -2123,6 +2309,46 @@ pub struct DuplicateDeclaration<'a> {
     pub quoted_id: &'a str,
     /// The line of the first declaration in the parsed text.
     pub first_line: usize,
+    /// What follows the closing bracket: empty, or for a `term` line of a
+    /// later text why it is no extension, starting with `: ` (ADR-0036
+    /// section 2).
+    pub detail: &'a str,
+}
+
+/// The text of the diagnostic for an `attr` line of a term extension whose
+/// name the term has already (ADR-0036 section 2).
+/// [`duplicate_term_attribute`] reads it back.
+fn duplicate_term_attribute_message(attr: &str, term: &str, first: usize) -> String {
+    format!("duplicate attribute {attr:?} of term {term:?} (first at line {first})")
+}
+
+/// Read the message of a diagnostic for a repeated attribute of a term
+/// extension back into the text before ` (first at line N)` and the line of
+/// the first `attr` line in the parsed text; `None` for every other
+/// message. A caller that parsed two texts as one uses it to name that line
+/// in the numbering of its own text.
+#[must_use]
+pub fn duplicate_term_attribute(message: &str) -> Option<(&str, usize)> {
+    message.strip_prefix("duplicate attribute \"")?;
+    let (head, tail) = message.rsplit_once(" (first at line ")?;
+    let first_line = tail.strip_suffix(')')?.parse().ok()?;
+    Some((head, first_line))
+}
+
+/// The `term` blocks of `input` as the parser reads them at top level
+/// (ADR-0036): every well-formed `term` line with the lines of its `attr`
+/// lines, whether or not the text parses as a spec. The text is read alone,
+/// as one text: a line that repeats an earlier `term` line of the text is
+/// not a block. `raki` uses it to find the block of a term in a file, and
+/// the `term` lines of a stored fragment.
+#[must_use]
+pub fn term_blocks(input: &str) -> Vec<TermBlock> {
+    let mut parser = Parser::new(input);
+    if reqspec_format_marker(input).is_some() && !parser.lines.is_empty() {
+        parser.lines.remove(0);
+    }
+    parser.scan();
+    parser.term_blocks
 }
 
 /// Read the message of a diagnostic for a repeated `source`, `person`,
@@ -2141,11 +2367,22 @@ pub fn duplicate_declaration(message: &str) -> Option<DuplicateDeclaration<'_>> 
         })?;
     let rest = rest.strip_prefix(kind)?.strip_prefix(' ')?;
     let (quoted_id, tail) = rest.rsplit_once(" (first at line ")?;
-    let first_line = tail.strip_suffix(')')?.parse().ok()?;
-    quoted_id.ends_with('"').then_some(DuplicateDeclaration {
+    let (first_line, detail) = tail.split_once(')')?;
+    let first_line = first_line.parse().ok()?;
+    let known_detail = detail.is_empty()
+        || (kind == "term"
+            && [
+                TERM_OWNER_DIFFERS,
+                TERM_DEFINITION_DIFFERS,
+                TERM_OWNER_AND_DEFINITION_DIFFER,
+                TERM_REPEAT_WITHOUT_ATTR,
+            ]
+            .contains(&detail));
+    (quoted_id.ends_with('"') && known_detail).then_some(DuplicateDeclaration {
         kind,
         quoted_id,
         first_line,
+        detail,
     })
 }
 
@@ -13346,12 +13583,14 @@ source note = markdown(\"docs/a.md\") lines 1..2
                 DuplicateDeclaration {
                     kind: "source",
                     quoted_id: "\"a\"",
-                    first_line: 3
+                    first_line: 3,
+                    detail: "",
                 },
                 DuplicateDeclaration {
                     kind: "priority",
                     quoted_id: "\"P0\"",
-                    first_line: 2
+                    first_line: 2,
+                    detail: "",
                 },
             ]
         );
@@ -13423,6 +13662,242 @@ term Order owner omar \"A customer's request to buy the items of one cart.\"
 
     fn one_error(line: usize, message: &str) -> Vec<(usize, String)> {
         vec![(line, message.to_owned())]
+    }
+
+    /// A spec of seven lines that ends in a term block: `term Cart` on
+    /// line 7, its attribute on line 8.
+    const CART: &str = "term Cart owner omar \"The items.\"\n  attr size : Integer\n";
+
+    /// `(line, message)` of every diagnostic of `text`, read as the texts
+    /// that end at the lines `layers`.
+    fn layer_errors(text: &str, layers: &[usize]) -> Vec<(usize, String)> {
+        parse_reqspec_layers(text, layers)
+            .expect_err("the text must not parse")
+            .into_iter()
+            .map(|d| (d.line, d.message))
+            .collect()
+    }
+
+    #[test]
+    fn a_later_text_that_repeats_a_term_header_adds_its_attr_lines() {
+        let text = format!(
+            "{GLOSSARY_HEAD}{CART}term Cart owner omar \"The items.\"\n  attr total : Integer\n  attr open : Bool\n"
+        );
+        let doc = parse_reqspec_layers(&text, &[8]).expect("an extension parses");
+        assert_eq!(doc.terms.len(), 1);
+        let names: Vec<&str> = doc.terms[0]
+            .attributes
+            .iter()
+            .map(|attr| attr.name.as_str())
+            .collect();
+        assert_eq!(names, ["size", "total", "open"]);
+        let block = |line, last_line, declared_line| TermBlock {
+            name: "Cart".to_owned(),
+            owner: "omar".to_owned(),
+            definition: "The items.".to_owned(),
+            line,
+            last_line,
+            declared_line,
+        };
+        assert_eq!(doc.term_blocks, [block(7, 8, 7), block(9, 11, 7)]);
+        assert!(!doc.term_blocks[0].is_extension());
+        assert!(doc.term_blocks[1].is_extension());
+        // A third text extends the term again, and sees every attribute.
+        let more = format!("{text}term Cart owner omar \"The items.\"\n  attr paid : Bool\n");
+        let doc = parse_reqspec_layers(&more, &[8, 11]).expect("two extensions parse");
+        assert_eq!(doc.terms[0].attributes.len(), 4);
+        assert_eq!(
+            layer_errors(
+                &format!("{text}term Cart owner omar \"The items.\"\n  attr open : Bool\n"),
+                &[8, 11]
+            ),
+            one_error(
+                13,
+                "duplicate attribute \"open\" of term \"Cart\" (first at line 11)"
+            )
+        );
+    }
+
+    #[test]
+    fn a_file_refuses_a_second_block_of_a_term_also_with_an_equal_header() {
+        // One text: the rule of every declaration id, whatever the second
+        // header says.
+        for second in [
+            "term Cart owner omar \"The items.\"\n  attr total : Integer\n",
+            "term Cart owner omar \"Other.\"\n",
+        ] {
+            let text = format!("{GLOSSARY_HEAD}{CART}{second}");
+            assert_eq!(
+                glossary_errors(&text),
+                one_error(9, "duplicate term \"Cart\" (first at line 7)")
+            );
+            // Both blocks in the later text: the same rule there.
+            assert_eq!(
+                layer_errors(&text, &[6]),
+                one_error(9, "duplicate term \"Cart\" (first at line 7)")
+            );
+        }
+        // Two extension blocks of one term in one later text: the second
+        // names the first block of that text.
+        let twice = format!(
+            "{GLOSSARY_HEAD}{CART}term Cart owner omar \"The items.\"\n  attr a : Bool\nterm Cart owner omar \"The items.\"\n  attr b : Bool\n"
+        );
+        assert_eq!(
+            layer_errors(&twice, &[8]),
+            one_error(11, "duplicate term \"Cart\" (first at line 9)")
+        );
+        assert_eq!(term_blocks(&twice).len(), 1);
+    }
+
+    #[test]
+    fn a_repeated_term_header_that_differs_or_adds_nothing_is_refused() {
+        let head =
+            format!("{GLOSSARY_HEAD}{CART}person pia {{\n  email = \"pia@example.com\"\n}}\n");
+        for (second, detail) in [
+            ("term Cart owner pia \"The items.\"", ": the owner differs"),
+            (
+                "term Cart owner omar \"The items\"",
+                ": the definition differs",
+            ),
+            (
+                "term Cart owner pia \"Items.\"",
+                ": the owner and the definition differ",
+            ),
+        ] {
+            let message = format!("duplicate term \"Cart\" (first at line 7){detail}");
+            // The `attr` lines of a refused header give no further error.
+            assert_eq!(
+                layer_errors(&format!("{head}{second}\n  attr size : Integer\n"), &[11]),
+                one_error(12, &message)
+            );
+            let read = duplicate_declaration(&message).expect("a duplicate");
+            assert_eq!(
+                (read.kind, read.first_line, read.detail),
+                ("term", 7, detail)
+            );
+        }
+        let message =
+            "duplicate term \"Cart\" (first at line 7): the header is repeated without an `attr` line";
+        assert_eq!(
+            layer_errors(
+                &format!("{head}term Cart owner omar \"The items.\"\n"),
+                &[11]
+            ),
+            one_error(12, message)
+        );
+        assert!(duplicate_declaration(message).is_some());
+        // Only these texts may follow the bracket.
+        assert_eq!(
+            duplicate_declaration("duplicate term \"Cart\" (first at line 7): other"),
+            None
+        );
+        assert_eq!(
+            duplicate_declaration("duplicate source \"a\" (first at line 7): the owner differs"),
+            None
+        );
+    }
+
+    #[test]
+    fn an_extension_refuses_an_attribute_the_term_has_and_checks_its_types() {
+        let text = format!(
+            "{GLOSSARY_HEAD}{CART}term Cart owner omar \"The items.\"\n  attr size : Integer\n  attr total : Integer\n  attr total : Bool\n  attr state : CartState\n"
+        );
+        let errors = layer_errors(&text, &[8]);
+        assert_eq!(
+            errors,
+            [
+                (
+                    10,
+                    "duplicate attribute \"size\" of term \"Cart\" (first at line 8)".to_owned()
+                ),
+                (
+                    12,
+                    "duplicate attribute \"total\" of term \"Cart\" (first at line 11)".to_owned()
+                ),
+                (
+                    13,
+                    "unknown type \"CartState\" of attr \"state\" in term \"Cart\" (expected Bool, Integer, Float, String, List, Map or a declared enum)".to_owned()
+                ),
+            ]
+        );
+        assert_eq!(
+            duplicate_term_attribute(&errors[0].1),
+            Some(("duplicate attribute \"size\" of term \"Cart\"", 8))
+        );
+        assert_eq!(duplicate_term_attribute(&errors[2].1), None);
+        assert_eq!(
+            duplicate_term_attribute("duplicate attr \"a\" in term \"T\" (first at line 2)"),
+            None
+        );
+        assert_eq!(duplicate_declaration(&errors[0].1), None);
+        // In a declaration the wording of ADR-0029 stays.
+        assert_eq!(
+            glossary_errors(&format!("{GLOSSARY_HEAD}{CART}  attr size : Bool\n")),
+            one_error(
+                9,
+                "duplicate attr \"size\" in term \"Cart\" (first at line 8)"
+            )
+        );
+    }
+
+    #[test]
+    fn the_attr_lines_of_a_term_end_where_its_text_ends() {
+        // The spec ends in a term block and the later text starts with an
+        // `attr` line: it is not a line of that term.
+        for later in [
+            "attr sneaky : Integer\n",
+            "\n# a comment\n  attr sneaky : Integer\n",
+        ] {
+            let text = format!("{GLOSSARY_HEAD}{CART}{later}");
+            let line = text.lines().count();
+            assert_eq!(
+                layer_errors(&text, &[8]),
+                one_error(line, "`attr` line outside a term")
+            );
+            // As one text the same lines are one block.
+            let doc = parse_reqspec(&text).expect("one text");
+            assert_eq!(doc.terms[0].attributes.len(), 2);
+        }
+        // The same at the end of a second text, before a third.
+        let text = format!(
+            "{GLOSSARY_HEAD}{CART}term Cart owner omar \"The items.\"\n  attr a : Bool\n  attr b : Bool\n"
+        );
+        assert_eq!(
+            layer_errors(&text, &[8, 10]),
+            one_error(11, "`attr` line outside a term")
+        );
+        // A term whose own line is in error ends there too.
+        assert_eq!(
+            layer_errors(
+                &format!("{GLOSSARY_HEAD}term Cart\n  attr a : Bool\n"),
+                &[7]
+            ),
+            [
+                (7, TERM_SHAPE.to_owned()),
+                (8, "`attr` line outside a term".to_owned())
+            ]
+        );
+    }
+
+    #[test]
+    fn term_blocks_reads_the_blocks_of_a_text_that_is_no_spec() {
+        // A fragment: no module, an owner nobody declares, a broken line.
+        let fragment = "# new\nterm Cart owner omar \"The items.\"\n\n  attr size : Integer\n  # in cents\n  attr total : Integer\nrequirement r\n  owner nobody\n{\n  must x.term == 1\n}\nterm Broken\n  attr a : Bool\nterm Wish owner pia \"A wish.\"\n";
+        let blocks = term_blocks(fragment);
+        let found: Vec<(&str, &str, usize, usize)> = blocks
+            .iter()
+            .map(|b| (b.name.as_str(), b.owner.as_str(), b.line, b.last_line))
+            .collect();
+        assert_eq!(found, [("Cart", "omar", 2, 6), ("Wish", "pia", 14, 14)]);
+        assert!(blocks.iter().all(|block| !block.is_extension()));
+        // With a format marker the lines are those of the file.
+        let marked = format!("reqspec 1\n{fragment}");
+        assert_eq!(term_blocks(&marked)[0].line, 3);
+        assert!(term_blocks("module m\n").is_empty());
+        // A spec with no `term` line has no block, and parses as before.
+        let doc = parse_reqspec(GLOSSARY_HEAD).expect("parses");
+        assert!(doc.term_blocks.is_empty());
+        assert_eq!(parse_reqspec_layers(GLOSSARY_HEAD, &[3]).as_ref(), Ok(&doc));
     }
 
     #[test]
@@ -13561,7 +14036,8 @@ term Order owner omar \"A customer's request to buy the items of one cart.\"
             Some(DuplicateDeclaration {
                 kind: "term",
                 quoted_id: "\"Cart\"",
-                first_line: 7
+                first_line: 7,
+                detail: "",
             })
         );
     }
@@ -13589,7 +14065,8 @@ term Order owner omar \"A customer's request to buy the items of one cart.\"
             Some(DuplicateDeclaration {
                 kind: "enum",
                 quoted_id: "\"S\"",
-                first_line: 7
+                first_line: 7,
+                detail: "",
             })
         );
         assert_eq!(
@@ -13844,6 +14321,7 @@ term Order owner omar \"A customer's request to buy the items of one cart.\"
         let mut stripped = with.clone();
         stripped.terms.clear();
         stripped.enums.clear();
+        stripped.term_blocks.clear();
         assert_eq!(stripped, without);
     }
 

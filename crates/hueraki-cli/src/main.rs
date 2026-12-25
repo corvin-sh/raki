@@ -213,6 +213,17 @@ fn parse_spec(
     hueraki_spec::parse_reqspec(text)
 }
 
+/// [`parse_spec`] for a text that is several texts joined (ADR-0036 section
+/// 1): `layers` holds the last line of each text but the last
+/// ([`hueraki_spec::parse_reqspec_layers`]).
+fn parse_spec_layers(
+    text: &str,
+    layers: &[usize],
+) -> Result<hueraki_spec::ReqSpecDocument, Vec<hueraki_spec::SpecDiagnostic>> {
+    refuse_unknown_spec_format(None, text);
+    hueraki_spec::parse_reqspec_layers(text, layers)
+}
+
 /// End the process with the exit code of `status` ([`fail_code`]).
 fn fail_exit(status: SpecStatus) -> ! {
     process_exit(fail_code(status))
@@ -3088,7 +3099,10 @@ impl CheckInput {
         fragment: Option<usize>,
     ) -> Result<hueraki_spec::ReqSpecDocument, Vec<hueraki_spec::SpecDiagnostic>> {
         let Some((_, before)) = &self.overlay else {
-            return parse_spec(&self.text);
+            return match fragment {
+                Some(fragment) => parse_spec_layers(&self.text, &[fragment]),
+                None => parse_spec(&self.text),
+            };
         };
         let (parser_text, shift) = layered_parser_text(&self.text, *before);
         let regions = LayerRegions {
@@ -3097,13 +3111,25 @@ impl CheckInput {
             fragment,
         };
         let mut collisions = regions.claim_collisions(&self.text);
-        match parse_spec(parser_text.as_deref().unwrap_or(&self.text)) {
+        // ADR-0036 section 1: the overlay file and the fragment are later
+        // texts, each of which may add `attr` lines to a term of an earlier
+        // one.
+        let layers: Vec<usize> = std::iter::once(*before)
+            .chain(fragment)
+            .map(|last| last + shift)
+            .collect();
+        match parse_spec_layers(parser_text.as_deref().unwrap_or(&self.text), &layers) {
             Ok(mut document) => {
                 if shift > 0 {
                     document.extends = None;
                 }
                 for diagnostic in &mut document.diagnostics {
                     diagnostic.line = regions.input_line(diagnostic.line);
+                }
+                for block in &mut document.term_blocks {
+                    block.line = regions.input_line(block.line);
+                    block.last_line = regions.input_line(block.last_line);
+                    block.declared_line = regions.input_line(block.declared_line);
                 }
                 if collisions.is_empty() {
                     Ok(document)
@@ -3247,17 +3273,35 @@ impl LayerRegions {
             let first = self.input_line(duplicate.first_line);
             let (kind, id) = (duplicate.kind, duplicate.quoted_id);
             let (first_own, own) = (self.own(first), self.own(line));
+            // ADR-0036 section 3: why a repeated `term` line is no
+            // extension follows the form of ADR-0020 section 2.
+            let detail = duplicate.detail;
             diagnostic.message = match (self.region(first), self.region(line)) {
                 (LayerRegion::Public, LayerRegion::Overlay) => format!(
-                    "{OVERLAY_COLLISION}{kind} {id} (public line {first_own}, overlay line {own})"
+                    "{OVERLAY_COLLISION}{kind} {id} (public line {first_own}, overlay line {own}){detail}"
                 ),
                 (LayerRegion::Public, LayerRegion::Fragment) => format!(
-                    "{OVERLAY_COLLISION}{kind} {id} (public line {first_own}, claims line {own})"
+                    "{OVERLAY_COLLISION}{kind} {id} (public line {first_own}, claims line {own}){detail}"
                 ),
                 (LayerRegion::Overlay, LayerRegion::Fragment) => {
-                    format!("duplicate {kind} {id} (first at line {first_own} of the overlay spec)")
+                    format!("duplicate {kind} {id} (first at line {first_own} of the overlay spec){detail}")
                 }
-                _ => format!("duplicate {kind} {id} (first at line {first_own})"),
+                _ => format!("duplicate {kind} {id} (first at line {first_own}){detail}"),
+            };
+            return diagnostic;
+        }
+        // ADR-0036 section 3: an attribute that a term extension repeats.
+        if let Some((head, first)) = hueraki_spec::duplicate_term_attribute(&diagnostic.message) {
+            let first = self.input_line(first);
+            let own = self.own(first);
+            let first_region = self.region(first);
+            diagnostic.message = match first_region {
+                _ if first_region == self.region(line) => format!("{head} (first at line {own})"),
+                LayerRegion::Public => format!("{head} (first at line {own} of the public spec)"),
+                LayerRegion::Overlay => {
+                    format!("{head} (first at line {own} of the overlay spec)")
+                }
+                LayerRegion::Fragment => format!("{head} (first at line {own})"),
             };
             return diagnostic;
         }
@@ -7429,6 +7473,115 @@ fn propose_candidate_text(spec: &str, fragment: &str) -> (String, usize) {
     (candidate, offset)
 }
 
+/// The candidate text of a fragment that may extend terms of `file`
+/// (ADR-0036 section 7), the text `apply` writes. For each `term` block of
+/// the fragment whose header (name, owner alias, definition) is that of a
+/// `term` block of `file`, the lines after the repeated header up to its
+/// last `attr` line are put after the last line of the block in `file`, and
+/// the block is left out of what is appended. Every other line of the
+/// fragment is appended as [`propose_candidate_text`] does. A fragment with
+/// no such block gives exactly the text of [`propose_candidate_text`].
+/// Pure: `propose` and `apply` build the same bytes from the same inputs.
+fn extension_candidate_text(file: &str, fragment: &str) -> String {
+    let file_blocks = hueraki_spec::term_blocks(file);
+    // (fragment block, line of `file` after which its lines go).
+    let moved: Vec<(hueraki_spec::TermBlock, usize)> = hueraki_spec::term_blocks(fragment)
+        .into_iter()
+        .filter(|block| block.last_line > block.line)
+        .filter_map(|block| {
+            let target = file_blocks.iter().find(|known| known.name == block.name)?;
+            (target.owner == block.owner && target.definition == block.definition)
+                .then_some((block.clone(), target.last_line))
+        })
+        .collect();
+    if moved.is_empty() {
+        return propose_candidate_text(file, fragment).0;
+    }
+    let fragment_lines: Vec<&str> = fragment.split_inclusive('\n').collect();
+    let mut text = String::with_capacity(file.len() + fragment.len() + 2);
+    for (index, line) in file.split_inclusive('\n').enumerate() {
+        text.push_str(line);
+        for (block, _) in moved.iter().filter(|(_, after)| *after == index + 1) {
+            if !text.ends_with('\n') {
+                text.push('\n');
+            }
+            for added in &fragment_lines[block.line..block.last_line] {
+                text.push_str(added);
+                if !added.ends_with('\n') {
+                    text.push('\n');
+                }
+            }
+        }
+    }
+    let rest: String = fragment_lines
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| {
+            !moved
+                .iter()
+                .any(|(block, _)| (block.line..=block.last_line).contains(&(index + 1)))
+        })
+        .map(|(_, line)| *line)
+        .collect();
+    propose_candidate_text(&text, &rest).0
+}
+
+/// The diagnostic of a repeated `term` line or of a repeated attribute of a
+/// term extension, for a fragment checked against the spec `spec` alone
+/// (ADR-0036 section 3). `mapped` has its line in the numbering of the
+/// fragment already; the line its message names is put in the numbering of
+/// its own text, with the file when that is the spec. Every other
+/// diagnostic comes back as it is.
+fn propose_term_diagnostic(
+    mut mapped: hueraki_spec::SpecDiagnostic,
+    offset: usize,
+    spec: &str,
+    claims: &str,
+) -> hueraki_spec::SpecDiagnostic {
+    if let Some(duplicate) = hueraki_spec::duplicate_declaration(&mapped.message) {
+        if duplicate.kind == "term" {
+            let (id, first, detail) = (duplicate.quoted_id, duplicate.first_line, duplicate.detail);
+            mapped.message = if first <= offset {
+                format!(
+                    "duplicate term {id} (first at line {first} of {spec}, repeated at line {} of {claims}){detail}",
+                    mapped.line
+                )
+            } else {
+                format!(
+                    "duplicate term {id} (first at line {}){detail}",
+                    first - offset
+                )
+            };
+        }
+    } else if let Some((head, first)) = hueraki_spec::duplicate_term_attribute(&mapped.message) {
+        mapped.message = if first <= offset {
+            format!("{head} (first at line {first} of {spec})")
+        } else {
+            format!("{head} (first at line {})", first - offset)
+        };
+    }
+    mapped
+}
+
+/// The refusal of a fragment whose `term` lines name more than one owner
+/// (ADR-0036 section 4): a proposal has one approver, and the owner of a
+/// term approves it. `blocks` are the `term` blocks of the fragment, with
+/// lines in the numbering of the fragment. `None` for one owner or none.
+fn propose_term_owners_diagnostic(
+    blocks: &[hueraki_spec::TermBlock],
+) -> Option<hueraki_spec::SpecDiagnostic> {
+    let first = blocks.first()?;
+    let other = blocks.iter().find(|block| block.owner != first.owner)?;
+    Some(hueraki_spec::SpecDiagnostic {
+        line: other.line,
+        message: format!(
+            "the claims file declares or extends terms of more than one owner (term {:?} of \
+             `{}`, term {:?} of `{}`): a proposal has one approver, propose them apart",
+            first.name, first.owner, other.name, other.owner
+        ),
+    })
+}
+
 /// Diagnostic for a spec that parses but ends inside a block with no closing
 /// `}` (the parser closes a block at end of input without complaint). Text
 /// appended to such a spec continues that block, so a fragment would be
@@ -8217,7 +8370,7 @@ fn propose_check(
             overlay: input.overlay.clone(),
         }
         .parse_layered(Some(offset)),
-        None => parse_spec(&candidate_text),
+        None => parse_spec_layers(&candidate_text, &[offset]),
     };
     let candidate = match parsed {
         Ok(document) => document,
@@ -8230,7 +8383,12 @@ fn propose_check(
                         if layered {
                             propose_fragment_diagnostic(diagnostic, offset)
                         } else {
-                            propose_parsed_fragment_diagnostic(diagnostic, offset)
+                            propose_term_diagnostic(
+                                propose_parsed_fragment_diagnostic(diagnostic, offset),
+                                offset,
+                                &spec_path,
+                                &fragment_label,
+                            )
                         }
                     })
                     .collect(),
@@ -8241,6 +8399,29 @@ fn propose_check(
     if !duplicates.is_empty() {
         return Err(fragment_fail(duplicates));
     }
+    // ADR-0036: the `term` blocks of the fragment, new terms and
+    // extensions, with the lines of the candidate. A proposal has one
+    // approver, so they name one owner.
+    let fragment_terms: Vec<hueraki_spec::TermBlock> = candidate
+        .term_blocks
+        .iter()
+        .filter(|block| block.line > offset)
+        .cloned()
+        .collect();
+    let in_fragment: Vec<hueraki_spec::TermBlock> = fragment_terms
+        .iter()
+        .cloned()
+        .map(|mut block| {
+            block.line -= offset;
+            block
+        })
+        .collect();
+    if let Some(diagnostic) = propose_term_owners_diagnostic(&in_fragment) {
+        return Err(fragment_fail(vec![diagnostic]));
+    }
+    let extends_term = fragment_terms
+        .iter()
+        .any(hueraki_spec::TermBlock::is_extension);
 
     // ADR-0020 section 7: where the fragment goes. A fragment that
     // declares or cites a private source is never for the public spec, and
@@ -8280,6 +8461,34 @@ fn propose_check(
         (false, _, _) => SpecTarget::Public,
     };
     let target = (layered.is_some() || into.is_some()).then_some(routed);
+    // ADR-0036 section 8: the public file must parse alone, so a fragment
+    // for it cannot add to a term that only the overlay file declares.
+    let public_lines = layered
+        .as_ref()
+        .and_then(|(input, _)| input.overlay.as_ref().map(|(_, before)| *before));
+    if let (SpecTarget::Public, Some(public_lines)) = (routed, public_lines) {
+        let in_overlay: Vec<hueraki_spec::SpecDiagnostic> = fragment_terms
+            .iter()
+            .filter(|block| block.declared_line > public_lines && block.declared_line <= offset)
+            .map(|block| hueraki_spec::SpecDiagnostic {
+                line: block.line - offset,
+                message: format!(
+                    "duplicate term {:?} (first at line {} of the overlay spec)",
+                    block.name,
+                    block.declared_line - public_lines
+                ),
+            })
+            .collect();
+        if !in_overlay.is_empty() {
+            return Err(fragment_fail(in_overlay));
+        }
+    }
+    // What a final check of an extension needs of the overlay spec: its
+    // path and its text.
+    let overlay_file: Option<(String, String)> = layered.as_ref().map(|(input, source)| {
+        let path = input.overlay.as_ref().map(|(path, _)| path.clone());
+        (path.unwrap_or_default(), source.clone())
+    });
     // ADR-0035: the file as it is once the named claims are retired. The
     // fragment was parsed after the file as it stands, so its messages have
     // the line numbers the caller knows; from here on the spec is judged as
@@ -8334,7 +8543,7 @@ fn propose_check(
     // public file alone, because that file stands on its own.
     let (candidate_text, overlay) = match (routed, layered) {
         (SpecTarget::Overlay, Some((input, overlay_source))) => {
-            let (text, _) = propose_candidate_text(&file_after, &fragment);
+            let text = extension_candidate_text(&file_after, &fragment);
             let path = input.overlay.map(|(path, _)| path).unwrap_or_default();
             (
                 text,
@@ -8346,7 +8555,7 @@ fn propose_check(
         }
         (_, Some(_)) => {
             let (text, public_offset) = propose_candidate_text(&file_after, &fragment);
-            if let Err(diagnostics) = parse_spec(&text) {
+            if let Err(diagnostics) = parse_spec_layers(&text, &[public_offset]) {
                 eprintln!(
                     "raki propose: the claims file is for the public spec, which must parse \
                      without the overlay spec"
@@ -8355,14 +8564,55 @@ fn propose_check(
                     diagnostics
                         .iter()
                         .map(|diagnostic| {
-                            propose_parsed_fragment_diagnostic(diagnostic, public_offset)
+                            propose_term_diagnostic(
+                                propose_parsed_fragment_diagnostic(diagnostic, public_offset),
+                                public_offset,
+                                &spec_path,
+                                &fragment_label,
+                            )
                         })
                         .collect(),
                 ));
             }
-            (text, None)
+            (extension_candidate_text(&file_after, &fragment), None)
         }
-        (_, None) => (propose_candidate_text(&file_after, &fragment).0, None),
+        (_, None) => (extension_candidate_text(&file_after, &fragment), None),
+    };
+    // ADR-0036 section 7: the candidate of an extension has the new `attr`
+    // lines inside the block of the term, not where the fragment stands
+    // after the file. It is parsed as the file it will be, and that
+    // document is the one judged: its conflicts have the ids they have
+    // once the file is written.
+    let judged = if extends_term {
+        let written = match &overlay_file {
+            None => parse_spec(&candidate_text),
+            Some((overlay_path, overlay_source)) => {
+                let (public, overlay_text) = match routed {
+                    SpecTarget::Overlay => (&spec_source, &candidate_text),
+                    SpecTarget::Public => (&candidate_text, overlay_source),
+                };
+                layered_input(
+                    "propose",
+                    spec_path.clone(),
+                    public,
+                    overlay_path.clone(),
+                    Some(Ok(overlay_text.clone())),
+                )
+                .map_err(|failure| ProposeFailure::new(failure.status, failure.messages))?
+                .0
+                .parse_layered(None)
+            }
+        };
+        let written = written.map_err(|diagnostics| {
+            eprintln!(
+                "raki propose: the spec with the `attr` lines added to the term does not parse"
+            );
+            fragment_fail(diagnostics)
+        })?;
+        let base = judged.map_or_else(|| base.clone(), |(base, _)| base);
+        Some((base, written))
+    } else {
+        judged
     };
 
     // Advisories of the fragment only (the spec's own were printed above),
@@ -9882,17 +10132,7 @@ impl ProposalCall {
 
     /// Read the proposal record of `id`, which the caller knows to exist,
     /// with the overlay lines of a proposal that is routed to the overlay
-    /// spec (ADR-0020 section 8).
-    fn read_stored(
-        &mut self,
-        files: &ProposalFiles,
-        id: &ProposalId,
-    ) -> (ProposalRecord, Option<RecordedOverlay>) {
-        let (record, overlay, _) = self.read_stored_form(files, id);
-        (record, overlay)
-    }
-
-    /// [`ProposalCall::read_stored`] with the form of the proposal: true
+    /// spec (ADR-0020 section 8), and the form of the proposal: true
     /// for a source repair, whose record ends with the `rewrite` line and
     /// whose fragment file holds edits of `source` lines (ADR-0021 section
     /// 3). A record without that line is read as ADR-0015 wrote it.
@@ -10664,28 +10904,54 @@ fn is_person_alias_form(value: &str) -> bool {
 /// (ADR-0022 section 2). The people are those of the spec the proposal is
 /// for; with an overlay spec those of the public file and of the overlay
 /// file both count. `None` when `by` names nobody declared.
-fn approver_alias(spec: &[u8], overlay: Option<&[u8]>, by: &str) -> Option<String> {
+///
+/// With `term`, the fragment of the proposal and the owner its term names,
+/// only that owner counts (ADR-0036 section 5), also when another person has
+/// the same email. The people are those of the candidate: the fragment is
+/// read after the spec, so a person it declares counts too.
+fn approver_alias(
+    spec: &[u8],
+    overlay: Option<&[u8]>,
+    term: Option<(&str, &str)>,
+    by: &str,
+) -> Option<String> {
     let alias_in = |document: &hueraki_spec::ReqSpecDocument| {
         document
             .people
             .iter()
-            .find(|person| person.email == by || person_alias(person) == by)
-            .map(|person| person_alias(person).to_owned())
+            .filter(|person| person.email == by || person_alias(person) == by)
+            .map(person_alias)
+            .find(|alias| term.is_none_or(|(_, owner)| *alias == owner))
+            .map(str::to_owned)
+    };
+    // `text` alone, or followed by the fragment as a later text.
+    let with_fragment = |text: &str| match term {
+        None => (text.to_owned(), None),
+        Some((fragment, _)) => {
+            let (candidate, offset) = propose_candidate_text(text, fragment);
+            (candidate, Some(offset))
+        }
     };
     let public = String::from_utf8_lossy(spec);
-    let in_public = parse_spec(&public).ok().as_ref().and_then(alias_in);
+    let (text, offset) = with_fragment(&public);
+    let parsed = match offset {
+        Some(offset) => parse_spec_layers(&text, &[offset]),
+        None => parse_spec(&text),
+    };
+    let in_public = parsed.ok().as_ref().and_then(alias_in);
     if in_public.is_some() {
         return in_public;
     }
     let overlay = String::from_utf8_lossy(overlay?);
     let (extends_line, _) = overlay_spec_extends(&overlay).ok()?;
     let (text, before) = layered_spec_text(&public, &overlay, extends_line);
+    let (text, offset) = with_fragment(&text);
     CheckInput {
         path: String::new(),
         text,
         overlay: Some((String::new(), before)),
     }
-    .parse_layered(None)
+    .parse_layered(offset)
     .ok()
     .as_ref()
     .and_then(alias_in)
@@ -10783,16 +11049,57 @@ fn approve(args: &[String]) -> ! {
         ),
         ProposalState::Pending => {}
     }
-    let (record, routed) = call.read_stored(&files, &id);
+    let (record, routed, rewrite) = call.read_stored_form(&files, &id);
     let spec_bytes = call.read_unchanged_spec(&record, &store_dir);
     // ADR-0020 section 8: a proposal for the overlay spec is dead when
     // either file changed.
     let overlay_bytes = routed.as_ref().map(|overlay| {
         call.read_unchanged_overlay(overlay, &resolve_recorded_path(&store_dir, &overlay.path))
     });
+    // ADR-0036 section 6: who may approve is read from the fragment file,
+    // so it must be the file `propose` checked.
+    let fragment = match read_regular_file(&files.fragment) {
+        Ok(bytes) if hueraki_core::code::sha256(&bytes) == record.fragment_sha256 => bytes,
+        _ => call.fail(
+            SpecStatus::MalformedInput,
+            &[NEXT_PROPOSE],
+            &format!(
+                "{} does not have the digest the proposal recorded; nothing was written",
+                files.fragment.display()
+            ),
+        ),
+    };
+    // ADR-0036 section 5: a proposal that declares or extends a term is
+    // approved by the owner of that term, a person of the candidate. A
+    // source repair holds edits and no ReqSpec text.
+    let fragment_text = String::from_utf8(fragment)
+        .ok()
+        .filter(|_| !rewrite)
+        .unwrap_or_default();
+    let fragment_terms = hueraki_spec::term_blocks(&fragment_text);
     // ADR-0022 sections 2 and 3: the record holds the alias of a declared
     // person; any other value is kept as given, with a warning below.
-    let declared = approver_alias(&spec_bytes, overlay_bytes.as_deref(), &by);
+    // `propose` stored a fragment of one owner, so the candidate is read once.
+    let owner = fragment_terms
+        .first()
+        .map(|block| (fragment_text.as_str(), block.owner.as_str()));
+    let declared = approver_alias(&spec_bytes, overlay_bytes.as_deref(), owner, &by);
+    let not_owned = fragment_terms
+        .iter()
+        .find(|block| declared.as_ref() != Some(&block.owner));
+    if let Some(block) = not_owned {
+        call.fail(
+            SpecStatus::NotPermitted,
+            RETRY,
+            &format!(
+                "proposal {} declares or extends term {:?} of owner `{}`: only that person \
+                 approves it, and --by `{by}` does not name that person; nothing was written",
+                id.as_str(),
+                block.name,
+                block.owner
+            ),
+        );
+    }
 
     let (resolutions, unresolved) = match approve_resolutions(&record, &parsed.resolves) {
         Ok(split) => split,
@@ -11207,7 +11514,9 @@ fn apply(args: &[String]) -> ! {
         }
     } else {
         match supersede_claims(&spec_text, &record.superseded) {
-            Ok(after) => propose_candidate_text(&after, &fragment_text).0,
+            // ADR-0036 section 7: the `attr` lines of a term extension go
+            // into the block of the term.
+            Ok(after) => extension_candidate_text(&after, &fragment_text),
             Err(reason) => malformed(&mut call, format!("{reason}; nothing was written")),
         }
     };
@@ -15115,7 +15424,9 @@ const HELP_PROPOSE: &str = "usage: raki propose <path> --claims <file|-> [--max-
 Try before write: evaluate candidate claims (`-` = stdin) in the context
 of the spec at <path>: their parse errors (`line N: message`), the
 conflicts they would introduce, and the precedence outcome of each.
-Without --record it writes nothing.
+Without --record it writes nothing. A candidate may repeat the `term`
+line of a term of the spec, unchanged, to add `attr` lines to it; the
+owner of that term is then the one who approves the proposal.
   --max-priority <label>  the priority cap; default the second-highest
                           priority the spec declares. A claim above the
                           cap is `priority_above_cap`, exit 1
@@ -15157,10 +15468,13 @@ hex) on its first stdout line; the store keeps only its SHA-256.
                           allow claims above the priority cap up to
                           <label>; the record names each raised claim
 Refused when the spec changed since propose (`hash_mismatch`), or when
-the proposal is not pending (`not_permitted`). The approval is not
-signed: sign the commit that applies the proposal.
+the proposal is not pending (`not_permitted`). A proposal whose claims
+declare or extend a `term` is approved by the owner of that term only:
+any other --by is refused (`not_permitted`). A stored claims file that
+does not have the digest of the proposal is `malformed_input`. The
+approval is not signed: sign the commit that applies the proposal.
 Exit 0 approved; 2 raki error (usage_error, missing_input, io_error,
-busy, hash_mismatch, not_permitted).
+busy, hash_mismatch, not_permitted, malformed_input).
 ";
 
 const HELP_APPLY: &str = "usage: raki apply --proposal <proposal-id> --token <token>
@@ -36623,6 +36937,256 @@ mod overlay_spec_tests {
                 "overlay.reqspec: line 13: `module` is not allowed in a spec that starts with `extends`",
             ]
         );
+    }
+
+    #[test]
+    fn layer_regions_keep_why_a_term_line_is_no_extension() {
+        let regions = LayerRegions {
+            shift: 1,
+            before: 10,
+            fragment: Some(14),
+        };
+        let rewrite = |line: usize, message: &str| {
+            regions
+                .rewrite(hueraki_spec::SpecDiagnostic {
+                    line,
+                    message: message.to_owned(),
+                })
+                .to_string()
+        };
+        assert_eq!(
+            rewrite(
+                13,
+                "duplicate term \"T\" (first at line 4): the owner differs"
+            ),
+            "line 12: overlay-collision: term \"T\" (public line 3, overlay line 2): the owner differs"
+        );
+        assert_eq!(
+            rewrite(
+                17,
+                "duplicate term \"T\" (first at line 4): the definition differs"
+            ),
+            "line 16: overlay-collision: term \"T\" (public line 3, claims line 2): the definition differs"
+        );
+        assert_eq!(
+            rewrite(
+                17,
+                "duplicate term \"T\" (first at line 13): the header is repeated without an `attr` line"
+            ),
+            "line 16: duplicate term \"T\" (first at line 2 of the overlay spec): the header is repeated without an `attr` line"
+        );
+        assert_eq!(
+            rewrite(
+                17,
+                "duplicate attribute \"a\" of term \"T\" (first at line 5)"
+            ),
+            "line 16: duplicate attribute \"a\" of term \"T\" (first at line 4 of the public spec)"
+        );
+        assert_eq!(
+            rewrite(17, "duplicate attribute \"a\" of term \"T\" (first at line 13)"),
+            "line 16: duplicate attribute \"a\" of term \"T\" (first at line 2 of the overlay spec)"
+        );
+        assert_eq!(
+            rewrite(
+                17,
+                "duplicate attribute \"a\" of term \"T\" (first at line 16)"
+            ),
+            "line 16: duplicate attribute \"a\" of term \"T\" (first at line 1)"
+        );
+        assert_eq!(
+            rewrite(
+                13,
+                "duplicate attribute \"a\" of term \"T\" (first at line 12)"
+            ),
+            "line 12: duplicate attribute \"a\" of term \"T\" (first at line 1)"
+        );
+    }
+
+    #[test]
+    fn parse_layered_lets_the_overlay_and_the_fragment_add_attr_lines_to_a_term() {
+        let public = "module shop\nperson al {\n  email = \"al@example.com\"\n}\nterm Cart owner al \"The items.\"\n  attr size : Integer\n";
+        let input = layered(
+            public,
+            "extends \"shop\"\nterm Cart owner al \"The items.\"\n  attr total : Integer\n",
+        );
+        let attributes = |document: &hueraki_spec::ReqSpecDocument| -> Vec<String> {
+            document.terms[0]
+                .attributes
+                .iter()
+                .map(|attr| attr.name.clone())
+                .collect()
+        };
+        let document = input.parse_layered(None).expect("an overlay extension");
+        assert_eq!(attributes(&document), ["size", "total"]);
+        // The blocks have the lines of the joined text, not of the text
+        // the parser got.
+        let lines: Vec<(usize, usize, usize)> = document
+            .term_blocks
+            .iter()
+            .map(|block| (block.line, block.last_line, block.declared_line))
+            .collect();
+        assert_eq!(lines, [(5, 6, 5), (8, 9, 5)]);
+
+        let (text, offset) = propose_candidate_text(
+            &input.text,
+            "term Cart owner al \"The items.\"\n  attr open : Bool\n",
+        );
+        let candidate = CheckInput {
+            path: input.path.clone(),
+            text,
+            overlay: input.overlay.clone(),
+        };
+        let document = candidate
+            .parse_layered(Some(offset))
+            .expect("a fragment extension");
+        assert_eq!(attributes(&document), ["size", "total", "open"]);
+        assert_eq!(document.term_blocks[2].line, offset + 1);
+        // Without the line where the fragment starts it is a second block
+        // of the overlay file.
+        let diagnostics = candidate.parse_layered(None).expect_err("one text");
+        assert_eq!(
+            candidate.diagnostic_string(&diagnostics[0]),
+            "overlay.reqspec: line 4: duplicate term \"Cart\" (first at line 2)"
+        );
+        // A leading `attr` line of the fragment is not a line of the term
+        // that ends the overlay file.
+        let (text, offset) = propose_candidate_text(&input.text, "  attr sneaky : Bool\n");
+        let diagnostics = CheckInput {
+            path: input.path.clone(),
+            text,
+            overlay: input.overlay.clone(),
+        }
+        .parse_layered(Some(offset))
+        .expect_err("outside a term");
+        assert_eq!(diagnostics[0].line, offset + 1);
+        assert_eq!(diagnostics[0].message, "`attr` line outside a term");
+    }
+
+    #[test]
+    fn extension_candidate_text_puts_the_attr_lines_into_the_block_of_the_term() {
+        let file = "module m\nterm T owner al \"A t.\"\n  attr a : Bool\n\npolicy p\n{\n}\nterm U owner al \"A u.\"";
+        // No block of the file is repeated: the text of every proposal.
+        for fragment in [
+            "",
+            "policy q\n{\n}\n",
+            "term V owner al \"A v.\"\n  attr a : Bool\n",
+            // Another owner or definition, or no `attr` line: not moved
+            // (and refused by the parser).
+            "term T owner bo \"A t.\"\n  attr b : Bool\n",
+            "term T owner al \"Another.\"\n  attr b : Bool\n",
+            "term T owner al \"A t.\"\n",
+        ] {
+            assert_eq!(
+                extension_candidate_text(file, fragment),
+                propose_candidate_text(file, fragment).0,
+                "{fragment:?}"
+            );
+        }
+        // The lines after the repeated header go after the last `attr`
+        // line of the block, with the comment between them; the header is
+        // dropped and the rest is appended.
+        let fragment = "# why\nterm T owner al \"A t.\"\n  # in hours\n  attr b : Integer\n\n  attr c : Bool\npolicy q\n{\n}\nterm U owner al \"A u.\"\n  attr z : Bool";
+        assert_eq!(
+            extension_candidate_text(file, fragment),
+            "module m\nterm T owner al \"A t.\"\n  attr a : Bool\n  # in hours\n  attr b : Integer\n\n  attr c : Bool\n\npolicy p\n{\n}\nterm U owner al \"A u.\"\n  attr z : Bool\n# why\npolicy q\n{\n}\n"
+        );
+        // The written text is a spec with one block per term.
+        let blocks = hueraki_spec::term_blocks(&extension_candidate_text(file, fragment));
+        let names: Vec<&str> = blocks.iter().map(|block| block.name.as_str()).collect();
+        assert_eq!(names, ["T", "U"]);
+        // The same bytes from the same inputs, as `apply` needs.
+        assert_eq!(
+            extension_candidate_text(file, fragment),
+            extension_candidate_text(file, fragment)
+        );
+    }
+
+    #[test]
+    fn propose_term_diagnostic_names_the_file_of_each_line() {
+        let map = |line: usize, message: &str| {
+            propose_term_diagnostic(
+                hueraki_spec::SpecDiagnostic {
+                    line,
+                    message: message.to_owned(),
+                },
+                10,
+                "a.reqspec",
+                "f.txt",
+            )
+            .to_string()
+        };
+        assert_eq!(
+            map(2, "duplicate term \"T\" (first at line 4): the owner differs"),
+            "line 2: duplicate term \"T\" (first at line 4 of a.reqspec, repeated at line 2 of f.txt): the owner differs"
+        );
+        assert_eq!(
+            map(3, "duplicate term \"T\" (first at line 11)"),
+            "line 3: duplicate term \"T\" (first at line 1)"
+        );
+        assert_eq!(
+            map(
+                2,
+                "duplicate attribute \"a\" of term \"T\" (first at line 5)"
+            ),
+            "line 2: duplicate attribute \"a\" of term \"T\" (first at line 5 of a.reqspec)"
+        );
+        assert_eq!(
+            map(
+                3,
+                "duplicate attribute \"a\" of term \"T\" (first at line 12)"
+            ),
+            "line 3: duplicate attribute \"a\" of term \"T\" (first at line 2)"
+        );
+        // Every other diagnostic is left as it is.
+        for other in [
+            "duplicate source \"a\" (first at line 4)",
+            "duplicate attr \"a\" in term \"T\" (first at line 4)",
+            "`attr` line outside a term",
+        ] {
+            assert_eq!(map(2, other), format!("line 2: {other}"));
+        }
+    }
+
+    #[test]
+    fn propose_term_owners_diagnostic_refuses_a_second_owner() {
+        let block = |name: &str, owner: &str, line: usize| hueraki_spec::TermBlock {
+            name: name.to_owned(),
+            owner: owner.to_owned(),
+            definition: "d".to_owned(),
+            line,
+            last_line: line,
+            declared_line: line,
+        };
+        assert_eq!(propose_term_owners_diagnostic(&[]), None);
+        assert_eq!(
+            propose_term_owners_diagnostic(&[block("A", "al", 1), block("B", "al", 3)]),
+            None
+        );
+        let refused = propose_term_owners_diagnostic(&[
+            block("A", "al", 1),
+            block("B", "al", 3),
+            block("C", "bo", 5),
+        ])
+        .expect("two owners");
+        assert_eq!(
+            refused.to_string(),
+            "line 5: the claims file declares or extends terms of more than one owner (term \"A\" of `al`, term \"C\" of `bo`): a proposal has one approver, propose them apart"
+        );
+    }
+
+    #[test]
+    fn approver_alias_reads_the_people_of_the_candidate() {
+        let spec = b"module m\nperson al {\n  email = \"al@example.com\"\n}\n";
+        let fragment =
+            "person zoe {\n  email = \"zoe@example.com\"\n}\nterm Z owner zoe \"A z.\"\n";
+        assert_eq!(approver_alias(spec, None, None, "zoe"), None);
+        let term = Some((fragment, "zoe"));
+        for by in ["zoe", "zoe@example.com"] {
+            assert_eq!(approver_alias(spec, None, term, by).as_deref(), Some("zoe"));
+        }
+        for by in ["al", "al@example.com", "bo"] {
+            assert_eq!(approver_alias(spec, None, term, by), None);
+        }
     }
 
     #[test]

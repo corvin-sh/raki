@@ -121,6 +121,11 @@ report it as any spec that does not parse: plain `raki check <spec>` prints
 with status `parse_error`; `raki check --coverage --spec <spec>` prints the
 same line and exits 2.
 
+One `term` line is no second declaration: the one that a later text, the
+claims file of `raki propose` or an overlay spec, repeats to add `attr` lines
+to the term. See [Adding attributes to a term](#adding-attributes-to-a-term).
+Inside one file a second `term` line of one name is always the error above.
+
 A claim name is different. The same `requirement <name>` (or `policy <name>`)
 declared twice inside ONE file is legal: it means two owners of one claim.
 Both declarations are kept, they share the claim id `claim_<name>`, and a
@@ -582,6 +587,46 @@ an enum. Unknown names are reported by `raki propose` only
 declaration adds no claim and no assertion: `conflicts`, `resolve` and the
 conflict identity do not read it.
 
+#### Adding attributes to a term
+
+A term is declared once. A text that is read after the one that declares it
+may repeat the `term` line, with the same name, owner alias and definition
+text, and add `attr` lines
+([ADR-0036](adr/0036-term-extension-and-term-owner-approval.md)). The
+attributes are added to the term, after the ones it has. There are two such
+later texts:
+
+- the claims file of `raki propose`, read after the spec. `apply` then puts
+  the new `attr` lines into the `term` block of the spec, and does not write
+  the repeated `term` line: the spec keeps one block of the term. The owner
+  of the term approves the proposal; see
+  [Adding attributes to a term](reference/cli.md#adding-attributes-to-a-term-propose-approve-and-apply).
+- an overlay spec (`--overlay-spec`), read after the public file. The
+  overlay file holds the repeated `term` line and the new `attr` lines.
+
+```text
+term Order owner omar "A customer's request to buy the items of one cart."
+  attr paid_at : String
+```
+
+After the spec of the example above, this claims file adds `paid_at` to
+`Order`. It is refused when:
+
+- the owner alias or the definition text differs from the declaration. The
+  definition is compared as text, byte for byte;
+- no `attr` line follows the repeated `term` line;
+- an `attr` line names an attribute the term has already;
+- the same text holds two `term` lines of one name. Inside one file that is
+  always the `duplicate term` error, also when the two lines are equal.
+
+The `attr` lines of a term end where its text ends. A claims file that starts
+with an `attr` line is the error `` `attr` line outside a term ``, also when
+the spec ends with a `term` block.
+
+Only attributes are added this way. A value of an `enum`, a changed or
+removed attribute, a renamed term and a term with a new owner are edits of
+the declaration.
+
 #### Errors of `term`, `attr` and `enum`
 
 Each is a parse error on the line named (`line M: <message>`).
@@ -592,10 +637,15 @@ Each is a parse error on the line named (`line M: <message>`).
 | `term` | `term "<Name>" has no quoted definition` |
 | `term` | `term "<Name>" has an empty definition` |
 | `term` | `duplicate term "<Name>" (first at line N)` |
+| `term` | `duplicate term "<Name>" (first at line N): the owner differs` (a later text) |
+| `term` | `duplicate term "<Name>" (first at line N): the definition differs` (a later text) |
+| `term` | `duplicate term "<Name>" (first at line N): the owner and the definition differ` (a later text) |
+| `term` | ``duplicate term "<Name>" (first at line N): the header is repeated without an `attr` line`` (a later text) |
 | `term` | `unknown owner alias "<alias>" of term "<Name>"` |
 | `attr` | ``expected `attr <name> : <type>` or `attr <name> : <type> in <value>[, <value>...]` `` |
 | `attr` | `` `attr` line outside a term `` |
 | `attr` | `duplicate attr "<name>" in term "<Term>" (first at line N)` |
+| `attr` | `duplicate attribute "<name>" of term "<Term>" (first at line N)` (a later text that adds to the term) |
 | `attr` | `unknown type "<type>" of attr "<name>" in term "<Term>" (expected Bool, Integer, Float, String, List, Map or a declared enum)` |
 | `attr` | `attr "<name>" in term "<Term>": empty allowed value` |
 | `attr` | `attr "<name>" in term "<Term>": duplicate allowed value "<value>"` |
@@ -611,6 +661,11 @@ Each is a parse error on the line named (`line M: <message>`).
 | `enum` | `duplicate enum "<Name>" (first at line N)` |
 | assertion | `value "<value>" of attribute "<Term>.<attr>" is not in enum "<Enum>"; did you mean "<near>"?` |
 | assertion | `value "<value>" of attribute "<Term>.<attr>" is not in enum "<Enum>" (allowed: <values>)` |
+
+When the two lines of a `duplicate term` or `duplicate attribute` message
+are in two texts, `raki propose` and `raki check --overlay-spec` name the
+file of each; the forms are listed in
+[Adding attributes to a term](reference/cli.md#adding-attributes-to-a-term-propose-approve-and-apply).
 
 A spec with no `term` and no `enum` parses, checks and solves as it did
 before these declarations existed.
@@ -712,6 +767,10 @@ anything is written. The fragment is ReqSpec text with these rules:
   is the parse error `duplicate <kind> "<id>" (first at line N)`, reported
   with status `parse_error` and exit 1, where `N` is the line of the
   declaration in the spec file.
+- It may repeat the `term` line of a term of the spec, unchanged, to add
+  `attr` lines to it
+  ([Adding attributes to a term](#adding-attributes-to-a-term)). The owner of
+  the term is then the one who approves the proposal.
 
 A fragment that the example spec accepts, given on standard input:
 

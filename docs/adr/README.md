@@ -5,6 +5,16 @@ Each file `NNNN-title.md` in this directory records one decision. An ADR with
 
 ## Records that replace a sentence of an earlier one
 
+- [ADR-0036](0036-term-extension-and-term-owner-approval.md), term
+  extension and term-owner approval: a `term` line that a later text repeats
+  with `attr` lines adds them to the term, where
+  [ADR-0029](0029-term-and-enum-declarations-in-reqspec.md) section 3 and
+  [ADR-0020](0020-overlay-spec-layering.md) sections 1 and 2 said collision;
+  a proposal with a `term` line is approved by the owner of that term only,
+  where [ADR-0022](0022-approval-alias-and-attested-line.md) section 3 gave a
+  warning; `approve` gets two refusals more than
+  [ADR-0015](0015-propose-approve-apply.md) section 5 lists, and the
+  candidate text of its section 6 is defined for an extension.
 - [ADR-0035](0035-propose-supersede.md), `propose --supersede`: replaces what
   `apply` writes in [ADR-0015](0015-propose-approve-apply.md) section 6 for a
   proposal that retires claims, adds lines to the proposal record of ADR-0015
