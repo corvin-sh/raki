@@ -8665,6 +8665,7 @@ fn propose_check(
     // the advisories, which both forms of the command report.
     let name_warnings = fragment_name_warnings(
         claims_before.as_deref().unwrap_or(&base.claims),
+        &candidate.module,
         &candidate.terms,
         &candidate.enums,
         candidate
@@ -8913,6 +8914,27 @@ impl<'d> SpecVocabulary<'d> {
             .collect()
     }
 
+    /// The attributes that are on the names list whether or not an assertion
+    /// uses them: every attribute a guard under a declared term reads, then
+    /// the id `<module>.<Term>.<attr>` of every `attr` line of a declared
+    /// term. [`Self::names`] lists them and the name check of `raki propose`
+    /// takes them as known by full id and by alias, so the list and the
+    /// check read one set.
+    fn listed_without_a_claim(&self, module: &str) -> Vec<hueraki_solver::AttributeId> {
+        let mut listed: Vec<hueraki_solver::AttributeId> =
+            self.guard_attributes.iter().cloned().collect();
+        for term in self.terms {
+            let condition = format!("forall x : {module}.{}", term.name);
+            for declared in &term.attributes {
+                listed.push(hueraki_solver::AttributeId::new(
+                    &format!("x.{}", declared.name),
+                    Some(&condition),
+                ));
+            }
+        }
+        listed
+    }
+
     /// The names as a list (ADR-0033 section 4): the subjects, the `forall`
     /// types and the full attribute ids, each group sorted and without
     /// repeats. A declared term is the `forall` type `<module>.<Term>` and
@@ -8935,26 +8957,14 @@ impl<'d> SpecVocabulary<'d> {
             }
             subjects.extend(known.subject.clone());
         }
-        for guard in &self.guard_attributes {
-            let (alias, _) = attributes.entry(guard.as_str().to_owned()).or_default();
+        for attribute in self.listed_without_a_claim(module) {
+            let (alias, _) = attributes.entry(attribute.as_str().to_owned()).or_default();
             if alias.is_none() {
-                *alias = guard.alias().map(str::to_owned);
+                *alias = attribute.alias().map(str::to_owned);
             }
         }
         for term in self.terms {
-            let forall = format!("{module}.{}", term.name);
-            let condition = format!("forall x : {forall}");
-            for declared in &term.attributes {
-                let attribute = hueraki_solver::AttributeId::new(
-                    &format!("x.{}", declared.name),
-                    Some(&condition),
-                );
-                let (alias, _) = attributes.entry(attribute.as_str().to_owned()).or_default();
-                if alias.is_none() {
-                    *alias = attribute.alias().map(str::to_owned);
-                }
-            }
-            forall_types.insert(forall);
+            forall_types.insert(format!("{module}.{}", term.name));
         }
         forall_types.retain(|ty| self.types_in_use_instead(ty).is_empty());
         let subjects = self.subjects.iter().cloned().map(SpecName::Subject);
@@ -9035,9 +9045,13 @@ impl NameWarning {
 /// never known names. A base with no claim gives no warning for a name that
 /// is not under a declared term. A declared term that claims in force of
 /// the base use only under other full types is no known name under a new
-/// full type: the warning names the types in use.
+/// full type: the warning names the types in use. In a block with no
+/// `forall` line and no bound subject, an attribute that the names list of
+/// the spec has without a claim ([`SpecVocabulary::listed_without_a_claim`],
+/// under `module`) is a known name by its full id and by its alias.
 fn fragment_name_warnings<'a>(
     base: &[hueraki_core::Claim],
+    module: &str,
     terms: &[hueraki_spec::TermDeclaration],
     enums: &[hueraki_spec::EnumDeclaration],
     fragment: impl IntoIterator<Item = &'a hueraki_core::Claim>,
@@ -9048,6 +9062,7 @@ fn fragment_name_warnings<'a>(
     // the rule of a declared term speaks.
     let empty_base = base.is_empty();
     let vocabulary = SpecVocabulary::of(base, terms, enums);
+    let listed = vocabulary.listed_without_a_claim(module);
     let mut warnings: Vec<NameWarning> = Vec::new();
     for claim in fragment {
         let warning = |kind: &'static str, name: &str, message: String| NameWarning {
@@ -9200,6 +9215,11 @@ fn fragment_name_warnings<'a>(
                 match under_term(block_type, &attribute) {
                     Some(declared) => found.extend(declared),
                     None if empty_base => {}
+                    // On the names list by a declaration or a guard: known
+                    // by full id and by alias where no block type narrows
+                    // the name.
+                    None if block_type.is_none()
+                        && listed.iter().any(|known| attribute.same_attribute(known)) => {}
                     None => found.push(warning(
                         NAME_UNKNOWN_ATTRIBUTE,
                         name,
@@ -34825,7 +34845,8 @@ mod spec_format_tests {
             .iter()
             .filter(|claim| claim.id.as_str() == "claim_frag")
             .collect();
-        let warnings = fragment_name_warnings(&base.claims, &[], &[], fragment.iter().copied());
+        let warnings =
+            fragment_name_warnings(&base.claims, "s", &[], &[], fragment.iter().copied());
         let found: Vec<(&str, &str)> = warnings
             .iter()
             .map(|warning| (warning.kind, warning.name.as_str()))
@@ -34846,9 +34867,9 @@ mod spec_format_tests {
             "name warning: claim=claim_frag kind=unknown_entity name=s.b: subject `s.b` is \
              the subject of no claim of the spec"
         );
-        assert!(fragment_name_warnings(&[], &[], &[], fragment.iter().copied()).is_empty());
+        assert!(fragment_name_warnings(&[], "s", &[], &[], fragment.iter().copied()).is_empty());
         // The base against itself: every name is known.
-        assert!(fragment_name_warnings(&base.claims, &[], &[], base.claims.iter()).is_empty());
+        assert!(fragment_name_warnings(&base.claims, "s", &[], &[], base.claims.iter()).is_empty());
     }
 
     /// `claim_propose_name_check_reads_declarations`: the name check over
@@ -34892,10 +34913,16 @@ mod spec_format_tests {
                 .claims
                 .iter()
                 .filter(|claim| claim.id.as_str() != "claim_base");
-            fragment_name_warnings(&base.claims, &candidate.terms, &candidate.enums, fragment)
-                .iter()
-                .map(NameWarning::line)
-                .collect()
+            fragment_name_warnings(
+                &base.claims,
+                &candidate.module,
+                &candidate.terms,
+                &candidate.enums,
+                fragment,
+            )
+            .iter()
+            .map(NameWarning::line)
+            .collect()
         };
         let lable = "name warning: claim=claim_unknown kind=unknown_attribute \
                      name=m.Button.lable: attribute \"lable\" is not declared on term \
@@ -34968,6 +34995,83 @@ mod spec_format_tests {
         );
     }
 
+    /// `claim_propose_name_check_reads_declarations` and
+    /// `claim_show_names_lists_spec_vocabulary`: in a block with no `forall`
+    /// line and no bound subject, an attribute the names list has by a
+    /// declaration or a guard is known by its full id and by its alias. One
+    /// that is not on the list warns, and a base with no claim gives no
+    /// warning.
+    #[test]
+    fn fragment_name_warnings_know_a_listed_attribute_without_a_forall() {
+        let header = "module m\nperson al {\n  email = \"al@example.com\"\n}\npriority P1 = 1\n\
+                      source pol = markdown(\"p.md\") lines 1..2\n\
+                      term T owner al \"A thing.\"\n  attr k : Integer\n";
+        let claim = |name: &str, body: &str| {
+            format!("requirement {name}\n  owner al\n  priority P1\n  source pol\n{{\n{body}}}\n")
+        };
+        let base_text = format!(
+            "{header}{}{}{}",
+            claim("base", "  subject m.q\n  must m.v == 1\n"),
+            claim(
+                "guarded",
+                "  forall t : m.T\n  where t.w == 1\n  must t.size == 1\n"
+            ),
+            claim("other", "  forall u : m.U\n  must u.size == 1\n"),
+        );
+        // The warnings of one candidate assertion, in a block that opens with
+        // the line `block`, against `base`.
+        let under = |base: &str, block: &str, attribute: &str| -> Vec<(&'static str, String)> {
+            let base = hueraki_spec::parse_reqspec(base).expect("base parses");
+            let fragment = claim("new", &format!("  {block}\n  must {attribute} == 1\n"));
+            let candidate = hueraki_spec::parse_reqspec(&format!("{base_text}{fragment}"))
+                .expect("candidate parses");
+            let fragment = candidate
+                .claims
+                .iter()
+                .filter(|claim| claim.id.as_str() == "claim_new");
+            fragment_name_warnings(
+                &base.claims,
+                &candidate.module,
+                &candidate.terms,
+                &candidate.enums,
+                fragment,
+            )
+            .into_iter()
+            .map(|warning| (warning.kind, warning.message))
+            .collect()
+        };
+        let found = |base: &str, attribute: &str| under(base, "subject m.q", attribute);
+        // The unused `attr` and the guard-only attribute, by id and by alias.
+        for known in ["m.T.k", "m.k", "m.T.w", "m.w"] {
+            assert_eq!(found(&base_text, known), [], "{known}");
+        }
+        for unknown in ["m.T.zz", "m.zz", "other.k", "m.Other.k"] {
+            assert_eq!(
+                found(&base_text, unknown),
+                [(
+                    NAME_UNKNOWN_ATTRIBUTE,
+                    format!("attribute `{unknown}` is used by no claim of the spec")
+                )],
+                "{unknown}"
+            );
+        }
+        // A block type narrows the name: under a `forall` line of another
+        // type a listed id or alias written by module path still warns.
+        for listed in ["m.T.k", "m.k", "m.T.w", "m.w"] {
+            assert_eq!(
+                under(&base_text, "forall u : m.U", listed),
+                [(
+                    NAME_UNKNOWN_ATTRIBUTE,
+                    format!("attribute `{listed}` is used by no claim of the spec")
+                )],
+                "{listed}"
+            );
+        }
+        // A base with no claim gives no name warning, as before.
+        assert_eq!(found(header, "m.T.zz"), []);
+        assert_eq!(found(header, "m.T.k"), []);
+    }
+
     /// `claim_propose_warns_on_term_under_new_full_type` (ADR-0027 sections
     /// 1 and 2): a declared term that claims in force use only under other
     /// full types is no known name under a new full type. The warning names
@@ -35004,10 +35108,16 @@ mod spec_format_tests {
                 .claims
                 .iter()
                 .filter(|claim| !ids.contains(&&claim.id));
-            fragment_name_warnings(&parsed.claims, &candidate.terms, &candidate.enums, fragment)
-                .iter()
-                .map(NameWarning::line)
-                .collect()
+            fragment_name_warnings(
+                &parsed.claims,
+                &candidate.module,
+                &candidate.terms,
+                &candidate.enums,
+                fragment,
+            )
+            .iter()
+            .map(NameWarning::line)
+            .collect()
         };
         let new = order("new", "proposed", "billing.Order");
         let in_shop = order("a", "proposed", "shop.Order");
