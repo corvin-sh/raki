@@ -6774,6 +6774,19 @@ adversarial-coverage: optional
 claim: claim_parenthesised_guard_is_the_same_guard
 
 type: invariant
+id: REQ-INV-622
+title: Identical guards and guard tests of different forall variables are never disjoint
+seam: model
+kind: validation
+detection: manual
+confidence: 3
+upstream-ref: claim:claim_guard_tests_of_different_variables_are_not_disjoint
+enforcement-mechanism: runtime-check
+status: implemented
+adversarial-coverage: optional
+claim: claim_guard_tests_of_different_variables_are_not_disjoint
+
+type: invariant
 id: REQ-INV-BOUND-SUBJECT
 title: A subject bound to a term is checked and compared as a forall block of that type
 seam: model
@@ -9643,6 +9656,19 @@ span-kind: test
 
 type: lineage
 invariant-id: REQ-INV-040
+file: crates/hueraki-cli/tests/guard_variables.rs
+line-start: 171
+line-end: 178
+symbol: one_variable_with_two_values_under_two_forall_lines_is_no_conflict
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 1e9506adb86bb0fd
+claim: claim_disjoint_guards_do_not_conflict
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-040
 file: crates/hueraki-solver/src/lib.rs
 line-start: 772
 line-end: 816
@@ -9670,39 +9696,39 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-040
 file: crates/hueraki-solver/src/lib.rs
-line-start: 1134
-line-end: 1197
+line-start: 1188
+line-end: 1255
 symbol: guard_group_tests
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-25
-evidence-digest: 47cbb7bb838a6030
+evidence-digest: f65a22ba340bfdce
 claim: claim_disjoint_guards_do_not_conflict
 span-kind: impl
 
 type: lineage
 invariant-id: REQ-INV-040
 file: crates/hueraki-solver/src/lib.rs
-line-start: 1233
-line-end: 1269
+line-start: 1292
+line-end: 1328
 symbol: guard_equalities
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-25
-evidence-digest: aa9f16b419ee103e
+evidence-digest: 24e95d4e29ad9dd0
 claim: claim_disjoint_guards_do_not_conflict
 span-kind: impl
 
 type: lineage
 invariant-id: REQ-INV-040
 file: crates/hueraki-solver/src/lib.rs
-line-start: 1257
-line-end: 1269
+line-start: 1349
+line-end: 1377
 symbol: guards_are_disjoint
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-25
-evidence-digest: 703b7e1b5db400b1
+evidence-digest: f4076f4939a8d4c0
 claim: claim_disjoint_guards_do_not_conflict
 span-kind: impl
 
@@ -43116,13 +43142,13 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-606
 file: crates/hueraki-solver/src/lib.rs
-line-start: 1233
-line-end: 1269
+line-start: 1292
+line-end: 1328
 symbol: guard_equalities
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-25
-evidence-digest: aa9f16b419ee103e
+evidence-digest: 24e95d4e29ad9dd0
 claim: claim_quoted_guard_value_is_one_value
 span-kind: impl
 
@@ -44559,13 +44585,13 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-621
 file: crates/hueraki-solver/src/lib.rs
-line-start: 1134
-line-end: 1197
+line-start: 1188
+line-end: 1255
 symbol: guard_group_tests
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-25
-evidence-digest: 47cbb7bb838a6030
+evidence-digest: f65a22ba340bfdce
 claim: claim_parenthesised_guard_is_the_same_guard
 span-kind: impl
 
@@ -44585,13 +44611,13 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-621
 file: crates/hueraki-solver/src/lib.rs
-line-start: 1233
-line-end: 1269
+line-start: 1292
+line-end: 1328
 symbol: guard_equalities
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-25
-evidence-digest: aa9f16b419ee103e
+evidence-digest: 24e95d4e29ad9dd0
 claim: claim_parenthesised_guard_is_the_same_guard
 span-kind: impl
 
@@ -44645,6 +44671,214 @@ attributed-by: solve-crew@hueraki.dev
 date: 2026-12-25
 evidence-digest: 3eb776b164c10ec0
 claim: claim_parenthesised_guard_is_the_same_guard
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-622
+file: crates/hueraki-cli/tests/guard_variables.rs
+line-start: 141
+line-end: 143
+symbol: identical_guard_under_two_forall_lines_of_one_type_is_a_conflict
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 1f562f566aca2ac9
+claim: claim_guard_tests_of_different_variables_are_not_disjoint
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-622
+file: crates/hueraki-cli/tests/guard_variables.rs
+line-start: 146
+line-end: 148
+symbol: identical_guard_under_two_forall_lines_of_two_types_is_a_conflict
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: c76ca251696a77bd
+claim: claim_guard_tests_of_different_variables_are_not_disjoint
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-622
+file: crates/hueraki-cli/tests/guard_variables.rs
+line-start: 151
+line-end: 158
+symbol: guard_tests_of_two_variables_are_a_conflict
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: dd8c75669f9378da
+claim: claim_guard_tests_of_different_variables_are_not_disjoint
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-622
+file: crates/hueraki-cli/tests/guard_variables.rs
+line-start: 161
+line-end: 168
+symbol: one_variable_with_two_values_under_one_forall_line_is_no_conflict
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 90d09aeeaf8e04b8
+claim: claim_guard_tests_of_different_variables_are_not_disjoint
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-622
+file: crates/hueraki-cli/tests/guard_variables.rs
+line-start: 171
+line-end: 178
+symbol: one_variable_with_two_values_under_two_forall_lines_is_no_conflict
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 1e9506adb86bb0fd
+claim: claim_guard_tests_of_different_variables_are_not_disjoint
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-622
+file: crates/hueraki-cli/tests/guard_variables.rs
+line-start: 183
+line-end: 190
+symbol: other_variable_with_two_values_stays_no_conflict
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 93f01c0d384a3fea
+claim: claim_guard_tests_of_different_variables_are_not_disjoint
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-622
+file: crates/hueraki-solver/src/lib.rs
+line-start: 1076
+line-end: 1085
+symbol: GuardTest
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 902d863aec5940f6
+claim: claim_guard_tests_of_different_variables_are_not_disjoint
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-622
+file: crates/hueraki-solver/src/lib.rs
+line-start: 1089
+line-end: 1095
+symbol: BlockGuard
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 0a2a074c08c24a77
+claim: claim_guard_tests_of_different_variables_are_not_disjoint
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-622
+file: crates/hueraki-solver/src/lib.rs
+line-start: 1188
+line-end: 1255
+symbol: guard_group_tests
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: f65a22ba340bfdce
+claim: claim_guard_tests_of_different_variables_are_not_disjoint
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-622
+file: crates/hueraki-solver/src/lib.rs
+line-start: 1292
+line-end: 1328
+symbol: guard_equalities
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 24e95d4e29ad9dd0
+claim: claim_guard_tests_of_different_variables_are_not_disjoint
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-622
+file: crates/hueraki-solver/src/lib.rs
+line-start: 1349
+line-end: 1377
+symbol: guards_are_disjoint
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: f4076f4939a8d4c0
+claim: claim_guard_tests_of_different_variables_are_not_disjoint
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-622
+file: crates/hueraki-solver/src/lib.rs
+line-start: 2889
+line-end: 2910
+symbol: claim_guard_tests_of_different_variables_are_not_disjoint_holds_for_identical_guards
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: a88d1ee3687f58a7
+claim: claim_guard_tests_of_different_variables_are_not_disjoint
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-622
+file: crates/hueraki-solver/src/lib.rs
+line-start: 2915
+line-end: 2951
+symbol: claim_guard_tests_of_different_variables_are_not_disjoint_holds_for_two_variables
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 2654271c08e52b64
+claim: claim_guard_tests_of_different_variables_are_not_disjoint
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-622
+file: crates/hueraki-solver/src/lib.rs
+line-start: 2956
+line-end: 3014
+symbol: claim_guard_tests_of_different_variables_are_not_disjoint_holds_for_one_variable_with_two_values
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: c491f7f92ed1ac5b
+claim: claim_guard_tests_of_different_variables_are_not_disjoint
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-622
+file: crates/hueraki-solver/src/lib.rs
+line-start: 3019
+line-end: 3059
+symbol: guard_test_of_no_one_forall_variable_is_never_disjoint
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: e7c41b756d00b26b
+claim: claim_guard_tests_of_different_variables_are_not_disjoint
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-622
+file: crates/hueraki-solver/src/lib.rs
+line-start: 3063
+line-end: 3099
+symbol: guard_equalities_keeps_every_forall_line_and_the_variable_of_a_test
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 34117c929ce67027
+claim: claim_guard_tests_of_different_variables_are_not_disjoint
 span-kind: test
 
 type: lineage

@@ -180,13 +180,30 @@ A `where` line in a block without a `forall` line guards nothing. The parser
 warns about it (see
 [rule warnings](reqspec.md#rule-warnings-a-line-that-does-not-say-what-it-seems-to-say)).
 
-The rule is narrow. Two guards are disjoint only when both blocks have the
-same `forall` type and each guard has an `==` test of the same attribute
-against a different value (`where c.mode == fast` and
-`where c.mode == safe`). The attribute is the path after the variable, so
+The rule is narrow. Two guards are disjoint only when each guard has an `==`
+test of the same attribute of the same `forall` variable against a different
+value (`where c.mode == fast` and `where c.mode == safe`). In two blocks with
+one `forall` line each, the variable is the same when both lines have the same
+type, and the attribute is then the path after the variable, so
 `b.role` and `btn.role` are the same attribute. A guard is the `and` of its
 tests; one disjoint attribute is enough. A double-quoted guard value is the same
 value as the bare one: `c.mode == "v1"` and `c.mode == v1` are equal.
+
+A block can have several `forall` lines. A test is then a test of the variable
+its path starts with, and two rules hold:
+
+- identical guards are never disjoint: two blocks with the same `forall` lines
+  and the same `==` tests are compared, whatever the tests say;
+- tests of different `forall` variables never make two guards disjoint: under
+  `forall p : Panel` and `forall b : Button`, `p.color == red` and
+  `b.color == green` are tests of two things, and both can hold.
+
+When one of the two blocks has several `forall` lines, two tests are of the
+same variable only when their variables have the same `forall` type and either
+the same name, or that type is bound by exactly one `forall` line in each
+block. A test whose path starts with no `forall` variable of its block never
+makes its guard disjoint, and neither does a test of a variable name that two
+`forall` lines of the block bind.
 
 Everything else overlaps, and a different asserted value is then a conflict
 as before: equal guard values, guards that test different attributes only,
@@ -215,6 +232,7 @@ for parentheses nested deeper than 32.
 | Left guard | Right guard | Compared |
 |---|---|---|
 | `where c.mode == a` | `where c.mode == b` | no: disjoint |
+| `forall p : Panel`, `forall b : Button`, `where p.color == a` | the same `forall` lines, `where b.color == b` | yes: two variables |
 | `where c.mode == a` | `where c.mode == a` | yes |
 | `where c.mode == a` | `where c.kind == b` | yes |
 | `where c.mode == a` | none | yes |
