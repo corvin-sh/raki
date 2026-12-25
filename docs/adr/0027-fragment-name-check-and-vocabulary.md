@@ -3,7 +3,7 @@ id: "0027"
 title: "Name word check: `propose` warns on a name that reaches no claim, `raki vocab` lists the names"
 status: proposed
 created: 2026-12-13
-updated: 2026-12-13
+updated: 2026-12-25
 deciders: ["HueRaki core team"]
 supersedes: null
 ---
@@ -40,23 +40,50 @@ The vocabulary is read from the claims of the spec, whatever their status:
   section 1), with the entities of its block: the subject, the `forall`
   type, or both.
 
-Values are not part of the vocabulary and are not checked. A typo in a value
-(`shiped` for `shipped`) waits for the declared enums of issue #217.
+The vocabulary also holds the declarations of ADR-0029, whether a claim
+uses them or not:
+
+- a declared **term** is a known `forall` type: a `forall` type names the
+  term whose name is its last segment, or the whole type (the rule of
+  ADR-0029 section 4);
+- an `attr` of a declared term is a known attribute of every `forall` block
+  whose type names that term;
+- a declared **enum** name is a known `forall` type by the same rule of the
+  last segment.
+
+The vocabulary is a union. A name is known when the claims use it or when a
+declaration has it: an attribute that the term does not declare and that a
+claim already uses under the same `forall` type stays a known name. An
+attribute that neither has, under a `forall` type that names a declared
+term, is reported with the term and the attributes it declares (section 2).
+
+Values are not part of the vocabulary and the name check does not read
+them. A value outside the enum of an enum-typed attribute of a declared term
+is a parse error of the fragment with its did-you-mean (ADR-0029 section 4),
+so `propose` stops on it before the name check runs. The value of a `where`
+guard is not checked.
 
 ### 2. The name check of `propose`
 
 `raki propose` runs the name check on every fragment claim, that is, every
 claim whose id the base does not have. The base is the spec, and with an
 overlay spec the spec joined with the overlay spec. Names that only another
-claim of the same fragment uses are not known names. A base with no claim
-gives no name warning.
+claim of the same fragment uses are not known names.
+
+The declarations are read from the spec, from the overlay spec and from the
+fragment itself: a fragment that brings its own `term` gets no warning for
+the term and the attributes it declares.
+
+A base with no claim gives no name warning for a name that is not under a
+declared term: there is nothing such a name could reach. The rule of a
+declared term below holds for a base with no claim too.
 
 There are four kinds of name warning:
 
 | Kind | When | `name` |
 |---|---|---|
-| `unknown_entity` | the `subject` of the fragment claim is the subject of no base claim, or its `forall` type is the `forall` type of no base claim | the subject or the type |
-| `unknown_attribute` | the full attribute id of a fragment assertion is the same attribute as no base assertion | the full attribute id |
+| `unknown_entity` | the `subject` of the fragment claim is the subject of no base claim, or its `forall` type is the `forall` type of no base claim and names no declared term or enum | the subject or the type |
+| `unknown_attribute` | the full attribute id of a fragment assertion is the same attribute as no base assertion, and the declared term of its `forall` type, if there is one, does not declare it | the full attribute id |
 | `not_under_subject` | the attribute is the same attribute as base assertions, and none of them has a subject that overlaps the subject of the fragment assertion | the full attribute id |
 | `no_subject` | the fragment assertion has neither a subject nor a `forall`, and every base assertion of the same attribute has a subject | the full attribute id |
 
@@ -73,13 +100,39 @@ the claim is compared with claims under every subject, and names those
 subjects. A subject-less claim is not unreachable: it overlaps every
 subject, so the warning is about reaching more than the author may mean.
 
+**Under a declared term.** When the `forall` type of the block names a
+declared term and the assertion reads an attribute through the `forall`
+variable that reaches no base assertion, the term decides: an attribute the
+term declares or a base guard reads is known; any other attribute gives
+`unknown_attribute` with a text that names the term and lists the attributes
+it declares, in the order written:
+
+```text
+attribute "valid_hours" is not declared on term "ResetLink"; declared: valid_minutes
+```
+
+This text replaces `attribute ... is used by no claim of the spec` for that
+case. The list is the help: no did-you-mean is added. A term without an
+`attr` line gives `declared: (none)`. An attribute that is not under a
+declared term keeps the text it had.
+
+**Guards.** An attribute that the `where` guard of the block reads through
+the `forall` variable follows the same rule under a declared term: declared
+by the term or read by a base assertion or guard, it is known; otherwise it
+gives the same `unknown_attribute` warning. A guard under a `forall` type that names
+no declared term is not checked, as before, and neither is the value a guard
+compares with.
+
+A `subject` is not bound to a term: the name after `subject` is checked
+against the subjects of the base claims only.
+
 One warning is given per fragment claim, kind and name.
 
 ### 3. A name warning does not change the status
 
-A fragment name that reaches no spec claim is reported, and the default
-status and exit code of `propose` do not change: a run without
-`--strict-names` has the stdout and the exit code it had before this ADR.
+A fragment name that reaches no spec claim and that no declaration has is
+reported, and the default status and exit code of `propose` do not change: a
+run without `--strict-names` has the stdout and the exit code it had before.
 
 - Text: each warning is one stderr line,
   `raki propose: name warning: claim=<id> kind=<kind> name=<name>: <text>`.
@@ -87,7 +140,10 @@ status and exit code of `propose` do not change: a run without
   are in `diagnostics`, and `summary.name_warnings` is an array of objects
   with `claim`, `kind`, `name` and `message`; a `not_under_subject` or
   `no_subject` object also has `spec_subjects`, and a `not_under_subject`
-  object has `subject`. The key is absent when there is no warning.
+  object has `subject`. An `unknown_attribute` object under a declared term
+  also has `term`, the name of the term, and `declared_attributes`, an array
+  of the attribute names in the order written; no other object has these
+  two keys. The key `name_warnings` is absent when there is no warning.
 - `propose --record` and the MCP `propose` tool report the same strings in
   `diagnostics` and store the proposal with the verdict they stored before.
 
@@ -149,25 +205,32 @@ and `axes`, and a trailing argument is a usage error (exit 64).
   removed; `erasure.days` would be "known" because `retention.days` is.
 - **A copy of the attribute rule in the CLI.** Rejected: it drifts from the
   solver, and then the warning lies about what the solver compares.
-- **Did-you-mean suggestions.** Left for issue #217: they need declared
-  terms and enums.
+- **Did-you-mean suggestions for names.** Not added: under a declared term
+  the warning lists every declared attribute, which is the full answer.
+- **A name check that reads the claims only.** This was the first form of
+  this ADR. Rejected once terms exist: a declared attribute was warned
+  about like a typo, and so was a fragment that declares its own term.
 
 ## Consequences
 
 - `raki.reqspec` gains `claim_propose_warns_on_unreachable_fragment_name`,
   `claim_strict_names_fails_on_name_warning` and
-  `claim_vocab_lists_entities_and_attributes`.
+  `claim_vocab_lists_entities_and_attributes`, and with the declarations
+  `claim_propose_name_check_reads_declarations`.
 - The envelope has eleven spec-report commands and one more status.
 - An agent can run `raki vocab` before it writes a fragment, and a gate can
   run `propose --strict-names`.
 
 ### Limits left open
 
-- **Values are not checked** (issue #217).
+- **Values are not checked by the name check.** The enum check of ADR-0029
+  covers assertion values; a guard value is not checked.
+- **A `subject` is not bound to a term.**
 - **No `vocab` over two spec files** and no MCP `vocab` tool.
-- **A new entity always warns.** A fragment that introduces a first claim
-  about a new subject gets `unknown_entity`; with `--strict-names` it fails.
-  The flag is for changes that must stay inside the existing names.
+- **A new entity warns unless it is declared.** A fragment that introduces
+  a first claim about a new subject, or about a `forall` type that no term
+  declares, gets `unknown_entity`; with `--strict-names` it fails. The flag
+  is for changes that must stay inside the known names.
 
 ## Related
 

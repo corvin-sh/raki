@@ -4,6 +4,22 @@ All notable changes to this project are recorded here.
 
 ## Unreleased
 
+- The name check of `raki propose` reads the `term`, `attr` and `enum`
+  declarations of the spec, of the `--overlay-spec` file and of the candidate
+  itself. A `forall` type that names a declared term or enum, and an attribute
+  the term declares, are known names also when no claim uses them yet, so a
+  candidate that brings its own `term` has no name warning. An attribute that a
+  declared term does not have, in an assertion or in a `where` guard, gives
+  `unknown_attribute` with a text that names the term and lists its declared
+  attributes (`attribute "valid_hours" is not declared on term "ResetLink";
+  declared: valid_minutes`); its JSON object gains `term` and
+  `declared_attributes`. With `--strict-names`, and with `strict_names` of the
+  MCP `propose` tool, that warning is the status `name_warnings`. A spec
+  without declarations gets the warnings it got before.
+- `raki show --names` lists a declared term as the `forall` type
+  `<module>.<Term>` and each of its attributes as `<module>.<Term>.<attr>`,
+  also when no claim uses them, and an attribute that only a `where` guard
+  under a declared term reads.
 - A double-quoted value in a `where` guard may contain spaces, and `and`, `or`,
   `&&` and `==` inside the quotes are plain text: `x.k == "a b"` and
   `x.k == "a c"` are now disjoint. A `where` or `forall` line with an odd number

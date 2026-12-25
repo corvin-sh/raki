@@ -3809,9 +3809,28 @@ The vocabulary is read from the claims of the spec, whatever their status:
   section 1: `b.color` under `forall b : design_ui.Button` is
   `design_ui.Button.color`), with the entities of its block.
 
-Values are not part of the vocabulary and are not checked: a typo in a
-value (`shiped` for `shipped`) passes. That check waits for the declared
-enums of .
+The vocabulary also holds the declarations of the spec
+([ReqSpec: Terms and enums](../reqspec.md#terms-and-enums-term-attr-enum)),
+whether a claim uses them or not:
+
+- a declared **term** is a known `forall` type: a `forall` type names the
+  term whose name is its last segment (`accounts.ResetLink` and `ResetLink`
+  both name the term `ResetLink`);
+- an `attr` of a declared term is a known attribute of every `forall` block
+  whose type names that term;
+- a declared **enum** name is a known `forall` type by the same rule.
+
+The declarations are read from the spec, from the `--overlay-spec` file and
+from the candidate itself, so a candidate that brings its own `term` gets no
+warning for the names it declares. The vocabulary is a union: an attribute
+that the term does not declare and that a claim of the spec already uses
+under the same `forall` type is a known name too.
+
+Values are not part of the vocabulary. A value outside the enum of an
+enum-typed attribute of a declared term is a parse error of the candidate
+with its did-you-mean (exit 1, see
+[Terms and enums in `raki check`](#terms-and-enums-in-raki-check)); the
+value a `where` guard compares with is not checked.
 
 ### Name warnings
 
@@ -3819,12 +3838,14 @@ enums of .
 id the base does not have). The base is the spec, and with an overlay spec
 the spec joined with the overlay spec; its claims count whatever their
 status. A name that only another claim of the same candidate uses is not a
-known name. A base with no claim gives no name warning.
+known name. A base with no claim gives no name warning for a name that is
+not under a declared term; the rule of a declared term below holds for such
+a base too.
 
 | Kind | When | `name` |
 |---|---|---|
-| `unknown_entity` | The `subject` of the candidate claim is the subject of no base claim, or its `forall` type is the `forall` type of no base claim. | The subject or the type. |
-| `unknown_attribute` | The full attribute id of a candidate assertion is the same attribute as no base assertion. | The full attribute id. |
+| `unknown_entity` | The `subject` of the candidate claim is the subject of no base claim, or its `forall` type is the `forall` type of no base claim and names no declared term or enum. | The subject or the type. |
+| `unknown_attribute` | The full attribute id of a candidate assertion is the same attribute as no base assertion, and the declared term of its `forall` type, if there is one, does not declare it. | The full attribute id. |
 | `not_under_subject` | The attribute is the same attribute as base assertions, and none of them has a subject that overlaps the subject of the candidate assertion. The warning names the candidate subject and the subjects the spec uses the attribute under. | The full attribute id. |
 | `no_subject` | The candidate assertion has neither a subject nor a `forall`, and every base assertion of the same attribute has a subject. The claim is then compared with claims under every subject, and the warning says so and names those subjects. | The full attribute id. |
 
@@ -3832,8 +3853,32 @@ known name. A base with no claim gives no name warning.
 exemption, and "overlaps" is the subject rule of the solver: equal, or one
 side has none. The check calls the functions of `hueraki-solver` that the
 conflict search calls (`AttributeId`, `subjects_overlap`). Profiles and
-guards are not part of the check. One warning is given per candidate claim,
-kind and name.
+guards are not part of the check, except for the guard attributes of a
+declared term below. One warning is given per candidate claim, kind and
+name.
+
+**Under a declared term.** When the `forall` type of a block names a
+declared term, an attribute the block reads through the `forall` variable
+and that no base assertion uses is known when the term declares it or a
+guard of the base reads it. Any other attribute gives `unknown_attribute`
+with a text that names the term and lists the attributes it declares, in the
+order written; this text replaces `is used by no claim of the spec` for that
+case, and the list stands in for a did-you-mean. A term without an `attr`
+line gives `declared: (none)`.
+
+```console
+$ raki propose flow.reqspec --claims f2.txt
+raki propose: name warning: claim=claim_link_lives_a_day kind=unknown_attribute name=accounts.ResetLink.valid_hours: attribute "valid_hours" is not declared on term "ResetLink"; declared: valid_minutes
+proposed: module=accounts claims=claim_link_lives_a_day
+ok: introduced=0 resolved=0 escalated=0 existing=0
+```
+
+The same rule holds for an attribute that the `where` guard of the block
+reads through the `forall` variable (`where l.knd == reset` under
+`forall l : accounts.ResetLink`). A guard under a `forall` type that names
+no declared term is not checked. A `subject` is not bound to a term: the
+name after `subject` is checked against the subjects of the base claims
+only.
 
 A name warning does not change the status or the exit code, and stdout is
 what it is without the check:
@@ -3845,8 +3890,12 @@ what it is without the check:
   array of objects with `claim`, `kind`, `name` and `message` (strings). A
   `not_under_subject` object also has `subject` (string) and
   `spec_subjects` (array of strings); a `no_subject` object has
-  `spec_subjects`. The key is **absent** when there is no warning, so the
-  report of a candidate with known names is what it was.
+  `spec_subjects`. An `unknown_attribute` object under a declared term also
+  has `term` (string: the name of the term) and `declared_attributes`
+  (array of strings: the attribute names in the order written); no other
+  object has these two keys. The key `name_warnings` is **absent** when
+  there is no warning, so the report of a candidate with known names is
+  what it was.
 - `propose --record` (and so the MCP `propose` tool) has the same strings
   in `diagnostics` and stores the proposal with the same verdict as before.
 
@@ -3878,9 +3927,20 @@ conflict and has no claim above the priority cap reports the status
 `name_warnings` is not an error status: `summary` and `items` are filled.
 The envelope has no `exit_code` key.
 
-A candidate that introduces the first claim about a new subject gets
-`unknown_entity`, and fails with `--strict-names`. The flag is for a change
-that must stay inside the names the spec already has.
+A candidate that introduces the first claim about a new subject, or about
+a `forall` type that no term declares, gets `unknown_entity`, and fails with
+`--strict-names`. The flag is for a change that must stay inside the known
+names. A candidate that uses only declared names, its own declarations
+included, has no name warning and exits 0 with the flag. An attribute that a
+declared term does not have stops the run with the warning that lists the
+declared attributes:
+
+```console
+$ raki propose flow.reqspec --claims f2.txt --strict-names
+raki propose: name warning: claim=claim_link_lives_a_day kind=unknown_attribute name=accounts.ResetLink.valid_hours: attribute "valid_hours" is not declared on term "ResetLink"; declared: valid_minutes
+proposed: module=accounts claims=claim_link_lives_a_day
+name_warnings: introduced=0 resolved=0 escalated=0 existing=0
+```
 
 ## Terms and enums in `raki check`
 
@@ -4234,12 +4294,20 @@ every full attribute id, each group sorted. These are the names the
 used with `--claim` or `--subject`; `--limit` and `--after` count places in this
 list. `summary` has `names` (number of items) in place of `claims`.
 
+A declared term is on the list also when no claim uses it: the term as the
+`forall` type `<module>.<Term>` and each of its `attr` lines as the
+attribute `<module>.<Term>.<attr>`. For a spec with `module m` and a term
+`Button` with `attr color : Color` and no claim on it, the text form prints
+`forall m.Button` and `attribute m.Button.color alias=m.color`. An attribute
+that only a `where` guard under a declared term reads is listed too. Each name
+is listed once. A spec without declarations prints what it printed before.
+
 | Field | Type | Meaning |
 |---|---|---|
 | `kind` | string | `subject`, `forall` or `attribute`. |
 | `name` | string | The subject, the type or the full attribute id. |
 | `alias` | string or null | Attributes only. For an attribute of a `forall` type, the id by which a claim without that `forall` names the same attribute. |
-| `subjects` | array of strings | Attributes only. The subjects the attribute is used under; `[]` when it is used only in claims without a subject. |
+| `subjects` | array of strings | Attributes only. The subjects of the claims that assert the attribute; `[]` when no claim with a subject asserts it. A `where` guard adds no subject. |
 
 ```sh
 raki show docs/examples/checkout.reqspec --names --limit 3 --format json   # exit 0

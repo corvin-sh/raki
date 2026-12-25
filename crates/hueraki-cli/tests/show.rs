@@ -564,3 +564,120 @@ fn a_bounded_run_says_what_is_left() {
         assert!(run.stderr.starts_with("raki show: "), "{}", run.stderr);
     }
 }
+
+/// `claim_show_names_lists_spec_vocabulary`: a declared term is on the
+/// names list also when no claim uses it, as the `forall` type
+/// `<module>.<Term>` with one attribute `<module>.<Term>.<attr>` per `attr`
+/// line. The names that claims use are listed as before, every name once,
+/// in the order subjects, `forall` types, attributes, each group sorted.
+#[test]
+fn declared_term_and_its_attributes_are_on_the_names_list() {
+    let head = "module m\nperson al {\n  email = \"al@example.com\"\n}\npriority P1 = 1\n\
+                source pol = markdown(\"docs/policy.md\") lines 2..3\n";
+    let glossary = "term Button owner al \"A thing to press.\"\n  attr color : Color\n  \
+                    attr label : String\nenum Color = red, blue\n";
+    let dir = Dir::with_spec(&format!("{head}{glossary}"));
+    let text = dir.raki(&["show", "s.reqspec", "--names"]);
+    assert_eq!(
+        (text.code, text.stdout.as_str(), text.stderr.as_str()),
+        (
+            0,
+            "forall m.Button\n\
+             attribute m.Button.color alias=m.color\n\
+             attribute m.Button.label alias=m.label\n",
+            ""
+        )
+    );
+    let json = dir.raki(&["show", "s.reqspec", "--names", "--format", "json"]);
+    assert_eq!(json.code, 0, "{}", json.stderr);
+    assert!(
+        json.stdout.contains(
+            r#""status":"ok","summary":{"names":3,"matched":3,"truncated":false,"next_after":null,"#
+        ),
+        "{}",
+        json.stdout
+    );
+    assert!(
+        json.stdout.contains(
+            r#""items":[{"kind":"forall","name":"m.Button"},{"kind":"attribute","name":"m.Button.color","alias":"m.color","subjects":[]},{"kind":"attribute","name":"m.Button.label","alias":"m.label","subjects":[]}]"#
+        ),
+        "{}",
+        json.stdout
+    );
+
+    // With claims: a name that a claim and a declaration both have is
+    // listed once, next to the names only one of them has.
+    let claim = |name: &str, body: &str| {
+        format!("requirement {name}\n  owner al\n  priority P1\n  source pol\n{{\n{body}}}\n")
+    };
+    let dir = Dir::with_spec(&format!(
+        "{head}{glossary}{}{}",
+        claim("a", "  forall b : m.Button\n  must b.color == red\n"),
+        claim(
+            "c",
+            "  subject m.cart\n  forall z : m.Zone\n  must z.width <= 3\n"
+        )
+    ));
+    let text = dir.raki(&["show", "s.reqspec", "--names"]);
+    assert_eq!(
+        (text.code, text.stdout.as_str(), text.stderr.as_str()),
+        (
+            0,
+            "subject m.cart\n\
+             forall m.Button\n\
+             forall m.Zone\n\
+             attribute m.Button.color alias=m.color\n\
+             attribute m.Button.label alias=m.label\n\
+             attribute m.Zone.width alias=m.width subjects=m.cart\n",
+            ""
+        )
+    );
+
+    // An attribute that only a guard reads is listed under a declared term,
+    // where `propose` knows it, and not under another type. A guard adds no
+    // subject: not to that attribute, and not to one that claims assert.
+    let dir = Dir::with_spec(&format!(
+        "{head}{glossary}{}{}{}",
+        claim(
+            "a",
+            "  subject m.cart\n  forall b : m.Button\n  where b.shade == dark\n  must b.color == red\n"
+        ),
+        claim(
+            "c",
+            "  forall z : m.Zone\n  where z.kind == wide\n  must z.width <= 3\n"
+        ),
+        claim(
+            "d",
+            "  subject m.shop\n  forall b : m.Button\n  where b.color == blue\n  must b.label == buy\n"
+        )
+    ));
+    let text = dir.raki(&["show", "s.reqspec", "--names"]);
+    assert_eq!(
+        text.stdout,
+        "subject m.cart\n\
+         subject m.shop\n\
+         forall m.Button\n\
+         forall m.Zone\n\
+         attribute m.Button.color alias=m.color subjects=m.cart\n\
+         attribute m.Button.label alias=m.label subjects=m.shop\n\
+         attribute m.Button.shade alias=m.shade\n\
+         attribute m.Zone.width alias=m.width\n"
+    );
+
+    // Without a declaration the list is the names of the claims alone.
+    let dir = Dir::with_spec(&format!(
+        "{head}{}",
+        claim("a", "  forall b : m.Button\n  must b.color == red\n")
+    ));
+    let text = dir.raki(&["show", "s.reqspec", "--names"]);
+    assert_eq!(
+        text.stdout,
+        "forall m.Button\nattribute m.Button.color alias=m.color\n"
+    );
+    assert_eq!(
+        Dir::with_spec(head)
+            .raki(&["show", "s.reqspec", "--names"])
+            .stdout,
+        "(none)\n"
+    );
+}
