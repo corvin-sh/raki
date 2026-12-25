@@ -1071,6 +1071,149 @@ pub fn assertion_subject<'a>(claim: &'a Claim, assertion: &'a Assertion) -> Opti
         .map(|subject| subject.entity_type.as_str())
 }
 
+/// One token of a `where` guard: a parenthesis outside quoted text, or a
+/// word without the parentheses around it.
+#[derive(Debug, PartialEq, Eq)]
+enum GuardToken<'a> {
+    Open,
+    Close,
+    Word {
+        /// The word as written, quotes included.
+        raw: &'a str,
+        /// The word without its double quotes.
+        value: String,
+    },
+}
+
+/// The words of a `where` guard as tokens. The `(` a word starts with and
+/// the `)` it ends with are tokens of their own; both runs are outside
+/// quoted text, because a word starts and ends there. `None` when what is
+/// left of a word still has a parenthesis outside quoted text (`re(d`,
+/// `red)or`), and when a word is `or`.
+fn guard_tokens<'a>(words: &[ConditionWord<'a>]) -> Option<Vec<GuardToken<'a>>> {
+    let mut tokens = Vec::new();
+    for word in words {
+        let rest = word.raw.trim_start_matches('(');
+        let core = rest.trim_end_matches(')');
+        let mut quoted = false;
+        for character in core.chars() {
+            match character {
+                '"' => quoted = !quoted,
+                '(' | ')' if !quoted => return None,
+                _ => {}
+            }
+        }
+        if core == "or" {
+            return None;
+        }
+        tokens.extend((rest.len()..word.raw.len()).map(|_| GuardToken::Open));
+        if !core.is_empty() {
+            tokens.push(GuardToken::Word {
+                raw: core,
+                value: core.replace('"', ""),
+            });
+        }
+        tokens.extend((core.len()..rest.len()).map(|_| GuardToken::Close));
+    }
+    Some(tokens)
+}
+
+/// The deepest nesting of parentheses [`guard_group_tests`] reads. It bounds
+/// the recursion: the first scan of a guard sees its whole depth.
+const GUARD_DEPTH_LIMIT: usize = 32;
+
+/// Add the `==` tests of the tokens of a guard, or of a parenthesised group
+/// of it (`grouped`), to `tests`. The tokens are cut into tests at every
+/// `and` outside parentheses. A test wholly inside one pair of parentheses
+/// is a group and is read the same way; the last word of a test may stand
+/// in parentheses of its own (`v.a == (x)`).
+///
+/// `None` when a parenthesis has no partner or stands anywhere else, when a
+/// group has an empty test, and when parentheses are nested deeper than
+/// [`GUARD_DEPTH_LIMIT`]: such a guard is never called disjoint.
+fn guard_group_tests(
+    tokens: &[GuardToken<'_>],
+    grouped: bool,
+    tests: &mut Vec<(String, String)>,
+) -> Option<()> {
+    let mut depth = 0usize;
+    let mut start = 0;
+    let mut items = Vec::new();
+    for (index, token) in tokens.iter().enumerate() {
+        match token {
+            GuardToken::Open if depth == GUARD_DEPTH_LIMIT => return None,
+            GuardToken::Open => depth += 1,
+            GuardToken::Close => depth = depth.checked_sub(1)?,
+            GuardToken::Word { raw: "and", .. } if depth == 0 => {
+                items.push(&tokens[start..index]);
+                start = index + 1;
+            }
+            GuardToken::Word { .. } => {}
+        }
+    }
+    if depth != 0 {
+        return None;
+    }
+    items.push(&tokens[start..]);
+    for item in items {
+        if item.is_empty() {
+            // `a and and b` without parentheses is read as before.
+            if grouped {
+                return None;
+            }
+            continue;
+        }
+        if item[0] == GuardToken::Open && closing_index(item) == Some(item.len() - 1) {
+            guard_group_tests(&item[1..item.len() - 1], true, tests)?;
+            continue;
+        }
+        // Only the last word may stand in parentheses: `( ( x ) )`.
+        let closes = item
+            .iter()
+            .rev()
+            .take_while(|token| **token == GuardToken::Close)
+            .count();
+        let last = item.len().checked_sub(closes + 1)?;
+        let first_open = last.checked_sub(closes)?;
+        if item[first_open..last]
+            .iter()
+            .any(|token| *token != GuardToken::Open)
+        {
+            return None;
+        }
+        let mut words = Vec::new();
+        for token in item[..first_open].iter().chain([&item[last]]) {
+            let GuardToken::Word { raw, value } = token else {
+                return None;
+            };
+            words.push((*raw, value));
+        }
+        if let [(path, _), ("==", _), (_, value)] = words[..] {
+            let attribute = path.split_once('.').map_or(path, |(_, tail)| tail);
+            tests.push((attribute.to_owned(), value.clone()));
+        }
+    }
+    Some(())
+}
+
+/// The index of the `)` that closes the `(` the tokens start with.
+fn closing_index(tokens: &[GuardToken<'_>]) -> Option<usize> {
+    let mut depth = 0usize;
+    for (index, token) in tokens.iter().enumerate() {
+        match token {
+            GuardToken::Open => depth += 1,
+            GuardToken::Close => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return Some(index);
+                }
+            }
+            GuardToken::Word { .. } => {}
+        }
+    }
+    None
+}
+
 /// The `forall` type and the `==` tests of the `where` guard of a block, read
 /// from the condition text the ReqSpec parser writes
 /// (`[modality=M && ]forall v : T && where v.a == x and v.b == y`).
@@ -1082,6 +1225,11 @@ pub fn assertion_subject<'a>(claim: &'a Claim, assertion: &'a Assertion) -> Opti
 /// `(attribute, value)`, the attribute without the variable prefix and the
 /// value without its double quotes. A test with another operator is left out;
 /// only the `==` tests are compared.
+///
+/// Parentheses outside quoted text around a test, a value or a group of
+/// tests do not change the guard ([`guard_tokens`], [`guard_group_tests`]).
+/// A guard with any other parenthesis is `None`, also when the parenthesis
+/// stands after a bare ` && ` on the `where` line.
 fn guard_equalities(condition: Option<&str>) -> Option<(String, Vec<(String, String)>)> {
     if subject_binding(condition).is_some() {
         return None;
@@ -1093,25 +1241,25 @@ fn guard_equalities(condition: Option<&str>) -> Option<(String, Vec<(String, Str
         if part.unterminated {
             return None;
         }
-        if let Some(binding) = part.text.strip_prefix("forall ") {
-            let (_, ty) = binding.split_once(':')?;
-            forall_type = Some(ty.trim().to_owned());
-        } else if part.text.starts_with("where ") {
+        if part.text.starts_with("where ") {
             guarded = true;
             // The first word is `where` itself.
-            let words = &part.words[1..];
-            if words.iter().any(|word| word.raw == "or") {
-                return None;
-            }
-            for test in words.split(|word| word.raw == "and") {
-                if let [path, operator, value] = test {
-                    if operator.raw == "==" {
-                        let path = path.raw;
-                        let attribute = path.split_once('.').map_or(path, |(_, tail)| tail);
-                        tests.push((attribute.to_owned(), value.value.clone()));
-                    }
-                }
-            }
+            let tokens = guard_tokens(&part.words[1..])?;
+            guard_group_tests(&tokens, false, &mut tests)?;
+        } else if guarded
+            && part
+                .words
+                .iter()
+                // Every second piece of a word is inside its quotes.
+                .flat_map(|word| word.raw.split('"').step_by(2))
+                .any(|text| text.contains(['(', ')']))
+        {
+            // A `&&` inside the guard starts a part without the word `where`,
+            // whatever its first word is.
+            return None;
+        } else if let Some(binding) = part.text.strip_prefix("forall ") {
+            let (_, ty) = binding.split_once(':')?;
+            forall_type = Some(ty.trim().to_owned());
         }
     }
     if !guarded {
@@ -3681,6 +3829,211 @@ mod tests {
             assert_eq!(where_conflicts(left, right), conflicts, "{left} / {right}");
             assert_eq!(where_conflicts(right, left), conflicts, "{right} / {left}");
         }
+    }
+
+    // ---- Parentheses in a guard --------------------------------------------
+
+    /// `claim_parenthesised_guard_is_the_same_guard`: parentheses around a
+    /// test, a value or a group of tests give the tests of the guard without
+    /// them.
+    #[test]
+    fn claim_parenthesised_guard_is_the_same_guard_holds_for_tests_values_and_groups() {
+        for (guard, plain) in [
+            ("(x.a == v)", "x.a == v"),
+            ("( x.a == v )", "x.a == v"),
+            ("((x.a == v))", "x.a == v"),
+            ("( ( x.a == v ) )", "x.a == v"),
+            ("x.a == (v)", "x.a == v"),
+            ("x.a == ( v )", "x.a == v"),
+            ("x.a == ((v))", "x.a == v"),
+            ("(x.a == (v))", "x.a == v"),
+            ("(x.a == v) and (x.b == w)", "x.a == v and x.b == w"),
+            ("(x.a == v and x.b == w)", "x.a == v and x.b == w"),
+            ("((x.a == v) and x.b == (w))", "x.a == v and x.b == w"),
+            ("(x.a == v) and x.b == w", "x.a == v and x.b == w"),
+            (
+                "x.a == v and ( x.b == w and (x.c == u) )",
+                "x.a == v and x.b == w and x.c == u",
+            ),
+            (r#"(x.a == "v w")"#, r#"x.a == "v w""#),
+            (r#"x.a == ("v w")"#, r#"x.a == "v w""#),
+            (r#"(x.a == "(v)")"#, r#"x.a == "(v)""#),
+            // A test with another operator is left out, as without parentheses.
+            ("(x.n >= 3) and (x.a == v)", "x.n >= 3 and x.a == v"),
+            ("x.n >= (3) and x.a == v", "x.n >= 3 and x.a == v"),
+            ("(x.flag) and (x.a == v)", "x.flag and x.a == v"),
+        ] {
+            let tests = guard_tests(plain);
+            assert!(tests.is_some(), "{plain}");
+            assert_eq!(guard_tests(guard), tests, "{guard}");
+        }
+        assert_eq!(guard_tests("(x.a == v)"), tests_of(&[("a", "v")]));
+        assert_eq!(
+            guard_tests("(x.a == v) and (x.b == w)"),
+            tests_of(&[("a", "v"), ("b", "w")])
+        );
+        assert_eq!(
+            guard_tests("(x.n >= 3) and x.a == (v)"),
+            tests_of(&[("a", "v")])
+        );
+
+        for (left, right, conflicts) in [
+            ("x.k == red", "(x.k == red)", 1),
+            ("x.k == red", "( x.k == red )", 1),
+            ("x.k == red", "x.k == (red)", 1),
+            ("(x.k == red)", "((x.k == red))", 1),
+            ("(x.k == red)", "x.k == blue", 0),
+            ("( x.k == red )", "x.k == blue", 0),
+            ("x.k == (red)", "(x.k == blue)", 0),
+            ("(x.k == red) and (x.m == a)", "x.k == red and x.m == b", 0),
+            ("(x.k == red) and (x.m == a)", "x.m == a", 1),
+        ] {
+            assert_eq!(where_conflicts(left, right), conflicts, "{left} / {right}");
+            assert_eq!(where_conflicts(right, left), conflicts, "{right} / {left}");
+        }
+    }
+
+    /// A parenthesis inside a double-quoted value is part of the value.
+    #[test]
+    fn parenthesis_inside_a_quoted_guard_value_is_part_of_the_value() {
+        for (guard, value) in [
+            (r#"x.k == "(red)""#, "(red)"),
+            (r#"x.k == "(red""#, "(red"),
+            (r#"x.k == "red)""#, "red)"),
+            (r#"x.k == "a (b) c""#, "a (b) c"),
+            (r#"(x.k == "red)")"#, "red)"),
+            (r#"x.k == (")")"#, ")"),
+        ] {
+            assert_eq!(guard_tests(guard), tests_of(&[("k", value)]), "{guard}");
+        }
+        for (left, right, conflicts) in [
+            (r#"x.k == "(red)""#, "x.k == red", 0),
+            (r#"x.k == "(red)""#, "(x.k == red)", 0),
+            (r#"x.k == "(red)""#, r#"x.k == "(red)""#, 1),
+            (r#"x.k == "(red)""#, r#"(x.k == "(red)")"#, 1),
+        ] {
+            assert_eq!(where_conflicts(left, right), conflicts, "{left} / {right}");
+            assert_eq!(where_conflicts(right, left), conflicts, "{right} / {left}");
+        }
+    }
+
+    /// A parenthesis that is not one of a pair around a test, a value or a
+    /// group of tests: the guard has no reading, so it is never disjoint.
+    #[test]
+    fn guard_with_an_unpaired_parenthesis_is_never_disjoint() {
+        for left in [
+            "(x.k == red",
+            "x.k == red)",
+            "( x.k == red",
+            "x.k == red )",
+            "x.k == re(d",
+            "x.k == re)d",
+            "x.k == (red",
+            "x.k == red(",
+            "x.k == r(e)d",
+            ")x.k == red(",
+            "(x.k == red) or(x.m == a)",
+            "(x.k == red)or (x.m == a)",
+            "(x.k == red)and(x.m == a)",
+            "((x.k == red)",
+            "(x.k == red))",
+            "(x.k == red) and (x.m == a",
+            "(x.k == red and) x.m == a",
+            "(x.k) == red",
+            "(x.k ==) red",
+            "x.k (==) red",
+            "x.k (== red)",
+            "(x.k == red) (x.m == a)",
+            "x.k == (red blue)",
+            "x.k in (red, blue)",
+            "() and x.k == red",
+            "(x.k == red and)",
+            "(and x.k == red)",
+            "x.k == red and ()",
+            r#"(x.k == "red""#,
+            r#"x.k == "red")"#,
+            r#"x.k == "re"(d"#,
+        ] {
+            assert_eq!(guard_tests(left), None, "{left}");
+            for right in ["x.k == blue", "(x.k == blue)", "x.m == b", left] {
+                assert_eq!(where_conflicts(left, right), 1, "{left} / {right}");
+                assert_eq!(where_conflicts(right, left), 1, "{right} / {left}");
+            }
+        }
+    }
+
+    /// Parentheses nested deeper than the limit, and a parenthesis after a
+    /// bare ` && ` on the `where` line, have no reading either.
+    #[test]
+    fn guard_with_deep_or_late_parentheses_is_never_disjoint() {
+        let nested = |depth: usize| format!("{}x.k == red{}", "(".repeat(depth), ")".repeat(depth));
+        assert_eq!(
+            guard_tests(&nested(GUARD_DEPTH_LIMIT)),
+            tests_of(&[("k", "red")])
+        );
+        assert_eq!(
+            where_conflicts(&nested(GUARD_DEPTH_LIMIT), "x.k == blue"),
+            0
+        );
+        for left in [
+            nested(GUARD_DEPTH_LIMIT + 1),
+            nested(50_000),
+            "x.k == red && x.m == a)".to_owned(),
+            "x.k == red && (x.m == a)".to_owned(),
+            "x.k == red && x.m == a && x.j == (b".to_owned(),
+            "x.k == red && forall (z : m.Item".to_owned(),
+            "x.k == red && forall z : m.Item)".to_owned(),
+        ] {
+            assert_eq!(guard_tests(&left), None);
+            for right in ["x.k == blue", "(x.k == blue)"] {
+                assert_eq!(where_conflicts(&left, right), 1);
+                assert_eq!(where_conflicts(right, &left), 1);
+            }
+        }
+        // A parenthesis inside a quoted text after the joint is value text.
+        assert_eq!(
+            guard_tests(r#"x.k == red && x.m == "a)""#),
+            tests_of(&[("k", "red")])
+        );
+    }
+
+    /// `or` inside parentheses is `or`: the guard is never disjoint.
+    #[test]
+    fn guard_with_or_inside_parentheses_is_never_disjoint() {
+        for left in [
+            "(x.k == red or x.m == a)",
+            "(x.k == red) or (x.m == a)",
+            "( x.k == red or x.m == a )",
+            "x.k == red and (x.m == a or x.m == b)",
+            "x.k == red (or) x.m == a",
+        ] {
+            assert_eq!(guard_tests(left), None, "{left}");
+            for right in ["x.k == blue", "(x.k == blue)", "x.m == b"] {
+                assert_eq!(where_conflicts(left, right), 1, "{left} / {right}");
+                assert_eq!(where_conflicts(right, left), 1, "{right} / {left}");
+            }
+        }
+        // A quoted `or` in parentheses is a value.
+        assert_eq!(guard_tests(r#"(x.k == "or")"#), tests_of(&[("k", "or")]));
+    }
+
+    /// A guard without a parenthesis is read as before the parentheses rule.
+    #[test]
+    fn guard_without_parentheses_is_read_as_before() {
+        for (guard, tests) in [
+            ("x.a == v", vec![("a", "v")]),
+            ("x.a == v and x.b == w", vec![("a", "v"), ("b", "w")]),
+            ("x.a == v and", vec![("a", "v")]),
+            ("x.a == v and and x.b == w", vec![("a", "v"), ("b", "w")]),
+            ("x.a != v and x.b == w", vec![("b", "w")]),
+            ("x.a == v w and x.b == w", vec![("b", "w")]),
+            ("x.flag", vec![]),
+            ("a == v", vec![("a", "v")]),
+            ("x.a.b == v", vec![("a.b", "v")]),
+        ] {
+            assert_eq!(guard_tests(guard), tests_of(&tests), "{guard}");
+        }
+        assert_eq!(guard_tests("x.a == v or x.b == w"), None);
     }
 
     /// A bare ` && ` on a `where` line ends the guard part: the tail adds no
