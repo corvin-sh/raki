@@ -1,6 +1,6 @@
 ---
 id: "0027"
-title: "Name word check: `propose` warns on a name that reaches no claim, `raki vocab` lists the names"
+title: "Name word check: `propose` warns on a name that reaches no claim, and the names of a spec are listed"
 status: proposed
 created: 2026-12-13
 updated: 2026-12-25
@@ -8,7 +8,7 @@ deciders: ["HueRaki core team"]
 supersedes: null
 ---
 
-# ADR-0027: Name word check: `propose` warns on a name that reaches no claim, `raki vocab` lists the names
+# ADR-0027: Name word check: `propose` warns on a name that reaches no claim, and the names of a spec are listed
 
 ## Context
 
@@ -39,6 +39,12 @@ The vocabulary is read from the claims of the spec, whatever their status:
 - an **attribute** is the full attribute id of an assertion (ADR-0026
   section 1), with the entities of its block: the subject, the `forall`
   type, or both.
+
+One rule does not read every claim: the rule of a term under a new full
+type, at the end of this section, reads only the claims in force, those
+whose status is not `rejected`, `superseded` or `waived`. The names of a
+claim that is not in force stay known names; such a claim only does not make
+its full type a type in use.
 
 The vocabulary also holds the declarations of ADR-0029, whether a claim
 uses them or not:
@@ -78,12 +84,18 @@ guard is not checked.
 
 `raki propose` runs the name check on every fragment claim, that is, every
 claim whose id the base does not have. The base is the spec, and with an
-overlay spec the spec joined with the overlay spec. Names that only another
-claim of the same fragment uses are not known names.
+overlay spec the spec joined with the overlay spec. Its claims count
+whatever their status, except in the rule of a term under a new full type
+below, which reads only the claims in force (status not `rejected`,
+`superseded` or `waived`). Names that only another claim of the same
+fragment uses are not known names.
 
 The declarations are read from the spec, from the overlay spec and from the
-fragment itself: a fragment that brings its own `term` gets no warning for
-the term and the attributes it declares.
+fragment itself. A declared term, enum or `attr` gives no `unknown_entity`
+or `unknown_attribute` for that name, save for the rule of a term under a
+new full type, below, which holds for a term of the spec and for one the
+fragment declares. A declared name can still get `not_under_subject` or
+`no_subject`.
 
 A base with no claim gives no name warning for a name that is not under a
 declared term: there is nothing such a name could reach. The rule of a
@@ -94,16 +106,28 @@ There are four kinds of name warning:
 | Kind | When | `name` |
 |---|---|---|
 | `unknown_entity` | the `subject` of the fragment claim is the subject of no base claim, or its `forall` type is the `forall` type of no base claim and names no declared term or enum, or its block type names a declared term that claims in force use only under other full types | the subject or the type |
-| `unknown_attribute` | the full attribute id of a fragment assertion is the same attribute as no base assertion, and the declared term of its `forall` type, if there is one, does not declare it | the full attribute id |
+| `unknown_attribute` | the full attribute id of a fragment assertion is the same attribute as no base assertion, the declared term of its `forall` type, if there is one, does not declare it, and, in a block with no `forall` line and no bound subject, it is the same attribute as no declared or guard attribute on the list of `raki show --names` | the full attribute id |
 | `not_under_subject` | the attribute is the same attribute as base assertions, and none of them has a subject that overlaps the subject of the fragment assertion | the full attribute id |
 | `no_subject` | the fragment assertion has neither a subject nor a `forall`, and every base assertion of the same attribute has a subject | the full attribute id |
 
-"The same attribute" is the rule of ADR-0026 section 2, with the `requires`
-exemption of its section 4, and "overlaps" is the subject rule of its
-section 3: equal, or one side has none. The check calls the functions of
-`hueraki-solver` that the conflict search calls; there is no second copy of
-the rule. The profile and the guards of an assertion are not part of the
-check.
+"The same attribute" as a base assertion is the rule of ADR-0026 section 2,
+with the `requires` exemption of its section 4, and "overlaps" is the
+subject rule of its section 3: equal, or one side has none. The check calls
+the functions of `hueraki-solver` that the conflict search calls; there is
+no second copy of the rule. The profile and the guards of an assertion are
+not part of the check, except for the guard attributes of a declared term
+below.
+
+The `requires` exemption holds where a fragment attribute is compared with
+the base assertions, and nowhere else. A fragment attribute whose id ends in
+the segment `requires` is the same attribute as every base assertion whose
+id ends in `requires`, whatever the rest of the two ids is, so it gives no
+`unknown_attribute` once the base has such an assertion, also under a
+declared term that does not declare it. The declared and guard attributes of
+the names list are matched by equal id or by alias only.
+
+One warning is given per fragment claim, kind and name: two claims of one
+fragment that use the same unknown name get one warning each.
 
 A `not_under_subject` warning names the subject of the fragment and the
 subjects the spec uses the attribute under. A `no_subject` warning says that
@@ -134,8 +158,20 @@ gives the same `unknown_attribute` warning. A guard under a `forall` type that n
 no declared term is not checked, as before, and neither is the value a guard
 compares with.
 
-A `subject` is not bound to a term: the name after `subject` is checked
-against the subjects of the base claims only.
+A `subject` line without a type is not bound to a term: the name after
+`subject` is checked against the subjects of the base claims only. A subject
+bound to a term (`subject <name> : <Type>`, ADR-0037 section 5) is checked
+as a `forall` block of that type is.
+
+**Without a `forall`.** A block with no `forall` line and no bound subject
+can name an attribute of a declared term by its full id or by its alias
+(`accounts.ResetLink.valid_minutes` or `accounts.valid_minutes`). Every
+attribute that `raki show --names` lists (ADR-0033 section 4) is known to
+the name check there by its name and by its alias, also when no claim
+asserts it: an `attr` line of a declared term, and an attribute that only a
+`where` guard under a declared term reads. An attribute that is not on the
+list gives `unknown_attribute` with the text `is used by no claim of the
+spec`.
 
 **A term under a new full type.** When the type of the block, of its
 `forall` line or of its bound subject, names a declared term, and claims in
@@ -156,9 +192,9 @@ warning, whatever the full type, and neither does a type whose last segment
 is only a declared enum. Two modules that each have a term of the same name
 stay possible: this is a warning like the others, and it changes the status
 only with `--strict-names` (section 4). No warning kind and no status is
-added.
-
-One warning is given per fragment claim, kind and name.
+added. The term of a type is the text after its last dot (`shop.api.Order`
+is a full type of the term `Order`), and the claims in force of an overlay
+spec count as those of the spec do.
 
 ### 3. A name warning does not change the status
 
@@ -168,15 +204,17 @@ run without `--strict-names` has the stdout and the exit code it had before.
 
 - Text: each warning is one stderr line,
   `raki propose: name warning: claim=<id> kind=<kind> name=<name>: <text>`.
-- `--format json`: the same strings, without the `raki propose: ` prefix,
-  are in `diagnostics`, and `summary.name_warnings` is an array of objects
+- `--format json`: each name warning is one object of `diagnostics` with
+  `kind` `name`, `severity` `warning` and, as `message`, the stderr line
+  without the `raki propose: ` prefix (`file` and `line` are `null`), and
+  `summary.name_warnings` is an array of objects
   with `claim`, `kind`, `name` and `message`; a `not_under_subject` or
   `no_subject` object also has `spec_subjects`, and a `not_under_subject`
   object has `subject`. An `unknown_attribute` object under a declared term
   also has `term`, the name of the term, and `declared_attributes`, an array
   of the attribute names in the order written; no other object has these
   two keys. The key `name_warnings` is absent when there is no warning.
-- `propose --record` and the MCP `propose` tool report the same strings in
+- `propose --record` and the MCP `propose` tool report the same objects in
   `diagnostics` and store the proposal with the verdict they stored before.
 
 ### 4. `--strict-names`
@@ -187,47 +225,26 @@ least one name warning, the fragment introduces no conflict and no fragment
 claim is above the priority cap.
 
 - `conflicts` and `priority_above_cap` take precedence over `name_warnings`.
-- `name_warnings` takes precedence over `unknown` (exit 3) of a base with
+- `name_warnings` takes precedence over `unknown` (exit 1 too) of a base with
   solver status `Unknown`: a name that reaches nothing is a finding about
   the fragment, whatever the solver could decide about the base.
 - With no name warning the flag changes nothing.
-- The flag has no value and is given at most once.
-- `--strict-names` together with `--record` is a usage error (exit 64) and
+- The flag has no value. Given twice it is a usage error (exit 2).
+- `--strict-names` together with `--record` is a usage error (exit 2) and
   nothing is written: a stored proposal has the verdict `ok` or `conflicts`
   only.
 
-`name_warnings` is a status of the `hueraki.spec-report.v2` envelope with
+`name_warnings` is a status of the `raki.spec-report.v1` envelope with
 exit code 1. It is not an error status: `summary` and `items` are filled.
 
-### 5. `raki vocab`
+### 5. `raki vocab` (removed)
 
-`raki vocab REQSPEC-PATH [--format json|text]` lists the entities and the
-attributes of a spec. It prints one line for every entity, with `subject` or
-`forall` for which of the two it is, and one line for every full attribute
-id, with the entities it is used under. The lines are sorted. The command
-exits 0 with the status `ok`, also for a spec with no claim, and writes
-nothing.
-
-```text
-vocab: module=shop entities=2 attributes=2
-entity shop.Order forall
-entity shop.cart subject
-attribute shop.Order.state under=shop.Order alias=shop.state
-attribute shop.cart.max_items under=shop.cart
-```
-
-`alias` is printed for a `forall`-typed id: the id a claim under a `subject`
-writes for the same attribute (ADR-0026 section 2). `under=-` is an
-attribute of a block with neither `subject` nor `forall`.
-
-`--format json` prints the spec-report envelope with `command` `vocab`,
-which is the eleventh spec-report command. `summary` has `module`,
-`entities`, `attributes` and `spec_version`; `items` has one object per
-entity (`kind` `entity`, `name`, `role`) and per attribute (`kind`
-`attribute`, `name`, `alias`, `under`).
-
-The command reads one spec file. `--overlay-spec` is refused as for `rank`
-and `axes`, and a trailing argument is a usage error (exit 64).
+This ADR first added a command `raki vocab REQSPEC-PATH` that listed the
+entities and the attributes of a spec. ADR-0031 removed it. The names of a
+spec are listed by `raki show --names` (ADR-0033 section 4), which reads the
+same vocabulary as the name check and is also an argument of the MCP `show`
+tool. It reads one spec file: names that only an overlay spec uses are not
+on its list.
 
 ## Alternatives considered
 
@@ -245,20 +262,23 @@ and `axes`, and a trailing argument is a usage error (exit 64).
 
 ## Consequences
 
-- `raki.reqspec` gains `claim_propose_warns_on_unreachable_fragment_name`,
-  `claim_strict_names_fails_on_name_warning` and
-  `claim_vocab_lists_entities_and_attributes`, and with the declarations
-  `claim_propose_name_check_reads_declarations`.
-- The envelope has eleven spec-report commands and one more status.
-- An agent can run `raki vocab` before it writes a fragment, and a gate can
-  run `propose --strict-names`.
+- `raki.reqspec` gains `claim_propose_warns_on_unreachable_fragment_name`
+  and `claim_strict_names_fails_on_name_warning`, with the declarations
+  `claim_propose_name_check_reads_declarations`, and with the rule of a term
+  under a new full type `claim_propose_warns_on_term_under_new_full_type`.
+  The claim of `raki vocab` was retired with the command (ADR-0031).
+- The envelope has one more status, `name_warnings`.
+- An agent can run `raki show --names` before it writes a fragment, and a
+  gate can run `propose --strict-names`.
 
 ### Limits left open
 
 - **Values are not checked by the name check.** The enum check of ADR-0029
   covers assertion values; a guard value is not checked.
-- **A `subject` is not bound to a term.**
-- **No `vocab` over two spec files** and no MCP `vocab` tool.
+- **A `subject` line without a type is not bound to a term.** ADR-0037 adds
+  the bound subject.
+- **No names list over two spec files.** `raki show --names` reads one spec
+  file.
 - **A new entity warns unless it is declared.** A fragment that introduces
   a first claim about a new subject, or about a `forall` type that no term
   declares, gets `unknown_entity`; with `--strict-names` it fails. The flag
