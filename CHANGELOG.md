@@ -4,6 +4,23 @@ All notable changes to this project are recorded here.
 
 ## Unreleased
 
+- A `subject` line can name its term: `subject ui.banner : Button`. Under
+  such a bound subject a property is an attribute of the term, written
+  without a prefix (`must color == red`). The enum value check then reads the
+  block as it reads a `forall` block, so a typo such as `must color == redd`
+  is a parse error with a did-you-mean hint and no longer a conflict between
+  two owners. The name check of `raki propose` gives `unknown_attribute` with
+  the term and its declared attributes for an attribute the term does not
+  have. The attribute id is the id of the same attribute under
+  `forall v : <Term>`, so a claim under a bound subject and a claim under
+  `forall` of the same type are compared, and so are two bound subjects of
+  one type whatever their names (`accounts.reset_link` and
+  `accounts.resetLink`). A subject is bound by its `subject` line only, never
+  by its name. A `subject` line without a term is read as before, and
+  `raki check --format json` counts such claims in the new key
+  `summary.subjects_unbound`, which is absent when there is none. A
+  `subject` line that has a `:` with whitespace on both sides was a name with
+  spaces before and is a typed line now. See ADR-0037.
 - A claims file of `raki propose` can add `attr` lines to a term that the spec
   declares: it repeats the `term` line with the same name, owner alias and
   definition text. `apply` writes the new `attr` lines into the `term` block

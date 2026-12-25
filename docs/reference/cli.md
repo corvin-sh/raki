@@ -231,7 +231,7 @@ rule applies.
 
 ### `summary` and `items` per command
 
-**`check`** — `summary`: `module` (string), `people`, `sources`, `segments`, `claims` (numbers; the counts of the text `ok:` line), `terms`, `enums` (numbers) with `term_declarations` and `enum_declarations` (arrays) only when the spec declares a `term` or an `enum` (see [Terms and enums](#terms-and-enums-in-raki-check)), and `url_sources`, `current`, `flagged`, `lost` (numbers; the counts of the text `intent:` line) when the spec has a `url(...)` source or a source flag is given. `superseded_only` (array of `{"claim", "sources", "evidence"}` objects, the claims whose every cited source is replaced) when at least one source is in state `replaced`; see [Supersession](#supersession-supersedes).
+**`check`** — `summary`: `module` (string), `people`, `sources`, `segments`, `claims` (numbers; the counts of the text `ok:` line), `terms`, `enums` (numbers) with `term_declarations` and `enum_declarations` (arrays) only when the spec declares a `term` or an `enum` (see [Terms and enums](#terms-and-enums-in-raki-check)), `subjects_unbound` (number; the claims whose `subject` line names no term, see [reqspec.md](../reqspec.md#a-subject-bound-to-a-term-subject-name--term)) only when there is such a claim, and `url_sources`, `current`, `flagged`, `lost` (numbers; the counts of the text `intent:` line) when the spec has a `url(...)` source or a source flag is given. `superseded_only` (array of `{"claim", "sources", "evidence"}` objects, the claims whose every cited source is replaced) when at least one source is in state `replaced`; see [Supersession](#supersession-supersedes).
 `items`: one object per `url(...)` source, `[]` when the spec has none; see [Intent states](#intent-states-raki-check).
 
 **`conflicts`** — `summary`, always and in this order: `solver_status` (string: `sat`, `unsat` or `unknown`), `constraints` (number), `conflicts` (number), `unsat_core` (array of strings; the conflicting rules, not guaranteed minimal), `solver_diagnostics` (array of strings; the rules the solver could not model, the `diagnostic=` lines of `conflicts --explain`),
@@ -493,7 +493,7 @@ raki check docs/examples/checkout.reqspec --format json   # exit 0
 ```
 
 ```json
-{"schema":"raki.spec-report.v1","command":"check","status":"ok","summary":{"module":"checkout","people":2,"sources":4,"segments":4,"claims":6,"spec_hash":"8212e4133fea8c36"},"items":[],"diagnostics":[]}
+{"schema":"raki.spec-report.v1","command":"check","status":"ok","summary":{"module":"checkout","people":2,"sources":4,"segments":4,"claims":6,"subjects_unbound":5,"spec_hash":"8212e4133fea8c36"},"items":[],"diagnostics":[]}
 ```
 
 A file that cannot be read (the same message also goes to stderr):
@@ -1572,7 +1572,7 @@ raki check docs/examples/checkout.reqspec --format json   # exit 0
 ```
 
 ```json
-{"schema":"raki.spec-report.v1","command":"check","status":"ok","summary":{"module":"checkout","people":2,"sources":4,"segments":4,"claims":6,"spec_hash":"8212e4133fea8c36"},"items":[],"diagnostics":[]}
+{"schema":"raki.spec-report.v1","command":"check","status":"ok","summary":{"module":"checkout","people":2,"sources":4,"segments":4,"claims":6,"subjects_unbound":5,"spec_hash":"8212e4133fea8c36"},"items":[],"diagnostics":[]}
 ```
 
 ```sh
@@ -3963,9 +3963,27 @@ ok: introduced=0 resolved=0 escalated=0 existing=0
 The same rule holds for an attribute that the `where` guard of the block
 reads through the `forall` variable (`where l.knd == reset` under
 `forall l : accounts.ResetLink`). A guard under a `forall` type that names
-no declared term is not checked. A `subject` is not bound to a term: the
-name after `subject` is checked against the subjects of the base claims
-only.
+no declared term is not checked. A `subject` line without a type is not
+bound to a term: the name after `subject` is checked against the subjects of
+the base claims only.
+
+**Under a bound subject.** A block with `subject <name> : <Type>`
+([ReqSpec: A subject bound to a term](../reqspec.md#a-subject-bound-to-a-term-subject-name--term),
+[ADR-0037](../adr/0037-subject-bound-to-a-term.md)) is checked as a block
+with `forall v : <Type>` is, with every property of the block read as an
+attribute of the type:
+
+- the type is checked as a `forall` type: a type that names no declared term
+  or enum and is the type of no base claim gives `unknown_entity` with the
+  text ``type `<Type>` of subject `<name>` is the type of no claim of the spec``;
+- an attribute that the declared term of the type does not declare, and that
+  no base assertion uses, gives `unknown_attribute` with the term and its
+  declared attributes, as above (`attribute "colour" is not declared on term
+  "Button"; declared: color, r`);
+- the name of a bound subject is not checked, since the block is compared
+  through its type;
+- for `not_under_subject`, two bound subjects of the same type overlap
+  whatever their names, as in the solver (`bound_subjects_overlap`); an attribute the term declares, and a `pre` or `always` line, never gives it.
 
 A name warning does not change the status or the exit code, and stdout is
 what it is without the check:

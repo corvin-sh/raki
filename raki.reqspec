@@ -642,7 +642,7 @@ policy lineage_block_needs_attach_fields
   must b.store_open_exit_code == 2
   must_not b.block_parse == accepted
 }
-source duplicate_declaration_reference = markdown("docs/reqspec.md") lines 107..122
+source duplicate_declaration_reference = markdown("docs/reqspec.md") lines 109..124
 
 policy spec_duplicate_declaration_id_refused
   owner cli_crew
@@ -655,7 +655,7 @@ policy spec_duplicate_declaration_id_refused
   must d.closure_spec_exit_code == 2
   must_not d.later_binding == accepted
 }
-source url_source_reference = markdown("docs/reqspec.md") lines 227..260
+source url_source_reference = markdown("docs/reqspec.md") lines 229..262
 
 policy url_source_bad_selector_refused
   owner cli_crew
@@ -667,7 +667,7 @@ policy url_source_bad_selector_refused
   must u.url_parse_outcome == line_numbered_error
   must_not u.url_binding == accepted
 }
-source quote_hash_verdict_reference = markdown("docs/reqspec.md") lines 310..329
+source quote_hash_verdict_reference = markdown("docs/reqspec.md") lines 312..331
 
 policy quote_hash_absent_salt_never_tampered
   owner cli_crew
@@ -929,7 +929,7 @@ policy plugin_hook_fails_closed
   must e.hook_exit_band == blocking
 }
 
-source claim_header_repeated_field_reference = markdown("docs/reqspec.md") lines 87..103
+source claim_header_repeated_field_reference = markdown("docs/reqspec.md") lines 89..105
 
 policy claim_header_repeated_field_refused
   owner cli_crew
@@ -6200,7 +6200,7 @@ policy ingest_owner_directory_and_priority_rows
 # states only what the code does today (built code is the source of truth).
 # ----
 
-source b1_reqspec_l625_632 = markdown("docs/reqspec.md") lines 730..737 hash "95b848e4701ab987"
+source b1_reqspec_l625_632 = markdown("docs/reqspec.md") lines 817..824 hash "95b848e4701ab987"
 
 policy core_id_types_reject_invalid_identifiers
   owner cli_crew
@@ -6391,7 +6391,7 @@ policy core_contrib_force_and_objective_builders
   must o.core_objective_with_parent == sets_the_parent_last_call_wins
 }
 
-source b1_solver_l332_368 = markdown("docs/solver.md") lines 354..388 hash "2cc5160987d1ae79"
+source b1_solver_l332_368 = markdown("docs/solver.md") lines 378..412 hash "2cc5160987d1ae79"
 
 policy core_resolve_conflict_bases_and_escalation
   owner cli_crew
@@ -6422,7 +6422,7 @@ policy core_code_sha256_functions
   must h.core_sha256_parts == "SHA-256 of each part preceded by its length as 8 big-endian bytes"
 }
 
-source b1_reqspec_l224_278 = markdown("docs/reqspec.md") lines 279..333 hash "b632de72e3b59cbd"
+source b1_reqspec_l224_278 = markdown("docs/reqspec.md") lines 281..335 hash "b632de72e3b59cbd"
 
 policy core_intent_normalize_quote
   owner cli_crew
@@ -6490,7 +6490,7 @@ policy oracles_closure_status_and_report_helpers
   must c.oracles_closure_failures == entries_not_ok_in_input_order
 }
 
-source s1_reqspec_l41_82 = markdown("docs/reqspec.md") lines 43..84 hash "821bce0ad6bce2b2"
+source s1_reqspec_l41_82 = markdown("docs/reqspec.md") lines 43..86 hash "dbb02a742f54ea4e"
 
 policy spec_document_model_push_and_validate
   owner cli_crew
@@ -6516,7 +6516,7 @@ policy spec_parse_reqspec_returns_document_or_line_diagnostics
   must p.spec_diagnostic_display == "line <line>: <message>"
 }
 
-source s1_reqspec_l410_425 = markdown("docs/reqspec.md") lines 465..480 hash "9556e3eda90935d5"
+source s1_reqspec_l410_425 = markdown("docs/reqspec.md") lines 467..482 hash "9556e3eda90935d5"
 
 policy spec_attribute_types_and_term_enum_declarations
   owner cli_crew
@@ -6531,7 +6531,7 @@ policy spec_attribute_types_and_term_enum_declarations
   must a.spec_enum_declaration == name_and_values_in_written_order
 }
 
-source s1_reqspec_l159_223 = markdown("docs/reqspec.md") lines 214..278 hash "8923eaa82c5d0f0a"
+source s1_reqspec_l159_223 = markdown("docs/reqspec.md") lines 216..280 hash "8923eaa82c5d0f0a"
 
 policy spec_url_role_visibility_and_selector
   owner cli_crew
@@ -6545,7 +6545,7 @@ policy spec_url_role_visibility_and_selector
   must u.spec_url_selector_default == every_attribute_none
 }
 
-source s1_reqspec_l83_128 = markdown("docs/reqspec.md") lines 85..135 hash "50bd8e9ec0b8c4d0"
+source s1_reqspec_l83_128 = markdown("docs/reqspec.md") lines 87..137 hash "50bd8e9ec0b8c4d0"
 
 policy spec_duplicate_declaration_and_claim_header_name_readers
   owner cli_crew
@@ -6668,7 +6668,7 @@ policy spec_store_lock_acquire_and_release
   must k.spec_lock_release == removes_the_file_only_when_it_holds_what_this_guard_wrote
 }
 
-source s2_solver_l369_376 = markdown("docs/solver.md") lines 389..397 hash "12ff06a1bd7c1ed7"
+source s2_solver_l369_376 = markdown("docs/solver.md") lines 413..421 hash "12ff06a1bd7c1ed7"
 
 policy solver_result_status_and_constructors
   owner cli_crew
@@ -6709,7 +6709,7 @@ policy solver_solve_claims_and_backend
   must s.solver_backend_solve == decodes_formulas_only_sat_else_unknown
 }
 
-source s2_solver_l193_219 = markdown("docs/solver.md") lines 209..235 hash "cbf88db39c0ac66e"
+source s2_solver_l193_219 = markdown("docs/solver.md") lines 209..242 hash "cbf88db39c0ac66e"
 
 policy solver_attribute_id_identity_alias_and_reach
   owner cli_crew
@@ -6971,8 +6971,8 @@ policy attach_unknown_invariant_names_invariant_add
   must a.attach_unknown_invariant_status == not_found
 }
 
-source quoted_guard_value_reference = markdown("docs/reqspec.md") lines 138..140 hash "87edfc5b909cca83"
-source unterminated_guard_quote_reference = markdown("docs/reqspec.md") lines 150..159 hash "142c784f5b3672a2"
+source quoted_guard_value_reference = markdown("docs/reqspec.md") lines 140..142 hash "87edfc5b909cca83"
+source unterminated_guard_quote_reference = markdown("docs/reqspec.md") lines 152..161 hash "142c784f5b3672a2"
 
 policy quoted_guard_value_is_one_value
   owner cli_crew
@@ -6994,7 +6994,7 @@ policy unterminated_guard_quote_refused
   must l.guard_line_parse_outcome == line_numbered_error
 }
 
-source rule_warnings_reference = markdown("docs/reqspec.md") lines 163..182 hash "209d02da490a9ea9"
+source rule_warnings_reference = markdown("docs/reqspec.md") lines 165..184 hash "209d02da490a9ea9"
 
 policy rule_line_traps_are_warned
   owner cli_crew
@@ -7142,4 +7142,21 @@ policy declaration_proposal_approved_by_term_owner_only
   must p.term_proposal_other_by_store_writes == 0
   must p.term_proposal_fragment_digest_checked == before_the_owner_is_read
   must_not p.term_proposal_other_by_outcome == approved
+}
+
+source bound_subject_adr = markdown("docs/adr/0037-subject-bound-to-a-term.md") lines 139..143
+
+policy bound_subject_is_checked_and_compared_as_its_term
+  owner cli_crew
+  priority P1
+  source bound_subject_adr
+{
+  forall s : raki.BoundSubjectBlock
+  must s.bound_subject_attribute_id == typed_id_of_the_forall_block_of_its_type
+  must s.bound_subject_enum_value_check == as_under_forall
+  must s.bound_subject_undeclared_attribute_report == term_and_its_declared_attributes
+  must s.bound_subjects_of_one_type_compared == whatever_their_names
+  must s.subject_bound_by == type_on_its_subject_line_only
+  must s.unbound_subject_claim == unchanged
+  must s.check_json_unbound_subject_count == summary_subjects_unbound
 }

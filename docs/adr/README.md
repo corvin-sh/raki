@@ -13,6 +13,13 @@ Each file `NNNN-title.md` in this directory records one decision. An ADR with
   [ADR-0022](0022-approval-alias-and-attested-line.md) section 3 says, and a
   claims file may name terms of more than one owner. The rest of ADR-0036
   holds.
+- [ADR-0037](0037-subject-bound-to-a-term.md), `subject <name> : <Term>`:
+  adds the block of a bound subject to the typed ids of
+  [ADR-0026](0026-conflict-identity-by-full-attribute-id.md) section 1 and to
+  the overlapping subjects of its section 3, and to the blocks that the enum
+  value check of [ADR-0029](0029-term-and-enum-declarations-in-reqspec.md)
+  section 4 and the name check of
+  [ADR-0027](0027-fragment-name-check-and-vocabulary.md) section 2 read.
 - [ADR-0036](0036-term-extension-and-term-owner-approval.md), term
   extension: a `term` line that a later text repeats with `attr` lines adds
   them to the term, where

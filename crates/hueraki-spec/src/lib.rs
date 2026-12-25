@@ -586,8 +586,9 @@ struct Parser<'a> {
     /// The names of the `enum` lines that are in error: an attribute of such
     /// a type is not reported as an unknown type as well.
     broken_enums: Vec<String>,
-    /// Every `==` / `!=` assertion on a `forall` variable, for the enum
-    /// value check that runs after the whole text is parsed.
+    /// Every `==` / `!=` assertion on a `forall` variable or under a bound
+    /// subject, for the enum value check that runs after the whole text is
+    /// parsed.
     enum_uses: Vec<EnumUse>,
 }
 
@@ -610,10 +611,11 @@ struct AttrDraft {
 }
 
 /// One `v.<attribute> ==|!= <value>` assertion of a block with
-/// `forall v : <forall_type>`.
+/// `forall v : <block_type>`, or one `<attribute> ==|!= <value>` assertion of
+/// a block with `subject <name> : <block_type>` (ADR-0037 section 5).
 struct EnumUse {
     line: usize,
-    forall_type: String,
+    block_type: String,
     attribute: String,
     value: Value,
 }
@@ -1199,8 +1201,9 @@ impl<'a> Parser<'a> {
         terms
     }
 
-    /// ADR-0029 section 4: an `==` / `!=` assertion on an enum-typed
-    /// attribute of the term its `forall` type names must name a value of
+    /// ADR-0029 section 4 and ADR-0037 section 5: an `==` / `!=` assertion
+    /// on an enum-typed attribute of the term that the `forall` type of its
+    /// block, or the type of its bound subject, names must name a value of
     /// the enum. Every other assertion is not checked.
     fn check_enum_values(&mut self, terms: &[TermDeclaration]) {
         let uses = std::mem::take(&mut self.enum_uses);
@@ -1209,9 +1212,9 @@ impl<'a> Parser<'a> {
         }
         for used in uses {
             let term_name = used
-                .forall_type
+                .block_type
                 .rsplit_once('.')
-                .map_or(used.forall_type.as_str(), |(_, last)| last);
+                .map_or(used.block_type.as_str(), |(_, last)| last);
             let Some(term) = terms.iter().find(|term| term.name == term_name) else {
                 continue;
             };
@@ -1937,6 +1940,7 @@ impl<'a> Parser<'a> {
         // The file line of each assertion of `draft.assertions`.
         let mut assertion_lines: Vec<usize> = Vec::new();
         let mut where_lines: Vec<usize> = Vec::new();
+        let mut forall_lines: Vec<usize> = Vec::new();
         // Lines that parse but do not say what they seem to say.
         let mut rule_warnings: Vec<(usize, String)> = Vec::new();
         while let Some((line_no, line)) = self.advance() {
@@ -1944,7 +1948,19 @@ impl<'a> Parser<'a> {
                 break;
             }
             if let Some(subject) = line.strip_prefix("subject ").map(str::trim) {
-                draft.subject_text = Some(subject.to_owned());
+                // The last `subject` line of a block counts, with its type or
+                // without (ADR-0037 section 1).
+                match typed_subject(subject) {
+                    None => {
+                        draft.subject_text = Some(subject.to_owned());
+                        draft.subject_type = None;
+                    }
+                    Some(Some((name, subject_type))) => {
+                        draft.subject_text = Some(name.to_owned());
+                        draft.subject_type = Some(subject_type.to_owned());
+                    }
+                    Some(None) => self.error(line_no, SUBJECT_SHAPE),
+                }
                 continue;
             }
             if line.starts_with("forall ") || line.starts_with("where ") {
@@ -1960,6 +1976,8 @@ impl<'a> Parser<'a> {
                 }
                 if line.starts_with("where ") {
                     where_lines.push(line_no);
+                } else {
+                    forall_lines.push(line_no);
                 }
                 draft.conditions.push(line.to_owned());
                 continue;
@@ -1984,6 +2002,28 @@ impl<'a> Parser<'a> {
         // the file when the claim has none.
         let line_end = self.lines[self.idx - 1].0;
 
+        if let Some(subject_type) = &draft.subject_type {
+            // The block of a bound subject has no variable (ADR-0037
+            // section 1).
+            for line in forall_lines {
+                self.error(
+                    line,
+                    "a block with `subject <name> : <Term>` takes no `forall` line",
+                );
+            }
+            // The type stands where a `forall` line stands: first in the
+            // text of the block, where the solver reads it.
+            draft
+                .conditions
+                .insert(0, format!("{BOUND_SUBJECT_PART}{subject_type}"));
+            // The first word of a property is an attribute of the type, so it
+            // names no profile, as in `v.<property>` under `forall`.
+            for assertion in &mut draft.assertions {
+                if assertion.operator != AssertionOperator::Always {
+                    assertion.profile = draft.default_profile;
+                }
+            }
+        }
         self.note_enum_uses(&draft, &assertion_lines);
         if draft.forall_binding().is_none() {
             let warning = where_without_forall_warning(draft.subject_text.is_some());
@@ -2015,10 +2055,15 @@ impl<'a> Parser<'a> {
     /// Remember the `v.<attribute> ==|!= <value>` assertions of a block with
     /// `forall v : T`, for [`Parser::check_enum_values`]. The `forall` line
     /// is the first one of the block, as the solver reads it (ADR-0026
-    /// section 1). Nothing of the claim is changed.
+    /// section 1). In the block of a bound subject every property is an
+    /// attribute of the type of the subject (ADR-0037 section 3). Nothing of
+    /// the claim is changed.
     fn note_enum_uses(&mut self, draft: &ClaimDraft, assertion_lines: &[usize]) {
-        let Some((variable, forall_type)) = draft.forall_binding() else {
-            return;
+        // The variable is `None` under a bound subject, which has none.
+        let (variable, block_type) = match (&draft.subject_type, draft.forall_binding()) {
+            (Some(subject_type), _) => (None, subject_type.as_str()),
+            (None, Some((variable, forall_type))) => (Some(variable), forall_type),
+            (None, None) => return,
         };
         for (assertion, &line) in draft.assertions.iter().zip(assertion_lines) {
             if !matches!(
@@ -2027,14 +2072,17 @@ impl<'a> Parser<'a> {
             ) {
                 continue;
             }
-            let attribute = assertion
-                .property
-                .strip_prefix(variable)
-                .and_then(|rest| rest.strip_prefix('.'));
+            let attribute = match variable {
+                Some(variable) => assertion
+                    .property
+                    .strip_prefix(variable)
+                    .and_then(|rest| rest.strip_prefix('.')),
+                None => Some(assertion.property.as_str()),
+            };
             if let Some(attribute) = attribute {
                 self.enum_uses.push(EnumUse {
                     line,
-                    forall_type: forall_type.to_owned(),
+                    block_type: block_type.to_owned(),
                     attribute: attribute.to_owned(),
                     value: assertion.value.clone(),
                 });
@@ -2081,10 +2129,14 @@ impl<'a> Parser<'a> {
         // prior unconditional default and keeping every existing claim Hard.
         claim.hardness = draft.hardness;
         if let Some(subject_text) = draft.subject_text {
-            claim.subject = Some(
-                Subject::new(subject_text)
-                    .map_err(|err| SpecDiagnostic::new(line_no, err.to_string()))?,
-            );
+            let mut subject = Subject::new(subject_text)
+                .map_err(|err| SpecDiagnostic::new(line_no, err.to_string()))?;
+            if let Some(subject_type) = draft.subject_type {
+                subject = subject
+                    .with_selector(SUBJECT_TERM_SELECTOR, subject_type)
+                    .map_err(|err| SpecDiagnostic::new(line_no, err.to_string()))?;
+            }
+            claim.subject = Some(subject);
         }
         let mut scope = Scope::new();
         if let Some(source_alias) = draft.source_alias.as_deref() {
@@ -2157,6 +2209,8 @@ struct ClaimDraft {
     source_alias: Option<String>,
     status: Option<String>,
     subject_text: Option<String>,
+    /// The type of a typed `subject` line, as written (ADR-0037).
+    subject_type: Option<String>,
     conditions: Vec<String>,
     assertions: Vec<Assertion>,
 }
@@ -2211,6 +2265,7 @@ impl ClaimDraft {
             source_alias: None,
             status: Some("accepted".to_owned()),
             subject_text: None,
+            subject_type: None,
             conditions: Vec::new(),
             assertions: Vec::new(),
         })
@@ -2221,6 +2276,52 @@ impl ClaimDraft {
 /// parses but does not say what it seems to say. A rule warning is one of
 /// [`ReqSpecDocument::diagnostics`]; it changes nothing of the claim.
 const RULE_WARNING_PREFIX: &str = "rule warning: ";
+
+/// The text of the diagnostic of a malformed typed `subject` line.
+const SUBJECT_SHAPE: &str = "expected `subject <name> : <Term>`";
+
+/// The selector of the subject of a parsed claim that holds the type of a
+/// typed `subject` line, as written (ADR-0037 section 3).
+pub const SUBJECT_TERM_SELECTOR: &str = "term";
+
+/// How the part of a condition text starts that holds the type of a bound
+/// subject: `subject : <Type>` (ADR-0037 section 3). The solver reads it as
+/// it reads the `forall v : T` part.
+const BOUND_SUBJECT_PART: &str = "subject : ";
+
+/// The type a claim's `subject` line names (`subject <name> : <Type>`), as
+/// written; `None` for a claim without a `subject` line and for one whose
+/// line has no type (an unbound subject).
+pub fn bound_subject_type(claim: &Claim) -> Option<&str> {
+    claim
+        .subject
+        .as_ref()?
+        .selector
+        .get(SUBJECT_TERM_SELECTOR)
+        .map(String::as_str)
+}
+
+/// Read what follows the keyword of a `subject` line (ADR-0037 section 1).
+/// `None`: the line has no type, because no `:` stands on it as a word of
+/// its own. `Some(Some((name, type)))`: a typed line. `Some(None)`: a typed
+/// line that is not `<name> : <Type>`, with one word without a double quote
+/// as the name and words of ASCII letters, digits and `_` joined by `.` as
+/// the type.
+fn typed_subject(text: &str) -> Option<Option<(&str, &str)>> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    if !words.contains(&":") {
+        return None;
+    }
+    let [name, ":", subject_type] = words[..] else {
+        return Some(None);
+    };
+    let is_word = |word: &str| {
+        word.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            && word.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    };
+    let well_formed = name != ":" && !name.contains('"') && subject_type.split('.').all(is_word);
+    Some(well_formed.then_some((name, subject_type)))
+}
 
 /// The rule warning of a `where` line in a block without a usable `forall`
 /// line, without its prefix and claim.
@@ -15192,5 +15293,318 @@ policy cta_is_red
         let document = parse_reqspec(&spec("accepted", "subject s.t\nmust not x.y == 1"))
             .expect("the spec parses");
         assert_eq!(document.claims[0].assertions[0].property, "not x.y");
+    }
+
+    // ---------------------------------------------------------------------
+    // ADR-0037: a `subject` line that names its term.
+    // ---------------------------------------------------------------------
+
+    const BUTTON_GLOSSARY: &str = "\
+enum Color = red, green, blue
+term Button owner omar \"A button of the interface.\"
+  attr color : Color
+  attr r : Integer in 0, 255
+";
+
+    /// A claim `name` whose body is `lines`; the first body line is line
+    /// `GLOSSARY_HEAD` + 6 of a spec that starts with the head and the claim.
+    fn subject_claim(name: &str, lines: &str) -> String {
+        format!("requirement {name}\n  owner omar\n  priority P1\n  source note\n{{\n{lines}}}\n")
+    }
+
+    #[test]
+    fn typed_subject_line_is_read_by_its_own_colon() {
+        assert_eq!(typed_subject("ui.banner"), None);
+        assert_eq!(typed_subject("urn:x"), None);
+        assert_eq!(typed_subject("ui.banner: Button"), None);
+        assert_eq!(typed_subject("ui.banner :Button"), None);
+        assert_eq!(
+            typed_subject("ui.banner : Button"),
+            Some(Some(("ui.banner", "Button")))
+        );
+        assert_eq!(
+            typed_subject("accounts.reset-link   :   auth.ResetLink"),
+            Some(Some(("accounts.reset-link", "auth.ResetLink")))
+        );
+        for malformed in [
+            ":",
+            ": Button",
+            "ui.banner :",
+            "ui.banner : ",
+            ": : Button",
+            "ui.banner : Button extra",
+            "ui banner : Button",
+            "ui.banner : : Button",
+            "ui.banner : 9Button",
+            "ui.banner : shop..Button",
+            "ui.banner : shop.",
+            "ui.banner : \"Button\"",
+            "\"ui.banner\" : Button",
+        ] {
+            assert_eq!(typed_subject(malformed), Some(None), "{malformed}");
+        }
+    }
+
+    #[test]
+    fn typed_subject_keeps_the_term_with_the_claim() {
+        let spec = format!(
+            "{GLOSSARY_HEAD}{}",
+            subject_claim(
+                "banner",
+                "  subject ui.banner : shop.Button\n  must color == red\n  may r <= 9\n  where x.k == a\n"
+            )
+        );
+        let doc = parse_reqspec(&spec).unwrap();
+        let claim = &doc.claims[0];
+        let subject = claim.subject.as_ref().unwrap();
+        assert_eq!(subject.entity_type, "ui.banner");
+        assert_eq!(
+            subject
+                .selector
+                .get(SUBJECT_TERM_SELECTOR)
+                .map(String::as_str),
+            Some("shop.Button")
+        );
+        assert_eq!(bound_subject_type(claim), Some("shop.Button"));
+        // The property is kept as written; the type is the first part of the
+        // block text of every assertion.
+        let read: Vec<(&str, Option<&str>)> = claim
+            .assertions
+            .iter()
+            .map(|a| (a.property.as_str(), a.condition.as_deref()))
+            .collect();
+        assert_eq!(
+            read,
+            [
+                ("color", Some("subject : shop.Button && where x.k == a")),
+                (
+                    "r",
+                    Some("modality=May && subject : shop.Button && where x.k == a")
+                ),
+            ]
+        );
+        // The last `subject` line of a block counts.
+        let last = |lines: &str| {
+            let spec = format!("{GLOSSARY_HEAD}{}", subject_claim("banner", lines));
+            let doc = parse_reqspec(&spec).unwrap();
+            let claim = doc.claims[0].clone();
+            (
+                claim.subject.as_ref().unwrap().entity_type.clone(),
+                bound_subject_type(&claim).map(str::to_owned),
+                claim.assertions[0].condition.clone(),
+            )
+        };
+        assert_eq!(
+            last("  subject a.x : Button\n  subject a.y\n  must color == red\n"),
+            ("a.y".to_owned(), None, None)
+        );
+        assert_eq!(
+            last("  subject a.x\n  subject a.y : Link\n  must color == red\n"),
+            (
+                "a.y".to_owned(),
+                Some("Link".to_owned()),
+                Some("subject : Link".to_owned())
+            )
+        );
+    }
+
+    /// A `subject` line without a type gives the claim it gave: no selector,
+    /// no condition text, the name as written.
+    #[test]
+    fn untyped_subject_line_parses_as_before() {
+        for name in [
+            "ui.banner",
+            "urn:x",
+            "a:b",
+            "ui.banner: Button",
+            "shop.Button",
+        ] {
+            let lines =
+                format!("  subject {name}\n  must ui.color == redd\n  must color == redd\n");
+            let spec = format!(
+                "{GLOSSARY_HEAD}{BUTTON_GLOSSARY}{}",
+                subject_claim("banner", &lines)
+            );
+            let doc = parse_reqspec(&spec).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+            assert!(doc.diagnostics.is_empty(), "{name}");
+            let claim = &doc.claims[0];
+            assert_eq!(claim.subject, Some(Subject::new(name).unwrap()), "{name}");
+            assert_eq!(bound_subject_type(claim), None, "{name}");
+            assert!(claim.assertions.iter().all(|a| a.condition.is_none()));
+        }
+        let none = format!(
+            "{GLOSSARY_HEAD}{}",
+            subject_claim("r", "  forall b : Button\n  must b.color == red\n")
+        );
+        assert_eq!(
+            bound_subject_type(&parse_reqspec(&none).unwrap().claims[0]),
+            None
+        );
+    }
+
+    #[test]
+    fn malformed_typed_subject_line_is_an_error_with_its_line() {
+        // The body starts at line 12: the head has 6 lines, the claim head 5.
+        for (lines, expected) in [
+            (
+                "  subject : Button\n  must color == red\n",
+                one_error(12, SUBJECT_SHAPE),
+            ),
+            (
+                "  must color == red\n  subject ui.banner :\n",
+                one_error(13, SUBJECT_SHAPE),
+            ),
+            (
+                "  subject :\n  must color == red\n",
+                one_error(12, SUBJECT_SHAPE),
+            ),
+            (
+                "  subject a b : Button\n  must color == red\n",
+                one_error(12, SUBJECT_SHAPE),
+            ),
+            (
+                "  subject a.b : Button Link\n  must color == red\n",
+                one_error(12, SUBJECT_SHAPE),
+            ),
+            (
+                "  subject a.b : 1\n  must color == red\n",
+                one_error(12, SUBJECT_SHAPE),
+            ),
+            (
+                "  subject a.b : Button\n  forall b : Button\n  must b.color == red\n",
+                one_error(
+                    13,
+                    "a block with `subject <name> : <Term>` takes no `forall` line",
+                ),
+            ),
+            (
+                "  forall b : Button\n  must b.color == red\n  subject a.b : Button\n",
+                one_error(
+                    12,
+                    "a block with `subject <name> : <Term>` takes no `forall` line",
+                ),
+            ),
+        ] {
+            let spec = format!("{GLOSSARY_HEAD}{}", subject_claim("banner", lines));
+            assert_eq!(glossary_errors(&spec), expected, "{lines}");
+        }
+        // An unbound subject with a `forall` line is accepted, as before.
+        let spec = format!(
+            "{GLOSSARY_HEAD}{}",
+            subject_claim(
+                "banner",
+                "  subject a.b\n  forall b : Button\n  must b.color == red\n"
+            )
+        );
+        assert!(parse_reqspec(&spec).is_ok());
+    }
+
+    /// `claim_enum_value_outside_enum_refused` under a bound subject: the
+    /// check of ADR-0029 section 4 reads the properties of the block as
+    /// attributes of the term the type names.
+    #[test]
+    fn enum_value_outside_enum_is_refused_under_a_bound_subject() {
+        let errors = |lines: &str| {
+            let claim = subject_claim("banner", lines);
+            // Declarations before the claim would move its lines: they stand
+            // after it, which the check reads as well.
+            glossary_errors(&format!("{GLOSSARY_HEAD}{claim}{BUTTON_GLOSSARY}"))
+        };
+        assert_eq!(
+            errors("  subject ui.banner : Button\n  must color == redd\n"),
+            one_error(
+                13,
+                "value \"redd\" of attribute \"Button.color\" is not in enum \"Color\"; did you mean \"red\"?"
+            )
+        );
+        assert_eq!(
+            errors("  subject ui.banner : shop.Button\n  must_not color != \"#FF0000\"\n"),
+            one_error(
+                13,
+                "value \"#FF0000\" of attribute \"Button.color\" is not in enum \"Color\" (allowed: red, green, blue)"
+            )
+        );
+        assert_eq!(
+            errors("  subject ui.banner : Button\n  must color == red\n  may color == 7\n").len(),
+            1
+        );
+        // The declarations before the claim: the same error, 4 lines later.
+        let before = format!(
+            "{GLOSSARY_HEAD}{BUTTON_GLOSSARY}{}",
+            subject_claim(
+                "banner",
+                "  subject ui.banner : Button\n  must color == redd\n"
+            )
+        );
+        assert_eq!(glossary_errors(&before)[0].0, 17);
+    }
+
+    #[test]
+    fn enum_check_under_a_bound_subject_covers_what_it_covers_under_forall() {
+        for (what, lines) in [
+            (
+                "a value of the enum",
+                "  subject a.x : Button\n  must color == red\n  may color != \"blue\"\n",
+            ),
+            (
+                "an attribute the term does not declare",
+                "  subject a.x : Button\n  must colour == redd\n",
+            ),
+            (
+                "a namespaced property is another attribute",
+                "  subject a.x : Button\n  must ui.color == redd\n",
+            ),
+            (
+                "an attribute of a value-kind type",
+                "  subject a.x : Button\n  must r == many\n",
+            ),
+            (
+                "a type that names no term",
+                "  subject a.x : Link\n  must color == redd\n",
+            ),
+            (
+                "a type that only contains the term name",
+                "  subject a.x : Button.Part\n  must color == redd\n",
+            ),
+            (
+                "an operator other than == and !=",
+                "  subject a.x : Button\n  must color contains redd\n",
+            ),
+            (
+                "a subject whose name is the term",
+                "  subject shop.Button\n  must color == redd\n",
+            ),
+            (
+                "a subject whose name ends in the term",
+                "  subject Button\n  must Button.color == redd\n",
+            ),
+        ] {
+            let spec = format!(
+                "{GLOSSARY_HEAD}{BUTTON_GLOSSARY}{}",
+                subject_claim("banner", lines)
+            );
+            let doc = parse_reqspec(&spec).unwrap_or_else(|errors| panic!("{what}: {errors:?}"));
+            assert!(doc.diagnostics.is_empty(), "{what}");
+        }
+    }
+
+    /// A `where` line under a bound subject is what it is under any subject:
+    /// it has no `forall`.
+    #[test]
+    fn where_under_a_bound_subject_gives_the_rule_warning() {
+        let spec = format!(
+            "{GLOSSARY_HEAD}{}",
+            subject_claim(
+                "banner",
+                "  subject a.x : Button\n  where x.k == a\n  must color == red\n"
+            )
+        );
+        let doc = parse_reqspec(&spec).unwrap();
+        let warnings: Vec<&str> = doc.diagnostics.iter().map(|w| w.message.as_str()).collect();
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(
+            warnings[0].contains("kind=where_without_forall"),
+            "{warnings:?}"
+        );
     }
 }

@@ -79,7 +79,9 @@ carry one `status` line: `status proposed`, `accepted`, `rejected`,
 `waived` stays in the file and is still checked by `raki check`, but
 `conflicts`, `resolve` and `propose` do not solve it (see
 [solver.md](solver.md), "Which Claims Are Solved"). Claim bodies accept
-`subject`, `forall`, `where`, and assertion lines beginning with `must`,
+`subject` (with or without a term, see
+[A subject bound to a term](#a-subject-bound-to-a-term-subject-name--term)),
+`forall`, `where`, and assertion lines beginning with `must`,
 `should`, `may`, `must_not`, `pre`, `post`, or `always`.
 
 ### A claim header field appears at most once
@@ -579,8 +581,10 @@ A spec with such a line does not parse: `raki check` exits 1 with status
 error and no solver result.
 
 Not checked, and without any diagnostic or warning: an attribute no term
-declares; a `forall` type that names no term; a block with a `subject` and
-no `forall` (a subject names one thing, not a type); operators other than
+declares; a `forall` type that names no term; a block with a `subject` line
+that names no term and no `forall` (see
+[A subject bound to a term](#a-subject-bound-to-a-term-subject-name--term));
+operators other than
 `==` and `!=`; the `where` guard; values of an attribute whose type is not
 an enum. Unknown names are reported by `raki propose` only
 ([Name check](reference/cli.md#name-check-of-propose)). A
@@ -669,6 +673,89 @@ file of each; the forms are listed in
 
 A spec with no `term` and no `enum` parses, checks and solves as it did
 before these declarations existed.
+
+### A subject bound to a term: `subject <name> : <Term>`
+
+A `subject` line may name the term the subject is an instance of (ADR-0037):
+
+```text
+subject <name> : <Type>
+```
+
+The line is typed when a `:` stands on it as a word of its own, with
+whitespace around it. `<name>` is one word, the name of the subject.
+`<Type>` is written as the type of a `forall` line: words of letters, digits
+and `_` joined by `.`, as in `Button` or `design_ui.Button`. It names the
+term whose name is `<Type>` or its last segment. A subject with a type is a
+*bound subject*; `subject urn:x` and `subject checkout.primary_cta` have no
+type and are *unbound subjects*, read as before.
+
+A subject is bound by its `subject` line only. The name is never read:
+`subject shop.Button` in a spec that declares the term `Button` is an
+unbound subject.
+
+Under a bound subject a property is an attribute of the type, written
+without a prefix: `must color == red`, not `must ui.color == red`. Every
+property of the block is read that way; a `pre` or `always` line has no property. The block takes no `forall` line. A
+`where` line in it does not limit the rule, as under any subject (see
+[Rule warnings](#rule-warnings-a-line-that-does-not-say-what-it-seems-to-say)).
+
+What a bound subject turns on:
+
+- **The enum value check.** An assertion with `==` or `!=` on an attribute
+  of the term whose type is an enum must name a value of the enum, as under
+  `forall`. The declarations may stand after the claim, in the
+  `--overlay-spec` file or, for `raki propose`, in the candidate.
+- **The name check of `raki propose`.** An attribute the term does not
+  declare gives the warning `unknown_attribute` with the term and its
+  declared attributes; see
+  [Name check](reference/cli.md#name-check-of-propose).
+- **The comparison.** The attribute id is `<Type>.<property>`, the id of
+  `v.<property>` under `forall v : <Type>`. So a claim under a bound subject
+  and a claim under `forall` of the same type are compared on one attribute,
+  and so are two bound subjects of the same type, whatever their names; see
+  [solver.md](solver.md#attribute-identity).
+
+```sh
+cat > banner.reqspec <<'EOF'
+module ui
+person sam {
+  email = "sam@example.com"
+}
+priority P1 = 1
+source note = markdown("docs/ui.md") lines 1..3
+enum Color = red, green, blue
+term Button owner sam "A button of the interface."
+  attr color : Color
+requirement banner_is_red
+  owner sam
+  priority P1
+  source note
+{
+  subject ui.banner : Button
+  must color == redd
+}
+EOF
+raki check banner.reqspec   # exit 1
+# stderr: line 16: value "redd" of attribute "Button.color" is not in enum "Color"; did you mean "red"?
+```
+
+Without ` : Button` on line 15 the same file passes `raki check`: nothing
+says what `ui.banner` is.
+
+| Line | Message |
+|---|---|
+| `subject` | ``expected `subject <name> : <Term>` `` (a typed line with an empty name, an empty type, a name of more than one word or a type that is not words joined by `.`) |
+| `forall` | `` a block with `subject <name> : <Term>` takes no `forall` line `` |
+
+`raki check --format json` counts the claims whose `subject` line has no
+type in `summary.subjects_unbound`. The key is absent when there is none,
+and the text output of `raki check` does not change.
+
+Limits: two bound subjects of one type are compared as one thing, so two
+instances that are meant to differ stay unbound or get a type each; the type
+is compared as written, so `Button` and `shop.Button` are two types for the
+comparison though both name the term `Button` for the checks.
 
 ## Example
 

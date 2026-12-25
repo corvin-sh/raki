@@ -219,7 +219,7 @@ fn check_output_of_a_spec_with_no_declaration_is_unchanged() {
         r.stdout,
         concat!(
             r#"{"schema":"raki.spec-report.v1","command":"check","status":"ok","#,
-            r#""summary":{"module":"checkout","people":2,"sources":4,"segments":4,"claims":6,"#,
+            r#""summary":{"module":"checkout","people":2,"sources":4,"segments":4,"claims":6,"subjects_unbound":5,"#,
             r#""spec_hash":"8212e4133fea8c36"},"items":[],"diagnostics":[]}"#,
             "\n"
         )

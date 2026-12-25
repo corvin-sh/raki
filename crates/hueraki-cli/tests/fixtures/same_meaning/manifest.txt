@@ -9,6 +9,9 @@
 # lines; a line that starts with `#` is a comment. `a` and `b` are the
 # assertions of claim A and claim B, one line each, and may repeat.
 # `subject_b` is given only when claim B has another subject than claim A.
+# A subject may be bound to a term: `subject_a: accounts.reset_link : ResetLink`.
+# `declare` lines, which may repeat, are `term`, `attr` and `enum` lines
+# written at the end of the spec file.
 #
 #   id          the row id
 #   file        the spec file of the row, in this directory
@@ -24,6 +27,7 @@
 #               when it changes; `gap`: the outcome is wrong today, the test
 #               reports the row with its target and never fails on it;
 #               `open`: the outcome depends on something that is not written
+#   declare     one declaration line at the end of the spec file (optional)
 #   note        free text (optional)
 #   reason      why an `open` row is open (only for group `open`)
 #
@@ -268,28 +272,34 @@ group: gap
 id: E3
 file: e3.reqspec
 layer: name
-subject_a: accounts.reset_link
-subject_b: accounts.resetLink
-a: must auth.valid_minutes <= 60
-b: must auth.valid_minutes == 1440
+subject_a: accounts.reset_link : ResetLink
+subject_b: accounts.resetLink : ResetLink
+a: must valid_minutes <= 60
+b: must valid_minutes == 1440
+declare: term ResetLink owner sam "A link that resets a password."
+declare:   attr valid_minutes : Integer
 person: clash
 at_425a3f8: no conflict (miss)
 target: conflict
 closed_by: #508
-group: gap
+group: asserted
+note: both subjects are bound to the term ResetLink; at 425a3f8 the row had unbound subjects and the property auth.valid_minutes
 
 id: E3'
 file: e3_p.reqspec
 layer: name
-subject_a: accounts.reset_link
-subject_b: accounts.reset-link
-a: must auth.valid_minutes <= 60
-b: must auth.valid_minutes == 1440
+subject_a: accounts.reset_link : ResetLink
+subject_b: accounts.reset-link : ResetLink
+a: must valid_minutes <= 60
+b: must valid_minutes == 1440
+declare: term ResetLink owner sam "A link that resets a password."
+declare:   attr valid_minutes : Integer
 person: clash
 at_425a3f8: no conflict (miss)
 target: conflict
 closed_by: #508
-group: gap
+group: asserted
+note: both subjects are bound to the term ResetLink; at 425a3f8 the row had unbound subjects and the property auth.valid_minutes
 
 id: E5
 file: e5.reqspec

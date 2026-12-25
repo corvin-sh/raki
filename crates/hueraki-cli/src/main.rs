@@ -2113,6 +2113,19 @@ fn superseded_only_json(claim: &str, sources: &[String]) -> String {
     ])
 }
 
+/// The number of claims whose block has a `subject` line that names no term
+/// (ADR-0037 section 7): `summary.subjects_unbound` of `check --format json`.
+/// A claim under `subject <name> : <Term>` and a claim without a `subject`
+/// line are not counted. Claims of every status are.
+fn unbound_subject_count(claims: &[hueraki_core::Claim]) -> usize {
+    claims
+        .iter()
+        .filter(|claim| {
+            claim.subject.is_some() && hueraki_spec::bound_subject_type(claim).is_none()
+        })
+        .count()
+}
+
 /// The end of the `ok:` line of `raki check` for a spec that declares a
 /// `term` or an `enum` (ADR-0029 section 6): ` terms=<n> enums=<n>`. Empty
 /// for every other spec, whose line is what it was.
@@ -3837,6 +3850,12 @@ fn check(args: &CheckArgs, format: SpecFormat) {
         if declares {
             summary.push(("terms", document.terms.len().to_string()));
             summary.push(("enums", document.enums.len().to_string()));
+        }
+        // ADR-0037 section 7: the claims whose `subject` line names no
+        // term. Absent when there is none.
+        let subjects_unbound = unbound_subject_count(&document.claims);
+        if subjects_unbound > 0 {
+            summary.push(("subjects_unbound", subjects_unbound.to_string()));
         }
         if intent_shown {
             summary.push(("url_sources", counts.sources.to_string()));
@@ -8776,6 +8795,8 @@ const NAME_NO_SUBJECT: &str = "no_subject";
 struct VocabAssertion {
     attribute: hueraki_solver::AttributeId,
     subject: Option<String>,
+    /// The type of a bound subject (ADR-0037).
+    subject_type: Option<String>,
 }
 
 /// The vocabulary of a spec (ADR-0027 section 1): the entities and the
@@ -8784,7 +8805,8 @@ struct VocabAssertion {
 struct SpecVocabulary<'d> {
     /// Every name after `subject`.
     subjects: std::collections::BTreeSet<String>,
-    /// Every `forall` type of a claim that has an assertion.
+    /// Every `forall` type of a claim that has an assertion, and every type
+    /// of a bound subject of such a claim (ADR-0037 section 5).
     forall_types: std::collections::BTreeSet<String>,
     assertions: Vec<VocabAssertion>,
     /// Every attribute a `where` guard reads through its `forall` variable
@@ -8827,12 +8849,13 @@ impl<'d> SpecVocabulary<'d> {
             for assertion in &claim.assertions {
                 let subject =
                     hueraki_solver::assertion_subject(claim, assertion).map(str::to_owned);
-                let forall = hueraki_solver::forall_type(assertion).map(str::to_owned);
+                let block_type = hueraki_solver::block_type(assertion).map(str::to_owned);
                 vocabulary.subjects.extend(subject.clone());
-                vocabulary.forall_types.extend(forall);
+                vocabulary.forall_types.extend(block_type);
                 vocabulary.assertions.push(VocabAssertion {
                     attribute: hueraki_solver::AttributeId::of(assertion),
                     subject,
+                    subject_type: hueraki_solver::bound_subject_type(assertion).map(str::to_owned),
                 });
             }
         }
@@ -9010,8 +9033,9 @@ fn fragment_name_warnings<'a>(
                 )
             })
         };
-        // An attribute the block reads through its `forall` variable that
-        // reaches no assertion of the base: known when the declared term of
+        // An attribute the block reads through its `forall` variable, or
+        // under its bound subject (`forall` is then the type of the
+        // subject), that reaches no assertion of the base: known when the declared term of
         // the `forall` type declares it or a guard of the base reads it, else
         // the warning that names the term and what it declares, built once
         // per name because it copies the list. `None` outside a declared
@@ -9062,7 +9086,13 @@ fn fragment_name_warnings<'a>(
         // The warnings of this claim, with repeats: one is kept per kind
         // and name below.
         let mut found: Vec<NameWarning> = Vec::new();
-        if let Some(subject) = &claim.subject {
+        // The name of a bound subject is not checked: its block is compared
+        // through its type (ADR-0037 section 5).
+        if let Some(subject) = claim
+            .subject
+            .as_ref()
+            .filter(|_| hueraki_spec::bound_subject_type(claim).is_none())
+        {
             found.extend(unknown_subject(&subject.entity_type));
         }
         // The attributes the `where` guard reads: checked under a declared
@@ -9078,21 +9108,32 @@ fn fragment_name_warnings<'a>(
         for assertion in &claim.assertions {
             let subject = hueraki_solver::assertion_subject(claim, assertion);
             let forall = hueraki_solver::forall_type(assertion);
-            found.extend(subject.and_then(unknown_subject));
-            if let Some(forall) =
-                forall.filter(|ty| !empty_base && !vocabulary.knows_forall_type(ty))
+            let subject_type = hueraki_solver::bound_subject_type(assertion);
+            // The type of the block: of its `forall` line or of its bound
+            // subject.
+            let block_type = forall.or(subject_type);
+            if subject_type.is_none() {
+                found.extend(subject.and_then(unknown_subject));
+            }
+            if let Some(unknown) =
+                block_type.filter(|ty| !empty_base && !vocabulary.knows_forall_type(ty))
             {
-                found.push(warning(
-                    NAME_UNKNOWN_ENTITY,
-                    forall,
-                    format!("forall type `{forall}` is the forall type of no claim of the spec"),
-                ));
+                let message = match (forall, subject) {
+                    (None, Some(subject)) => format!(
+                        "type `{unknown}` of subject `{subject}` is the type of no claim of \
+                         the spec"
+                    ),
+                    _ => format!(
+                        "forall type `{unknown}` is the forall type of no claim of the spec"
+                    ),
+                };
+                found.push(warning(NAME_UNKNOWN_ENTITY, unknown, message));
             }
             let attribute = hueraki_solver::AttributeId::of(assertion);
             let name = attribute.as_str();
             let reached = reached(&attribute);
             if reached.is_empty() {
-                match under_term(forall, &attribute) {
+                match under_term(block_type, &attribute) {
                     Some(declared) => found.extend(declared),
                     None if empty_base => {}
                     None => found.push(warning(
@@ -9110,10 +9151,23 @@ fn fragment_name_warnings<'a>(
                 .collect::<BTreeSet<String>>()
                 .into_iter()
                 .collect();
-            let overlaps = reached
-                .iter()
-                .any(|known| hueraki_solver::subjects_overlap(subject, known.subject.as_deref()));
-            if let (false, Some(subject)) = (overlaps, subject) {
+            let overlaps = reached.iter().any(|known| {
+                hueraki_solver::bound_subjects_overlap(
+                    (subject, subject_type),
+                    (known.subject.as_deref(), known.subject_type.as_deref()),
+                )
+            });
+            // Under a bound subject a declared attribute is a known name, and
+            // a `pre` or `always` line (no alias) is no attribute.
+            let known = subject_type.is_some_and(|ty| {
+                attribute.alias().is_none()
+                    || vocabulary.declared_term(ty).is_some_and(|term| {
+                        term.attributes
+                            .iter()
+                            .any(|declared| declared.name == assertion.property)
+                    })
+            });
+            if let (false, Some(subject)) = (overlaps || known, subject) {
                 found.push(NameWarning {
                     subject: Some(subject.to_owned()),
                     spec_subjects: Some(under.clone()),

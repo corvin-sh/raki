@@ -220,20 +220,34 @@ of the property path:
 - under `forall v : T`, a property that starts with `v.` has the id `T.`
   plus the rest: `b.color` under `forall b : design_ui.Button` is
   `design_ui.Button.color`. The name of the variable is not part of it;
+- under a bound subject, `subject <name> : T` (ADR-0037), every property
+  has the id `T.` plus the property: `color` under
+  `subject checkout.primary_cta : design_ui.Button` is
+  `design_ui.Button.color`, the id of `b.color` under
+  `forall b : design_ui.Button`. The name of the subject is not part of it;
 - every other property is its own id, as written: `design_ui.color`,
   `border.color`.
 
-Two ids are the same attribute when they are equal, or when exactly one of
-them comes from a `forall` and that one, without the last segment of its
-`forall` type, equals the other: `design_ui.Button.color` without `Button`
-is `design_ui.color`. A subject has no type, so an id written under a
-subject is read as the attribute of some entity of that namespace. Two ids
-that both come from a `forall` must be equal: two `forall` blocks are
-compared on `v.attr` only when both variables have the same type.
+An id that comes from a `forall` or from a bound subject is *typed*. Two ids
+are the same attribute when they are equal, or when exactly one of them is
+typed and that one, without the last segment of its type, equals the other:
+`design_ui.Button.color` without `Button` is `design_ui.color`. An unbound
+subject has no type, so an id written under it is read as the attribute of
+some entity of that namespace. Two typed ids must be equal: two `forall`
+blocks are compared on `v.attr` only when both variables have the same type,
+and a bound subject meets a `forall` block only when both name the type the
+same way (`Button` is not `shop.Button`).
 
-The full overlap test is: same profile, same attribute, overlapping subjects
-(equal, or one side has none), guards not disjoint. It is the test of the
-equality, numeric-bound and membership passes.
+The full overlap test is: same profile, same attribute, overlapping
+subjects, guards not disjoint. It is the test of the equality,
+numeric-bound and membership passes. Two subjects overlap when their names
+are equal, when one side has none, or when both are bound subjects of the
+same type as written. So two bound subjects of one type are compared
+whatever their names: `accounts.reset_link` and `accounts.resetLink`, both
+`: ResetLink`, are one thing. Two instances of one type that are meant to
+differ are reported as a conflict; leave them unbound or give each a type.
+The type of a bound subject is part of the formula: the condition text of
+its assertions starts with `subject : T`.
 
 | Left | Right | Compared |
 |---|---|---|
@@ -246,6 +260,12 @@ equality, numeric-bound and membership passes.
 | `forall b : design_ui.Button`, `b.color == green` | `subject checkout.primary_cta`, `design_ui.color == red` | yes: conflict (the demo of `docs/examples/checkout.reqspec`) |
 | `forall b : design_ui.Button`, `b.color == green` | `subject checkout.primary_cta`, `design_ui.border.color == red` | no |
 | `subject s`, `ac1.requires == "A"` | `subject s`, `ac2.requires == "B"` | yes: the `requires` exemption |
+| `subject a.x : Button`, `color == red` | `subject a.y : Button`, `color == blue` | yes: one type, both are `Button.color` |
+| `subject a.x : Button`, `color == red` | `forall b : Button`, `b.color == blue` | yes: both are `Button.color` |
+| `subject a.x : Button`, `color == red` | `subject a.x`, `color == blue` | yes: one name, and `Button.color` without `Button` is `color` |
+| `subject a.x : Button`, `color == red` | `subject a.y`, `color == blue` | no: two names, one side unbound |
+| `subject a.x : Button`, `color == red` | `subject a.y : Link`, `color == blue` | no: `Button.color` is not `Link.color` |
+| `subject a.x : Button`, `color == red` | `forall b : shop.Button`, `b.color == blue` | no: `Button.color` is not `shop.Button.color` |
 
 The `requires` exemption: two assertions whose properties both end in
 `requires` are compared by that last segment, whatever the rest of the path
@@ -253,7 +273,8 @@ and whatever their profiles. A disagreement has kind `divergent_requirement`.
 
 The rule only narrows the earlier one (same last segment): no pair is
 compared now that was not compared before, and the ids and kinds of the
-conflicts that stay are the same.
+conflicts that stay are the same. A spec with no bound subject is compared
+as it was before bound subjects existed.
 
 Limits left open:
 
@@ -265,9 +286,12 @@ Limits left open:
 - **Subject matching is exact (F-24).** A claim under the subject
   `checkout.cta.label` is not reached by a claim under `checkout.cta`: no
   prefix and no hierarchy.
-- **A subject has no type.** A policy over `forall b : design_ui.Button`
-  meets every subject that writes `design_ui.color`, whether or not that
-  subject is a button (term declarations, issue #217).
+- **An unbound subject has no type.** A policy over
+  `forall b : design_ui.Button` meets every unbound subject that writes
+  `design_ui.color`, whether or not that subject is a button. A bound
+  subject says what it is (`subject checkout.primary_cta : design_ui.Button`).
+- **No registry of subject names.** Two bound subjects of one type are one
+  thing for the comparison.
 
 ### Permissions (`may`)
 
@@ -341,9 +365,9 @@ looks for a profile prefix (`design_ui.`, `api.`, `lineage.`, `security.`,
 not read: `must retention.mode == api.Mode.keep` and
 `must retention.mode == other.Mode.drop` are in the same profile and
 conflict. Two assertions on a `requires` property are compared whatever their
-profiles are.
+profiles are. A property under a bound subject has the profile of its `forall` twin: the attribute `security` of a type names no profile. Of the condition of its block only the type is searched, not the `where` lines, which limit nothing there. When one side of a pair is a bound subject, the `where` lines of the other side and the name of its `forall` variable choose no profile for that pair either, and a profile prefix at the start of the alias of a typed attribute (`security.level`) counts before the kind of the claim, as it does for an unbound property.
 
-The condition is searched as written, and double quotes mean nothing to the
+In a pair without a bound subject the condition is searched as written, and double quotes mean nothing to the
 search: a prefix inside a quoted guard value chooses the same profile as in
 the bare value, wherever it stands. So `where x.n == "api.z"` and
 `where x.n == api.z` are both in the `api.` profile, and neither is compared
