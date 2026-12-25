@@ -6852,6 +6852,19 @@ adversarial-coverage: optional
 claim: claim_approve_refuses_changed_fragment_file
 
 type: invariant
+id: REQ-INV-628
+title: A guard with a bare or, or an unpairable parenthesis, after a bare && on the where line is never disjoint
+seam: model
+kind: validation
+detection: manual
+confidence: 3
+upstream-ref: claim:claim_guard_or_after_bare_joint_is_never_disjoint
+enforcement-mechanism: runtime-check
+status: implemented
+adversarial-coverage: optional
+claim: claim_guard_or_after_bare_joint_is_never_disjoint
+
+type: invariant
 id: REQ-INV-BOUND-SUBJECT
 title: A subject bound to a term is checked and compared as a forall block of that type
 seam: model
@@ -9761,13 +9774,13 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-040
 file: crates/hueraki-solver/src/lib.rs
-line-start: 1093
-line-end: 1119
+line-start: 1173
+line-end: 1191
 symbol: guard_tokens
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-25
-evidence-digest: f558c298d2b7ac47
+evidence-digest: 56ab327332569703
 claim: claim_disjoint_guards_do_not_conflict
 span-kind: impl
 
@@ -9787,13 +9800,13 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-040
 file: crates/hueraki-solver/src/lib.rs
-line-start: 1292
-line-end: 1328
+line-start: 1316
+line-end: 1350
 symbol: guard_equalities
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-25
-evidence-digest: 24e95d4e29ad9dd0
+evidence-digest: 0102e250d1f5df83
 claim: claim_disjoint_guards_do_not_conflict
 span-kind: impl
 
@@ -9872,6 +9885,19 @@ anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-25
 evidence-digest: 9ba8d22abb8c0066
+claim: claim_disjoint_guards_do_not_conflict
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-040
+file: crates/hueraki-solver/src/lib.rs
+line-start: 4465
+line-end: 4481
+symbol: bare_or_after_a_bare_joint_on_a_where_line_is_never_disjoint
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: cd5890bbc679a2e0
 claim: claim_disjoint_guards_do_not_conflict
 span-kind: test
 
@@ -43312,13 +43338,13 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-606
 file: crates/hueraki-solver/src/lib.rs
-line-start: 1292
-line-end: 1328
+line-start: 1316
+line-end: 1350
 symbol: guard_equalities
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-25
-evidence-digest: 24e95d4e29ad9dd0
+evidence-digest: 0102e250d1f5df83
 claim: claim_quoted_guard_value_is_one_value
 span-kind: impl
 
@@ -43358,6 +43384,19 @@ anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-23
 evidence-digest: 73fef868eeae6d9b
+claim: claim_quoted_guard_value_is_one_value
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-606
+file: crates/hueraki-solver/src/lib.rs
+line-start: 4485
+line-end: 4499
+symbol: quoted_or_after_a_bare_joint_on_a_where_line_is_a_value
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: e34221fe1e6530be
 claim: claim_quoted_guard_value_is_one_value
 span-kind: test
 
@@ -43741,13 +43780,13 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-608
 file: crates/hueraki-solver/src/lib.rs
-line-start: 970
-line-end: 1002
+line-start: 1016
+line-end: 1047
 symbol: guard_attributes
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-25
-evidence-digest: 1e009d7d736ad617
+evidence-digest: e9519b9298d43d4d
 claim: claim_propose_name_check_reads_declarations
 span-kind: impl
 
@@ -44846,13 +44885,13 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-621
 file: crates/hueraki-solver/src/lib.rs
-line-start: 1093
-line-end: 1119
+line-start: 1173
+line-end: 1191
 symbol: guard_tokens
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-25
-evidence-digest: f558c298d2b7ac47
+evidence-digest: 56ab327332569703
 claim: claim_parenthesised_guard_is_the_same_guard
 span-kind: impl
 
@@ -44885,13 +44924,13 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-621
 file: crates/hueraki-solver/src/lib.rs
-line-start: 1292
-line-end: 1328
+line-start: 1316
+line-end: 1350
 symbol: guard_equalities
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-25
-evidence-digest: 24e95d4e29ad9dd0
+evidence-digest: 0102e250d1f5df83
 claim: claim_parenthesised_guard_is_the_same_guard
 span-kind: impl
 
@@ -44944,6 +44983,19 @@ anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-25
 evidence-digest: 3eb776b164c10ec0
+claim: claim_parenthesised_guard_is_the_same_guard
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-621
+file: crates/hueraki-solver/src/lib.rs
+line-start: 4505
+line-end: 4527
+symbol: parenthesis_after_a_closing_quote_behind_a_bare_joint_is_never_disjoint
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: f8ad878e10fc6388
 claim: claim_parenthesised_guard_is_the_same_guard
 span-kind: test
 
@@ -45067,13 +45119,13 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-622
 file: crates/hueraki-solver/src/lib.rs
-line-start: 1292
-line-end: 1328
+line-start: 1316
+line-end: 1350
 symbol: guard_equalities
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-25
-evidence-digest: 24e95d4e29ad9dd0
+evidence-digest: 0102e250d1f5df83
 claim: claim_guard_tests_of_different_variables_are_not_disjoint
 span-kind: impl
 
@@ -45709,6 +45761,110 @@ attributed-by: solve-crew@hueraki.dev
 date: 2026-12-25
 evidence-digest: d9592a3c6f8af878
 claim: claim_approve_refuses_changed_fragment_file
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-628
+file: crates/hueraki-solver/src/lib.rs
+line-start: 1146
+line-end: 1148
+symbol: unquoted_text
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 787466249919b29a
+claim: claim_guard_or_after_bare_joint_is_never_disjoint
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-628
+file: crates/hueraki-solver/src/lib.rs
+line-start: 1151
+line-end: 1153
+symbol: has_bare_parenthesis
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 89f81ca3e9f94c32
+claim: claim_guard_or_after_bare_joint_is_never_disjoint
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-628
+file: crates/hueraki-solver/src/lib.rs
+line-start: 1157
+line-end: 1159
+symbol: is_bare_or
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: f18396ad14591686
+claim: claim_guard_or_after_bare_joint_is_never_disjoint
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-628
+file: crates/hueraki-solver/src/lib.rs
+line-start: 1316
+line-end: 1350
+symbol: guard_equalities
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 0102e250d1f5df83
+claim: claim_guard_or_after_bare_joint_is_never_disjoint
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-628
+file: crates/hueraki-solver/src/lib.rs
+line-start: 4465
+line-end: 4481
+symbol: bare_or_after_a_bare_joint_on_a_where_line_is_never_disjoint
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: cd5890bbc679a2e0
+claim: claim_guard_or_after_bare_joint_is_never_disjoint
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-628
+file: crates/hueraki-solver/src/lib.rs
+line-start: 4485
+line-end: 4499
+symbol: quoted_or_after_a_bare_joint_on_a_where_line_is_a_value
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: e34221fe1e6530be
+claim: claim_guard_or_after_bare_joint_is_never_disjoint
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-628
+file: crates/hueraki-solver/src/lib.rs
+line-start: 4505
+line-end: 4527
+symbol: parenthesis_after_a_closing_quote_behind_a_bare_joint_is_never_disjoint
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: f8ad878e10fc6388
+claim: claim_guard_or_after_bare_joint_is_never_disjoint
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-628
+file: crates/hueraki-solver/src/lib.rs
+line-start: 4531
+line-end: 4540
+symbol: guard_word_tests_read_only_the_text_outside_quotes
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 726dbd780ce391d4
+claim: claim_guard_or_after_bare_joint_is_never_disjoint
 span-kind: test
 
 type: lineage

@@ -1031,8 +1031,7 @@ pub fn guard_attributes(assertion: &Assertion) -> Vec<AttributeId> {
         let paths = part
             .words
             .iter()
-            // Every second piece of a word is inside its quotes.
-            .flat_map(|word| word.raw.split('"').step_by(2))
+            .flat_map(|word| unquoted_text(word.raw))
             .flat_map(|text| text.split(|c| "=!<>&|()[],".contains(c)));
         for path in paths {
             let read_through_variable = path
@@ -1139,25 +1138,44 @@ enum GuardToken<'a> {
     },
 }
 
+/// The text of a word of a guard outside its double quotes: every second
+/// piece of the word split at `"`. The one rule for what is syntax and what
+/// is a value in a word, for the `where` part of a guard and for the text
+/// after a bare ` && ` on the `where` line alike ([`guard_attributes`],
+/// [`guard_tokens`], [`guard_equalities`]).
+fn unquoted_text(word: &str) -> impl Iterator<Item = &str> {
+    word.split('"').step_by(2)
+}
+
+/// Whether a word of a guard has a parenthesis outside quoted text.
+fn has_bare_parenthesis(word: &str) -> bool {
+    unquoted_text(word).any(|text| text.contains(['(', ')']))
+}
+
+/// Whether a word of a guard is the bare word `or`. A quoted `"or"` is a
+/// value, and so is an `or` inside a longer quoted text.
+fn is_bare_or(word: &str) -> bool {
+    word == "or"
+}
+
 /// The words of a `where` guard as tokens. The `(` a word starts with and
 /// the `)` it ends with are tokens of their own; both runs are outside
 /// quoted text, because a word starts and ends there. `None` when what is
 /// left of a word still has a parenthesis outside quoted text (`re(d`,
 /// `red)or`), and when a word is `or`.
+///
+/// These are the words of the `where` part only. The text after a bare
+/// ` && ` on the `where` line is no part of it and gets no tokens: it adds
+/// no test, quoted text in it is a value, and a bare `or` or a parenthesis
+/// outside quotes in it makes the guard `None`, never disjoint, by the same
+/// two word tests as here ([`is_bare_or`], [`has_bare_parenthesis`]; see
+/// [`guard_equalities`]).
 fn guard_tokens<'a>(words: &[ConditionWord<'a>]) -> Option<Vec<GuardToken<'a>>> {
     let mut tokens = Vec::new();
     for word in words {
         let rest = word.raw.trim_start_matches('(');
         let core = rest.trim_end_matches(')');
-        let mut quoted = false;
-        for character in core.chars() {
-            match character {
-                '"' => quoted = !quoted,
-                '(' | ')' if !quoted => return None,
-                _ => {}
-            }
-        }
-        if core == "or" {
+        if has_bare_parenthesis(core) || is_bare_or(core) {
             return None;
         }
         tokens.extend((rest.len()..word.raw.len()).map(|_| GuardToken::Open));
@@ -1287,8 +1305,14 @@ fn closing_index(tokens: &[GuardToken<'_>]) -> Option<usize> {
 ///
 /// Parentheses outside quoted text around a test, a value or a group of
 /// tests do not change the guard ([`guard_tokens`], [`guard_group_tests`]).
-/// A guard with any other parenthesis is `None`, also when the parenthesis
-/// stands after a bare ` && ` on the `where` line.
+/// A guard with any other parenthesis is `None`.
+///
+/// The text after a bare ` && ` on the `where` line (a part that does not
+/// start with `where `) adds no test. Quoted text in it is a value. The
+/// bare word `or` or a parenthesis outside quotes in it makes the guard
+/// `None`, so it is never called disjoint: the reader cannot tell what
+/// such a guard selects
+/// (`claim_guard_or_after_bare_joint_is_never_disjoint`).
 fn guard_equalities(condition: Option<&str>) -> Option<BlockGuard> {
     if subject_binding(condition).is_some() {
         return None;
@@ -1309,9 +1333,7 @@ fn guard_equalities(condition: Option<&str>) -> Option<BlockGuard> {
             && part
                 .words
                 .iter()
-                // Every second piece of a word is inside its quotes.
-                .flat_map(|word| word.raw.split('"').step_by(2))
-                .any(|text| text.contains(['(', ')']))
+                .any(|word| is_bare_or(word.raw) || has_bare_parenthesis(word.raw))
         {
             // A `&&` inside the guard starts a part without the word `where`,
             // whatever its first word is.
@@ -4435,6 +4457,86 @@ mod tests {
             );
             assert_eq!(where_conflicts(&left, "x.j == 2"), conflicts, "{left}");
         }
+    }
+
+    /// A bare `or` after a bare ` && ` on the `where` line: the guard has no
+    /// reading, so a pair it would hide is compared.
+    #[test]
+    fn bare_or_after_a_bare_joint_on_a_where_line_is_never_disjoint() {
+        for left in [
+            "x.k == a && x.n == b or x.k == c",
+            "x.k == a && or",
+            "x.k == a && where x.n == b && x.j == 1 or x.k == c",
+            "x.k == a && forall z : m.Item or",
+        ] {
+            assert_eq!(guard_tests(left), None, "{left}");
+            for right in ["x.k == c", "(x.k == c)", "x.k == b"] {
+                assert_eq!(where_conflicts(left, right), 1, "{left} / {right}");
+                assert_eq!(where_conflicts(right, left), 1, "{right} / {left}");
+            }
+        }
+        // Without the `or` the same tail hides nothing: the guards are disjoint.
+        assert_eq!(where_conflicts("x.k == a && x.n == b", "x.k == c"), 0);
+        assert_eq!(where_conflicts("x.k == c", "x.k == a && x.n == b"), 0);
+    }
+
+    /// A quoted `or` after a bare ` && ` is a value, as in the `where` part.
+    #[test]
+    fn quoted_or_after_a_bare_joint_on_a_where_line_is_a_value() {
+        for left in [
+            r#"x.k == a && x.n == "or""#,
+            r#"x.k == a && x.n == "p or q""#,
+            r#"x.k == a && "or""#,
+            r#"x.k == a && x.n == "p" "or" "q""#,
+            "x.k == a && x.n == order",
+        ] {
+            assert_eq!(guard_tests(left), tests_of(&[("k", "a")]), "{left}");
+            for right in ["x.k == b", "(x.k == b)"] {
+                assert_eq!(where_conflicts(left, right), 0, "{left} / {right}");
+                assert_eq!(where_conflicts(right, left), 0, "{right} / {left}");
+            }
+        }
+    }
+
+    /// A parenthesis after a closing quote behind a bare ` && ` is outside
+    /// quoted text: the whole tail is scanned, not only the text before its
+    /// first quote.
+    #[test]
+    fn parenthesis_after_a_closing_quote_behind_a_bare_joint_is_never_disjoint() {
+        for left in [
+            r#"x.k == a && x.n == "q")"#,
+            r#"x.k == a && x.n == "q"("#,
+            r#"x.k == a && x.n == "p"("q""#,
+            r#"x.k == a && x.n == "(p)")"(q)""#,
+        ] {
+            assert_eq!(guard_tests(left), None, "{left}");
+            for right in ["x.k == b", "(x.k == b)", left] {
+                assert_eq!(where_conflicts(left, right), 1, "{left} / {right}");
+                assert_eq!(where_conflicts(right, left), 1, "{right} / {left}");
+            }
+        }
+        for left in [
+            r#"x.k == a && x.n == "(q)""#,
+            r#"x.k == a && x.n == "p""(q)""#,
+            r#"x.k == a && x.n == "(" ")""#,
+        ] {
+            assert_eq!(guard_tests(left), tests_of(&[("k", "a")]), "{left}");
+            assert_eq!(where_conflicts(left, "x.k == b"), 0, "{left}");
+            assert_eq!(where_conflicts("x.k == b", left), 0, "{left}");
+        }
+    }
+
+    /// The shared word tests read only the text outside the quotes.
+    #[test]
+    fn guard_word_tests_read_only_the_text_outside_quotes() {
+        assert_eq!(
+            unquoted_text(r#"a"b"c"d"e"#).collect::<Vec<_>>(),
+            ["a", "c", "e"]
+        );
+        assert!(has_bare_parenthesis(r#""q")"#));
+        assert!(!has_bare_parenthesis(r#""(q)""#));
+        assert!(is_bare_or("or"));
+        assert!(!is_bare_or(r#""or""#));
     }
 
     #[test]
