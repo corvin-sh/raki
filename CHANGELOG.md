@@ -4,6 +4,27 @@ All notable changes to this project are recorded here.
 
 ## Unreleased
 
+- A `where` guard that joins tests with `or` or `||` is never called disjoint
+  from another guard, however the join is written. Two spellings were read
+  as a guard without the joined test, so `raki conflicts` printed
+  `no conflicts` for a pair of blocks that can hold for the same entity:
+  - a bare `or` after a bare `&&` on the `where` line
+    (`where c.mode == a && c.n == p or c.mode == b` against
+    `where c.mode == b`). Such a guard is now never disjoint; a quoted
+    `"or"` there is a value;
+  - a bare `||`, alone or inside a longer word (`p||c.mode`), and the word
+    `or` in another letter case (`OR`, `Or`), in the `where` part or after
+    a bare `&&` (`where c.mode == a and c.n == p || c.mode == b`,
+    `where c.mode == a && c.n == p OR c.mode == b`). A quoted `"||"`,
+    `"OR"`, `"a || b"` or `"p OR q"` is a value, and a longer bare word
+    such as `order` is no `or`.
+
+  A spec that relied on such a guard to keep two blocks apart now reports
+  a conflict between them, and `raki conflicts` exits 1. The parser accepts
+  the line as before. A `forall` line after the `where` line stays a
+  binding, and the text of a `forall` line before the `where` line is not
+  scanned. The rules are in the
+  [Guards section of docs/solver.md](docs/solver.md#guards).
 - `make uninstall` uninstalls from `PREFIX`. It ran `cargo uninstall
   hueraki-cli` with no root, so it looked in the root cargo picks itself and
   left an install made with `make install PREFIX=...` in place. It now runs

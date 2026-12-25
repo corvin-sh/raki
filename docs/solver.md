@@ -246,6 +246,23 @@ parenthesis the reader cannot pair around a test, a value or a group of tests
 The same holds for a parenthesis or the bare word `or` after a bare `&&` on
 the `where` line (a quoted `or` there is a value) and for nesting deeper than 32.
 
+A guard that joins tests with `or` or `||` is never disjoint from another.
+The word `or` counts in any letter case (`or`, `OR`, `Or`), and `||` counts
+wherever it stands outside double quotes, also inside a longer word
+(`p||c.mode`). Both count in the `where` part and after a bare `&&` on the
+`where` line: `where c.mode == a and c.n == p || c.mode == b` and
+`where c.mode == a && c.n == p OR c.mode == b` are compared with
+`where c.mode == b`. A quoted `"||"`, `"OR"`, `"a || b"` or `"p OR q"` is a
+value, and a longer bare word that only holds the letters (`order`, `c.or`)
+is no `or`.
+
+A `forall` line after the `where` line is a binding of the block like the
+ones before it, and it does not make the guard unreadable; only an `or`, a
+`||` or a parenthesis outside quotes in it does, as anywhere after the
+`where` line. The text of a `forall` line before the `where` line is not
+scanned for `or`, `||` or parentheses: a variable named `or` or a type
+written with a parenthesis there leaves the guard as it is.
+
 | Left guard | Right guard | Compared |
 |---|---|---|
 | `where c.mode == a` | `where c.mode == b` | no: disjoint |
