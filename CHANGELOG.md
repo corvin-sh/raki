@@ -4,6 +4,27 @@ All notable changes to this project are recorded here.
 
 ## Unreleased
 
+- `make uninstall` uninstalls from `PREFIX`. It ran `cargo uninstall
+  hueraki-cli` with no root, so it looked in the root cargo picks itself and
+  left an install made with `make install PREFIX=...` in place. It now runs
+  `cargo uninstall hueraki-cli --root '<PREFIX>'`, the root `make install`
+  installs into; with no `PREFIX` given that is `~/.cargo`, `.cargo` in your
+  home directory. `make install` and `make update` do not read `CARGO_HOME`
+  or `CARGO_INSTALL_ROOT` for the root, and neither does `make uninstall`:
+  the root is `PREFIX` alone.
+- A quote in `PREFIX` no longer ends the argument it is passed in. The
+  install recipe wrote `--root "$(PREFIX)"`, so a `PREFIX` holding a double
+  quote closed the argument and the text after it ran as shell commands, and
+  `$(...)` or a backquote in it was run by the shell. `make install`,
+  `make install-source`, `make install-bin` and `make uninstall` now pass
+  `PREFIX` as one single-quoted word (`cargo install --path
+  crates/hueraki-cli --locked --force --root '<PREFIX>'`), with each single
+  quote inside it escaped: a double quote, a single quote, a backquote,
+  `$(...)` and a space stay part of the path. make still expands a `$(...)`
+  in the value before the shell sees it (`$(shell CMD)` runs `CMD`), so a
+  `$` that is to stay in the path is written `$$`. A `PREFIX` that holds a
+  newline is refused: make would split the recipe there and run the rest as
+  a command of its own.
 - The docs of `raki approve` state the order of its refusals as the command
   has it. `docs/reference/cli.md` said that `approve` compares the stored
   claims file with the digest of the proposal record first. It does not: a
@@ -19,11 +40,10 @@ All notable changes to this project are recorded here.
   It was an alias of `make install-bin`, which downloads a release binary,
   so it did not install the code in front of you and failed where no
   release is published. It now runs `cargo install --path crates/hueraki-cli
-  --locked --force --root "$(PREFIX)"`: the binary goes to `$(PREFIX)/bin`,
+  --locked --force --root '<PREFIX>'`: the binary goes to `$(PREFIX)/bin`,
   and `PREFIX` is still `~/.cargo` by default. `make install-source` is an
   alias of `make install`. `make install-bin` stays as the way to download a
-  release binary; no other target calls it. `make update` and
-  `make uninstall` are unchanged.
+  release binary; no other target calls it. `make update` is unchanged.
 - `raki propose` warns when a rule uses a declared term under a new module
   prefix. A `forall` type names a term by its last segment, so
   `forall o : billing.Order` next to rules under `shop.Order` was a known

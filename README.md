@@ -62,16 +62,25 @@ the workspace-wide `make lint` and `make test` gates.
 Install the `raki` binary for the current user (drops it into `~/.cargo/bin`
 via `cargo install`; make sure that directory is on your `$PATH`).
 `make install` builds the code of the checkout it runs in, on whatever
-branch, and installs it under `PREFIX` (default `~/.cargo`), so the binary
-is `$(PREFIX)/bin/raki`. It downloads nothing:
+branch, and installs it under `PREFIX` (default `.cargo` in your home
+directory, `~/.cargo`), so the binary is `$(PREFIX)/bin/raki`. It downloads
+nothing. `make uninstall` uninstalls from the same root, `PREFIX`:
 
 ```sh
-make install         # build this checkout: cargo install --path crates/hueraki-cli --locked --force --root "$(PREFIX)"
+make install         # build this checkout: cargo install --path crates/hueraki-cli --locked --force --root '<PREFIX>'
 make install-source  # alias of make install
 make install-bin     # download a release binary instead (needs gh and a published release)
 make update          # git pull --ff-only && reinstall
-make uninstall       # cargo uninstall hueraki-cli
+make uninstall       # cargo uninstall hueraki-cli --root '<PREFIX>' (default ~/.cargo)
 ```
+
+`PREFIX` reaches the shell of each of these commands as one single-quoted
+word: a quote, a backquote or a space in it stays part of the path and runs
+nothing there. make reads the value before the shell does and expands every
+`$(...)` in it as a make expression: `$(echo x)` becomes nothing and
+`$(shell CMD)` runs `CMD`. Write `$$` for a `$` that is to stay in the path
+(`PREFIX='/opt/$$(x)'` is the path `/opt/$(x)`). A `PREFIX` that holds a
+newline is refused.
 
 ## Claude Code Plugin
 

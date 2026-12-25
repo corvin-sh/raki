@@ -7260,7 +7260,7 @@ policy bound_subject_is_checked_and_compared_as_its_term
   must s.check_json_unbound_subject_count == summary_subjects_unbound
 }
 
-source make_install_readme = markdown("README.md") lines 62..66
+source make_install_readme = markdown("README.md") lines 62..67
 
 policy make_install_builds_checkout
   owner cli_crew
@@ -7270,8 +7270,9 @@ policy make_install_builds_checkout
   forall r : raki.MakeInstallRun
   must r.make_install_built_from == checked_out_code
   must r.make_install_root == prefix
-  must r.make_install_default_prefix == cargo_home_directory
+  must r.make_install_default_prefix == dot_cargo_in_the_home_directory
   must r.make_install_source_target == alias_of_install
+  must r.make_uninstall_root == same_prefix_as_make_install
   must_not r.make_install_step == release_download
 }
 
