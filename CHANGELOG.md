@@ -4,6 +4,19 @@ All notable changes to this project are recorded here.
 
 ## Unreleased
 
+- A `where` guard in a block with several `forall` lines no longer hides a
+  conflict. The guard reader dropped the variable of each test, so
+  `where p.color == red and b.color == green` was read as two tests of one
+  attribute `color` and the guard was taken for disjoint even from itself:
+  `raki conflicts` printed `no conflicts` for two rules with that guard and
+  different `must` lines. A test is now a test of the `forall` variable its
+  path starts with. Identical guards are never disjoint, and tests of
+  different `forall` variables never make two guards disjoint. A test of the
+  same variable against two values still does (`b.color == red` and
+  `b.color == blue`). A spec with several `forall` lines in a block can
+  therefore now report a conflict it did not report before. Blocks with one
+  `forall` line each are read as before, except that two identical guards
+  are never called disjoint. See the Guards section of `docs/solver.md`.
 - Parentheses in a `where` guard no longer hide a conflict. `where (b.color ==
   red)` was read as a test against the value `red)`, so it was taken for
   disjoint from `where b.color == red` and `raki conflicts` printed

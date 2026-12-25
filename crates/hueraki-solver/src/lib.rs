@@ -1071,6 +1071,60 @@ pub fn assertion_subject<'a>(claim: &'a Claim, assertion: &'a Assertion) -> Opti
         .map(|subject| subject.entity_type.as_str())
 }
 
+/// One `==` test of a `where` guard: `v.a.b == x`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct GuardTest {
+    /// The path up to its first `.`: the `forall` variable the test is about
+    /// (`v`). Empty for a path without a `.`.
+    variable: String,
+    /// The path after the variable (`a.b`); the whole path when it has no
+    /// `.`.
+    attribute: String,
+    /// The value without its double quotes.
+    value: String,
+}
+
+/// The `forall` lines and the `==` tests of the `where` guard of a block.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct BlockGuard {
+    /// `(variable, type)` of every `forall` line, in the order written; never
+    /// empty.
+    bindings: Vec<(String, String)>,
+    /// The `==` tests, in the order written.
+    tests: Vec<GuardTest>,
+}
+
+impl BlockGuard {
+    /// The type of the variable of a test: the type of the one `forall` line
+    /// that binds a variable of that name. `None` when no line or more than
+    /// one line binds it; such a test never makes a guard disjoint.
+    fn type_of(&self, test: &GuardTest) -> Option<&str> {
+        let mut types = self
+            .bindings
+            .iter()
+            .filter(|(variable, _)| *variable == test.variable)
+            .map(|(_, ty)| ty.as_str());
+        let ty = types.next()?;
+        types.next().is_none().then_some(ty)
+    }
+
+    /// Whether exactly one `forall` line of the block binds the type.
+    fn binds_once(&self, ty: &str) -> bool {
+        self.bindings
+            .iter()
+            .filter(|(_, other)| other == ty)
+            .count()
+            == 1
+    }
+
+    /// The tests as `(attribute, value)`, without their variables.
+    fn attribute_tests(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.tests
+            .iter()
+            .map(|test| (test.attribute.as_str(), test.value.as_str()))
+    }
+}
+
 /// One token of a `where` guard: a parenthesis outside quoted text, or a
 /// word without the parentheses around it.
 #[derive(Debug, PartialEq, Eq)]
@@ -1134,7 +1188,7 @@ const GUARD_DEPTH_LIMIT: usize = 32;
 fn guard_group_tests(
     tokens: &[GuardToken<'_>],
     grouped: bool,
-    tests: &mut Vec<(String, String)>,
+    tests: &mut Vec<GuardTest>,
 ) -> Option<()> {
     let mut depth = 0usize;
     let mut start = 0;
@@ -1189,8 +1243,12 @@ fn guard_group_tests(
             words.push((*raw, value));
         }
         if let [(path, _), ("==", _), (_, value)] = words[..] {
-            let attribute = path.split_once('.').map_or(path, |(_, tail)| tail);
-            tests.push((attribute.to_owned(), value.clone()));
+            let (variable, attribute) = path.split_once('.').unwrap_or(("", path));
+            tests.push(GuardTest {
+                variable: variable.to_owned(),
+                attribute: attribute.to_owned(),
+                value: value.clone(),
+            });
         }
     }
     Some(())
@@ -1214,27 +1272,28 @@ fn closing_index(tokens: &[GuardToken<'_>]) -> Option<usize> {
     None
 }
 
-/// The `forall` type and the `==` tests of the `where` guard of a block, read
+/// The `forall` lines and the `==` tests of the `where` guard of a block, read
 /// from the condition text the ReqSpec parser writes
-/// (`[modality=M && ]forall v : T && where v.a == x and v.b == y`).
+/// (`[modality=M && ]forall v : T && where v.a == x and v.b == y`; a block
+/// with several `forall` lines has one `forall` part for each).
 ///
 /// `None` when the condition has no `forall`, no `where`, or a `where` that
 /// contains `or` outside quotes, or when a quoted text is not closed: such a
 /// guard is never called disjoint from another. The same holds for the block
-/// of a bound subject, whose `where` limits nothing (ADR-0037). Each test is
-/// `(attribute, value)`, the attribute without the variable prefix and the
-/// value without its double quotes. A test with another operator is left out;
-/// only the `==` tests are compared.
+/// of a bound subject, whose `where` limits nothing (ADR-0037). Each test
+/// keeps the variable its path starts with, the rest of the path and the
+/// value without its double quotes ([`GuardTest`]). A test with another
+/// operator is left out; only the `==` tests are compared.
 ///
 /// Parentheses outside quoted text around a test, a value or a group of
 /// tests do not change the guard ([`guard_tokens`], [`guard_group_tests`]).
 /// A guard with any other parenthesis is `None`, also when the parenthesis
 /// stands after a bare ` && ` on the `where` line.
-fn guard_equalities(condition: Option<&str>) -> Option<(String, Vec<(String, String)>)> {
+fn guard_equalities(condition: Option<&str>) -> Option<BlockGuard> {
     if subject_binding(condition).is_some() {
         return None;
     }
-    let mut forall_type: Option<String> = None;
+    let mut bindings = Vec::new();
     let mut tests = Vec::new();
     let mut guarded = false;
     for part in condition_parts(condition?) {
@@ -1258,32 +1317,63 @@ fn guard_equalities(condition: Option<&str>) -> Option<(String, Vec<(String, Str
             // whatever its first word is.
             return None;
         } else if let Some(binding) = part.text.strip_prefix("forall ") {
-            let (_, ty) = binding.split_once(':')?;
-            forall_type = Some(ty.trim().to_owned());
+            let (variable, ty) = binding.split_once(':')?;
+            bindings.push((variable.trim().to_owned(), ty.trim().to_owned()));
         }
     }
-    if !guarded {
+    if !guarded || bindings.is_empty() {
         return None;
     }
-    Some((forall_type?, tests))
+    Some(BlockGuard { bindings, tests })
 }
 
-/// Issue #149: two guards cannot hold for the same entity when both blocks
-/// have the same `forall` type and each guard has an `==` test of the same
-/// attribute against a different value. Everything else overlaps: equal
-/// values, different attributes only, one side without a guard.
+/// Two guards cannot hold together when each has an `==` test of the same
+/// attribute of the same `forall` variable against a different value.
+/// Everything else overlaps: equal values, different attributes only, one
+/// side without a guard.
+///
+/// Two blocks with one `forall` line each: the variable is the same when
+/// both lines have the same type, whatever its name, and the attribute is
+/// the path after the first `.` (`b.role` and `btn.role` are one attribute).
+///
+/// A block with several `forall` lines
+/// (`claim_guard_tests_of_different_variables_are_not_disjoint`): a test is
+/// a test of the variable its path starts with. Two tests are of the same
+/// variable only when their variables have the same `forall` type and either
+/// the same name or that type is bound by exactly one `forall` line in each
+/// block, so `p.color == red` and `b.color == green` are tests of two
+/// things. A test of a name that no line, or more than one line, of its
+/// block binds makes nothing disjoint.
+///
+/// Identical guards are never disjoint, whatever their tests say.
 fn guards_are_disjoint(left: Option<&str>, right: Option<&str>) -> bool {
-    let (Some((left_type, left_tests)), Some((right_type, right_tests))) =
-        (guard_equalities(left), guard_equalities(right))
-    else {
+    let (Some(left), Some(right)) = (guard_equalities(left), guard_equalities(right)) else {
         return false;
     };
-    left_type == right_type
-        && left_tests.iter().any(|(attribute, value)| {
-            right_tests
-                .iter()
-                .any(|(other, other_value)| other == attribute && other_value != value)
+    if let ([(_, left_type)], [(_, right_type)]) = (&left.bindings[..], &right.bindings[..]) {
+        return left_type == right_type
+            && !left.attribute_tests().eq(right.attribute_tests())
+            && left.attribute_tests().any(|(attribute, value)| {
+                right
+                    .attribute_tests()
+                    .any(|(other, other_value)| other == attribute && other_value != value)
+            });
+    }
+    if left == right {
+        return false;
+    }
+    left.tests.iter().any(|test| {
+        let Some(ty) = left.type_of(test) else {
+            return false;
+        };
+        right.tests.iter().any(|other| {
+            other.attribute == test.attribute
+                && other.value != test.value
+                && right.type_of(other) == Some(ty)
+                && (other.variable == test.variable
+                    || (left.binds_once(ty) && right.binds_once(ty)))
         })
+    })
 }
 
 /// ADR-0026 section 3: two subjects overlap when they are equal or one side
@@ -2745,6 +2835,269 @@ mod tests {
         assert!(report.conflicts.is_empty());
     }
 
+    // ---- Guards of blocks with several `forall` lines ----------------------
+
+    /// The condition text of a block with the given `forall` lines
+    /// (`v : T`) and guard.
+    fn block(foralls: &[&str], guard: &str) -> String {
+        let mut parts: Vec<String> = foralls.iter().map(|f| format!("forall {f}")).collect();
+        parts.push(format!("where {guard}"));
+        parts.join(" && ")
+    }
+
+    /// Whether the two blocks are called disjoint; asserts that the answer
+    /// is the same with the blocks in the other order.
+    fn blocks_are_disjoint(left: &str, right: &str) -> bool {
+        let disjoint = guards_are_disjoint(Some(left), Some(right));
+        assert_eq!(
+            guards_are_disjoint(Some(right), Some(left)),
+            disjoint,
+            "{left} / {right}"
+        );
+        disjoint
+    }
+
+    /// The solver status of two claims that assert different values of
+    /// `b.size` in the two blocks.
+    fn blocks_status(left: &str, right: &str) -> SolverStatus {
+        let claim_of = |id: &str, condition: &str, value: &str| {
+            let mut a = assertion(
+                &format!("{id}_assertion"),
+                "b.size",
+                AssertionOperator::Equals,
+                text(value),
+            );
+            a.condition = Some(condition.to_owned());
+            claim(id, "cli@example.com", PriorityRank::P0, a)
+        };
+        let claims = [
+            claim_of("left_claim", left, "1"),
+            claim_of("right_claim", right, "2"),
+        ];
+        solve_claims(&claims, SolverRunId::new("run_guards").unwrap())
+            .result
+            .status
+    }
+
+    const PANEL_AND_BUTTON: [&str; 2] = ["p : m.Panel", "b : m.Button"];
+    const TWO_BUTTONS: [&str; 2] = ["p : m.Button", "b : m.Button"];
+
+    /// `claim_guard_tests_of_different_variables_are_not_disjoint`: a guard
+    /// is never disjoint from itself, also when two of its tests read the
+    /// same attribute name through two variables.
+    #[test]
+    fn claim_guard_tests_of_different_variables_are_not_disjoint_holds_for_identical_guards() {
+        for foralls in [PANEL_AND_BUTTON, TWO_BUTTONS] {
+            for guard in [
+                "p.color == red and b.color == green",
+                "b.color == green and p.color == red",
+                // Even a guard that no entity satisfies.
+                "b.color == red and b.color == green",
+                "(p.color == red) and b.color == \"green\"",
+            ] {
+                let text = block(&foralls, guard);
+                assert!(!blocks_are_disjoint(&text, &text), "{text}");
+                assert_eq!(blocks_status(&text, &text), SolverStatus::Unsat, "{text}");
+            }
+        }
+        // One `forall` line: the same rule, whatever the variable is called.
+        let (left, right) = (
+            block(&["b : m.Button"], "b.color == red and b.color == green"),
+            block(&["x : m.Button"], "x.color == red and x.color == green"),
+        );
+        assert!(!blocks_are_disjoint(&left, &left));
+        assert!(!blocks_are_disjoint(&left, &right));
+    }
+
+    /// `claim_guard_tests_of_different_variables_are_not_disjoint`: tests of
+    /// different `forall` variables never make two guards disjoint.
+    #[test]
+    fn claim_guard_tests_of_different_variables_are_not_disjoint_holds_for_two_variables() {
+        for (foralls, left, right) in [
+            (PANEL_AND_BUTTON, "p.color == red", "b.color == green"),
+            // Two variables of one type are still two things.
+            (TWO_BUTTONS, "p.color == red", "b.color == green"),
+            (
+                PANEL_AND_BUTTON,
+                "p.color == red and b.color == green",
+                "p.color == red and b.color == green and b.size >= 1",
+            ),
+            (
+                TWO_BUTTONS,
+                "p.color == red and b.color == green",
+                "b.color == green and p.color == red",
+            ),
+        ] {
+            let (left, right) = (block(&foralls, left), block(&foralls, right));
+            assert!(!blocks_are_disjoint(&left, &right), "{left} / {right}");
+            assert_eq!(
+                blocks_status(&left, &right),
+                SolverStatus::Unsat,
+                "{left} / {right}"
+            );
+        }
+        // The type decides, not the attribute name: `p` here is a panel and
+        // `p` there is a button.
+        assert!(!blocks_are_disjoint(
+            &block(&PANEL_AND_BUTTON, "p.color == red"),
+            &block(&TWO_BUTTONS, "p.color == green"),
+        ));
+        // A block with one line next to one with two: `b` of the left block
+        // could be either button of the right block.
+        assert!(!blocks_are_disjoint(
+            &block(&["b : m.Button"], "b.color == red"),
+            &block(&TWO_BUTTONS, "p.color == green"),
+        ));
+    }
+
+    /// `claim_guard_tests_of_different_variables_are_not_disjoint`: a test of
+    /// the same variable against two values still makes two guards disjoint.
+    #[test]
+    fn claim_guard_tests_of_different_variables_are_not_disjoint_holds_for_one_variable_with_two_values(
+    ) {
+        for (left_foralls, left, right_foralls, right) in [
+            (
+                &PANEL_AND_BUTTON[..],
+                "b.color == red",
+                &PANEL_AND_BUTTON[..],
+                "b.color == blue",
+            ),
+            // The out-of-scope case of the rule stays: one variable, two values.
+            (
+                &PANEL_AND_BUTTON[..],
+                "p.color == red",
+                &PANEL_AND_BUTTON[..],
+                "p.color == blue",
+            ),
+            (
+                &PANEL_AND_BUTTON[..],
+                "p.color == red and b.color == green",
+                &PANEL_AND_BUTTON[..],
+                "p.color == red and b.color == blue",
+            ),
+            // Same name and type, though the type is bound twice.
+            (
+                &TWO_BUTTONS[..],
+                "p.color == red",
+                &TWO_BUTTONS[..],
+                "p.color == blue",
+            ),
+            // Another name, but each block has one button only.
+            (
+                &PANEL_AND_BUTTON[..],
+                "b.color == red",
+                &["q : m.Panel", "btn : m.Button"][..],
+                "btn.color == blue",
+            ),
+            (
+                &["b : m.Button"][..],
+                "b.color == red",
+                &PANEL_AND_BUTTON[..],
+                "b.color == blue",
+            ),
+            // Parentheses and quotes are read as in any guard.
+            (
+                &PANEL_AND_BUTTON[..],
+                "(b.color == \"red\")",
+                &PANEL_AND_BUTTON[..],
+                "b.color == (blue)",
+            ),
+        ] {
+            let (left, right) = (block(left_foralls, left), block(right_foralls, right));
+            assert!(blocks_are_disjoint(&left, &right), "{left} / {right}");
+            assert_eq!(
+                blocks_status(&left, &right),
+                SolverStatus::Sat,
+                "{left} / {right}"
+            );
+        }
+    }
+
+    /// In a block with several `forall` lines a test that names no variable
+    /// of the block, or a name two lines bind, makes nothing disjoint.
+    #[test]
+    fn guard_test_of_no_one_forall_variable_is_never_disjoint() {
+        for (left_foralls, left, right) in [
+            // `x` is no variable of the block.
+            (&PANEL_AND_BUTTON[..], "x.color == red", "x.color == blue"),
+            // A path without a variable.
+            (&PANEL_AND_BUTTON[..], "color == red", "color == blue"),
+            // `bb` is not `b`.
+            (&PANEL_AND_BUTTON[..], "bb.color == red", "b.color == blue"),
+            // Two lines bind `b`.
+            (
+                &["b : m.Panel", "b : m.Button"][..],
+                "b.color == red",
+                "b.color == blue",
+            ),
+            (
+                &["b : m.Button", "b : m.Button"][..],
+                "b.color == red",
+                "b.color == blue",
+            ),
+        ] {
+            let (left, right) = (block(left_foralls, left), block(left_foralls, right));
+            assert!(!blocks_are_disjoint(&left, &right), "{left} / {right}");
+        }
+        // With one `forall` line each, the path after the first `.` is the
+        // attribute, as before.
+        assert!(blocks_are_disjoint(
+            &block(&["b : m.Button"], "x.color == red"),
+            &block(&["btn : m.Button"], "y.color == blue"),
+        ));
+        // `or`, an unpaired parenthesis and an open quote: no reading.
+        for guard in [
+            "b.color == red or p.color == red",
+            "(b.color == red",
+            "b.color == \"red",
+        ] {
+            assert!(!blocks_are_disjoint(
+                &block(&PANEL_AND_BUTTON, guard),
+                &block(&PANEL_AND_BUTTON, "b.color == blue"),
+            ));
+        }
+    }
+
+    /// The reader keeps every `forall` line and the variable of every test.
+    #[test]
+    fn guard_equalities_keeps_every_forall_line_and_the_variable_of_a_test() {
+        let guard = guard_equalities(Some(&block(
+            &PANEL_AND_BUTTON,
+            "p.color == red and b.color == green and b.size >= 2 and kind == x",
+        )))
+        .unwrap();
+        assert_eq!(
+            guard.bindings,
+            vec![
+                ("p".to_owned(), "m.Panel".to_owned()),
+                ("b".to_owned(), "m.Button".to_owned())
+            ]
+        );
+        let tests: Vec<(&str, &str, &str)> = guard
+            .tests
+            .iter()
+            .map(|test| {
+                (
+                    test.variable.as_str(),
+                    test.attribute.as_str(),
+                    test.value.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            tests,
+            vec![
+                ("p", "color", "red"),
+                ("b", "color", "green"),
+                ("", "kind", "x")
+            ]
+        );
+        assert_eq!(guard.type_of(&guard.tests[0]), Some("m.Panel"));
+        assert_eq!(guard.type_of(&guard.tests[2]), None);
+        assert!(guard.binds_once("m.Button"));
+        assert!(!guard.binds_once("m.Link"));
+    }
+
     // ---- Conflict identity by full attribute id (issue #78, ADR-0026) ------
 
     /// One claim with one assertion. `scope` is the `forall` line of the
@@ -3238,10 +3591,14 @@ mod tests {
             guard_equalities(Some(
                 "modality=MustNot && forall b : design_ui.Button && where b.role == primary and b.size >= 2"
             )),
-            Some((
-                "design_ui.Button".to_owned(),
-                vec![("role".to_owned(), "primary".to_owned())]
-            ))
+            Some(BlockGuard {
+                bindings: vec![("b".to_owned(), "design_ui.Button".to_owned())],
+                tests: vec![GuardTest {
+                    variable: "b".to_owned(),
+                    attribute: "role".to_owned(),
+                    value: "primary".to_owned(),
+                }],
+            })
         );
         assert_eq!(guard_equalities(Some("forall b : design_ui.Button")), None);
         assert_eq!(guard_equalities(Some("where b.role == primary")), None);
@@ -3730,8 +4087,12 @@ mod tests {
 
     /// The `==` tests of the guard line `where <guard>` under one `forall`.
     fn guard_tests(guard: &str) -> Option<Vec<(String, String)>> {
-        guard_equalities(Some(&format!("forall x : m.Item && where {guard}")))
-            .map(|(_, tests)| tests)
+        guard_equalities(Some(&format!("forall x : m.Item && where {guard}"))).map(|guard| {
+            guard
+                .attribute_tests()
+                .map(|(attribute, value)| (attribute.to_owned(), value.to_owned()))
+                .collect()
+        })
     }
 
     fn tests_of(tests: &[(&str, &str)]) -> Option<Vec<(String, String)>> {

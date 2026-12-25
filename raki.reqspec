@@ -6391,7 +6391,7 @@ policy core_contrib_force_and_objective_builders
   must o.core_objective_with_parent == sets_the_parent_last_call_wins
 }
 
-source b1_solver_l332_368 = markdown("docs/solver.md") lines 387..421 hash "2cc5160987d1ae79"
+source b1_solver_l332_368 = markdown("docs/solver.md") lines 405..439 hash "2cc5160987d1ae79"
 
 policy core_resolve_conflict_bases_and_escalation
   owner cli_crew
@@ -6668,7 +6668,7 @@ policy spec_store_lock_acquire_and_release
   must k.spec_lock_release == removes_the_file_only_when_it_holds_what_this_guard_wrote
 }
 
-source s2_solver_l369_376 = markdown("docs/solver.md") lines 422..430 hash "12ff06a1bd7c1ed7"
+source s2_solver_l369_376 = markdown("docs/solver.md") lines 440..448 hash "12ff06a1bd7c1ed7"
 
 policy solver_result_status_and_constructors
   owner cli_crew
@@ -6709,7 +6709,7 @@ policy solver_solve_claims_and_backend
   must s.solver_backend_solve == decodes_formulas_only_sat_else_unknown
 }
 
-source s2_solver_l193_219 = markdown("docs/solver.md") lines 218..251 hash "1b9e728c2b6a7dbf"
+source s2_solver_l193_219 = markdown("docs/solver.md") lines 236..269 hash "1b9e728c2b6a7dbf"
 
 policy solver_attribute_id_identity_alias_and_reach
   owner cli_crew
@@ -6994,7 +6994,7 @@ policy unterminated_guard_quote_refused
   must l.guard_line_parse_outcome == line_numbered_error
 }
 
-source parenthesised_guard_reference = markdown("docs/solver.md") lines 206..213 hash "446daab949933cbd"
+source parenthesised_guard_reference = markdown("docs/solver.md") lines 223..230 hash "446daab949933cbd"
 
 policy parenthesised_guard_is_the_same_guard
   owner cli_crew
@@ -7005,6 +7005,20 @@ policy parenthesised_guard_is_the_same_guard
   must g.parenthesised_guard_read_as == guard_without_its_parentheses
   must g.parenthesis_inside_quoted_guard_value == part_of_the_value
   must_not g.guard_with_unpaired_parenthesis_called == disjoint
+}
+
+source guard_variables_reference = markdown("docs/solver.md") lines 192..206 hash "e763586481d04c3e"
+
+policy guard_tests_of_different_variables_are_not_disjoint
+  owner cli_crew
+  priority P1
+  source guard_variables_reference
+{
+  forall g : raki.GuardPairOfBlocksWithSeveralForallLines
+  must_not g.identical_guards_called == disjoint
+  must_not g.guards_with_tests_of_different_forall_variables_called == disjoint
+  must g.tests_of_the_same_forall_variable_against_two_values_called == disjoint
+  must g.guard_test_is_a_test_of == forall_variable_its_path_starts_with
 }
 
 source rule_warnings_reference = markdown("docs/reqspec.md") lines 165..184 hash "209d02da490a9ea9"
