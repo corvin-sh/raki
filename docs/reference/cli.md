@@ -2282,7 +2282,9 @@ runs the candidate checker of the read-only form in process, and stores
 what it found (`ok`, exit 0; `conflicts` or `priority_above_cap`, exit 1).
 A candidate or spec that does not parse, a file that cannot be read, or a usage
 error stores nothing and returns no proposal id; exit codes match the
-read-only form. The claims above the priority cap are stored with the
+read-only form. A candidate may repeat the `term` line of a term of the spec
+to add `attr` lines to it
+([Adding attributes to a term](#adding-attributes-to-a-term-propose-approve-and-apply)). The claims above the priority cap are stored with the
 proposal; the verdict of the record stays `ok` or `conflicts`.
 The name warnings of the candidate are in `diagnostics` of the response and
 do not change the verdict. `--strict-names` together with `--record` is a
@@ -2348,7 +2350,11 @@ store.
 refused, with nothing written, for an unknown, approved or applied
 proposal, when the spec no longer has the version recorded at `propose`,
 while an introduced conflict is open, and while a claim that the proposal
-retires is not confirmed with `--retire`.
+retires is not confirmed with `--retire`. It is also refused when the stored
+candidate does not have the digest of the proposal record, and when the
+candidate declares or extends a `term` and `--by` is not the owner of that
+term; see
+[Adding attributes to a term](#adding-attributes-to-a-term-propose-approve-and-apply).
 
 An introduced conflict whose outcome at `propose` was `resolved` is
 resolved. One whose outcome was `escalate` is open: `approve` names the
@@ -2391,7 +2397,10 @@ target holds the new bytes; a dangling symlink or a symlink pointing outside
 the directory of the recorded spec path is refused with exit 2 (`io_error`)
 before reading or writing the target. The result is, byte for byte, the text
 the checker evaluated: the spec (with the claims of `--supersede` retired)
-followed by the candidate. Every refusal
+followed by the candidate. The `attr` lines that a candidate adds to a term
+of the spec are written into the block of that term instead
+([Adding attributes to a term](#adding-attributes-to-a-term-propose-approve-and-apply)).
+Every refusal
 leaves the spec and the proposal files as they were. A spec that changed
 since `propose` does not consume the proposal, but the proposal can only be
 applied to the text it was checked against.
@@ -3649,6 +3658,10 @@ counts.
   mode the line is in `diagnostics`. This guards against a typo. It proves
   nothing about who ran the command, and no check of raki counts a record
   whose `approved-by` is an email address as approved.
+- The proposal declares or extends a `term`: only the owner of that term
+  approves it, and any other `--by` is refused with exit 2 and nothing
+  written
+  ([Adding attributes to a term](#adding-attributes-to-a-term-propose-approve-and-apply)).
 
 **`verified:`.** A record that was just written is in no commit, so no
 signature vouches for it. A successful `approve` says so: between the
@@ -4094,9 +4107,124 @@ The messages are listed in
 A repeated `term` or `enum` name is the `duplicate <kind> "<id>"` diagnostic
 of the other declared ids; under `--overlay-spec` and for a `propose`
 candidate a name that two of the texts declare is an `overlay-collision`.
+The exception is a `term` line that the later text repeats unchanged to add
+`attr` lines; see the next section.
 
 The solver commands, the name check of `propose` and the MCP
 tools do not read the declarations.
+
+## Adding attributes to a term: `propose`, `approve` and `apply`
+
+[ADR-0036](../adr/0036-term-extension-and-term-owner-approval.md). A claims
+file may repeat the `term` line of a term that the spec declares, with the
+same name, owner alias and definition text, followed by one or more `attr`
+lines ([ReqSpec: Adding attributes to a term](../reqspec.md#adding-attributes-to-a-term)).
+The attributes are added to the term.
+
+```sh
+cat > more.txt <<'EOF'
+term ResetLink owner sam "A link sent by email that lets a user set a new password."
+  attr valid_hours : Integer
+EOF
+raki propose flow.reqspec --claims more.txt --record   # prints proposal=prop-<id>
+raki approve --proposal prop-<id> --by sam             # the owner of the term
+raki apply --proposal prop-<id> --token-stdin
+```
+
+**`propose`.** Without `--record` the claims file is reported `ok` and
+nothing is written. With `--record` the proposal is stored. A claims file
+that cannot be an extension is a parse error of the claims file: exit 1,
+status `parse_error`, and with `--record` the line
+`raki propose: no proposal was stored`. Under
+`invalid ReqSpec claims file: CLAIMS` the line says which, with the line `M`
+in the claims file and the line `N` in the spec file `SPEC`:
+
+```text
+line M: duplicate term "<Name>" (first at line N of SPEC, repeated at line M of CLAIMS): the owner differs
+line M: duplicate term "<Name>" (first at line N of SPEC, repeated at line M of CLAIMS): the definition differs
+line M: duplicate term "<Name>" (first at line N of SPEC, repeated at line M of CLAIMS): the owner and the definition differ
+line M: duplicate term "<Name>" (first at line N of SPEC, repeated at line M of CLAIMS): the header is repeated without an `attr` line
+line M: duplicate attribute "<attr>" of term "<Name>" (first at line N of SPEC)
+line M: duplicate attribute "<attr>" of term "<Name>" (first at line N)
+line M: duplicate term "<Name>" (first at line N)
+line M: `attr` line outside a term
+```
+
+The first three are a collision: the claims file names another owner or
+another definition than the spec. The sixth and the seventh are a repeat
+inside the claims file, with `N` a line of that file. The last is a claims
+file that starts with an `attr` line: it is never read as part of the last
+`term` block of the spec. An `attr` line with an unknown type has the message
+of every `attr` line.
+
+A claims file whose `term` lines, for new terms and for extensions, name more
+than one owner is refused the same way, because one proposal has one
+approver:
+
+```text
+line M: the claims file declares or extends terms of more than one owner (term "<A>" of `<alias>`, term "<B>" of `<alias>`): a proposal has one approver, propose them apart
+```
+
+**`approve`.** A proposal whose claims file has a `term` line, for a new term
+or for an extension, is approved by the owner of that term only: `--by` is
+the alias that the `term` line names, or the declared email of that person.
+The people are those of the spec and those that the claims file itself
+declares. Any other `--by`, the alias or email of another declared person or
+a value that names nobody, is refused with exit 2 and status `not_permitted`;
+no token is printed and no file of the store changes:
+
+```text
+raki approve: proposal prop-<id> declares or extends term "<Name>" of owner `<alias>`: only that person approves it, and --by `<WHO>` does not name that person; nothing was written
+raki approve: next: approve
+```
+
+A proposal whose claims file has no `term` line is approved as before; for it
+an undeclared `--by` stays a warning
+([Approver identity](#approver-identity---by-the-alias-and-verified)).
+`--by` does not prove who runs the command; the rule stops a call that names
+another person than the owner.
+
+`approve` first compares the stored claims file with the digest
+`fragment-sha256` of the proposal record, for every proposal. A file that
+differs or cannot be read is exit 2 with status `malformed_input`, and
+nothing is written:
+
+```text
+raki approve: <store>/proposals/prop-<id>.fragment does not have the digest the proposal recorded; nothing was written
+```
+
+**`apply`.** The new `attr` lines, with the comment and blank lines between
+them, are written after the last line of the `term` block of the spec. The
+repeated `term` line is not written, so the spec holds one block of the term.
+Every other line of the claims file is appended to the spec, as before. That
+text is the candidate whose digest `propose` recorded. A new term is written
+as before: its block is appended with the rest of the claims file.
+`raki check --format json` then lists the attribute under the term in
+`summary.term_declarations`.
+
+**With an overlay spec.** A claims file routed to the overlay spec
+(`--into overlay`) may extend a term that the public file declares. The owner
+of the term approves. `apply` writes the overlay file only: it gets the
+repeated `term` line and the `attr` lines, or, when it holds a block of that
+term already, the `attr` lines in that block. The public file keeps its
+bytes, and `raki check SPEC --overlay-spec FILE` lists the attributes under
+the one term. An overlay file may hold such a block when it is written by
+hand, too. The diagnostics name the line in each file:
+
+```text
+overlay-collision: term "<Name>" (public line N, overlay line M): the definition differs
+overlay-collision: term "<Name>" (public line N, claims line M): the owner differs
+duplicate term "<Name>" (first at line N of the overlay spec): the owner differs
+duplicate attribute "<attr>" of term "<Name>" (first at line N of the public spec)
+duplicate attribute "<attr>" of term "<Name>" (first at line N of the overlay spec)
+```
+
+Every other id that two of the texts declare stays an `overlay-collision`. A
+claims file for the public spec cannot extend a term that only the overlay
+file declares: `duplicate term "<Name>" (first at line N of the overlay spec)`.
+
+Not part of this: a value added to an `enum`, a changed or removed attribute,
+a renamed term, and a term moved to another owner.
 
 ## Worked example
 
