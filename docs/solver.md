@@ -220,6 +220,14 @@ so a quoted value equals its bare spelling, `"a b"` and `"a c"` are disjoint,
 and `where c.n == "p and c.k == q"` has no test of `c.k`. There are no escapes
 (see [reqspec.md](reqspec.md#quoted-values-in-a-where-guard)).
 
+Only the value of a test may be quoted. A `"` in the middle of a value word is
+dropped like the quotes around it: the value is the word without its `"`
+characters, so `v"1"` equals `v1` and `"a b"c` is `a bc`. A test with a `"`
+anywhere in its path (`"c.mode" == a`, `c."mode" == a`, `"p c.mode" == a`) or
+with a quoted `==` (`c.mode "==" a`, `c.mode ="=" a`) is no `==` test: it adds
+no test to the guard and never makes it disjoint from another. The other tests
+of the guard are read as before.
+
 Parentheses around a test, a value or a group of tests do not change the
 guard: `where (c.mode == a)`, `where c.mode == (a)` and
 `where (c.mode == a) and (c.kind == x)` are the guards without them. A
