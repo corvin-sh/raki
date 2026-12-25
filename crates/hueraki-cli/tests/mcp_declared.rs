@@ -921,12 +921,20 @@ fn the_proposal_tools_have_no_argument_for_the_priority_cap() {
             "fragment",
             "store",
             "idempotency_key",
-            "strict_names"
+            "strict_names",
+            "supersede"
         ]
     );
     assert_eq!(
         properties("approve"),
-        ["proposal", "by", "resolve", "store", "idempotency_key"]
+        [
+            "proposal",
+            "by",
+            "resolve",
+            "retire",
+            "store",
+            "idempotency_key"
+        ]
     );
     for name in ["propose", "approve", "apply"] {
         for argument in properties(name) {

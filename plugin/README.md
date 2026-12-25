@@ -139,12 +139,11 @@ returns `unknown` (exit 1) with 0 conflicts and `solver_status` `unknown`.
 repository: it proposes a clean and a conflicting fragment on stdin, checks
 that `propose` left the copy unchanged, runs the full write step (both
 lines) on a copy that ends with a newline and on one that does not, and runs
-`check` and `conflicts` on the result. It applies the documented edit of an
-existing claim for the blue-versus-red conflict (`status superseded` in the
-header of the red claim, then `status waived` in that of the brand policy)
-and checks from `check`, `propose` and `conflicts` that the red claim no
-longer stands against the blue one, that `summary.inactive_claims` names the
-claims left out, and that `propose` then reports `ok`. It also proposes and appends a fragment that holds a line `EOF`
+`check` and `conflicts` on the result. For the blue-versus-red conflict it
+retires the red claim and the brand policy with `propose --supersede`, checks
+that `approve` is refused until both are named with `--retire`, runs `apply`,
+and checks that only two `status superseded` lines and the new claim were
+written. It also proposes and appends a fragment that holds a line `EOF`
 followed by a shell command, and checks that the line arrives unchanged and
 the command never runs. `spec-plan.sh` reads the example in
 place: it runs `check`, `conflicts` and `rank`, derives the plan from

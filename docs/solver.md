@@ -2,7 +2,7 @@
 id: solver
 title: "Solver Contract"
 status: stable
-updated: 2026-12-05
+updated: 2026-12-25
 tags: [concept, solver, constraints, finite-domain]
 ---
 
@@ -60,9 +60,12 @@ With `--format json`, the `summary` of `conflicts`, `resolve`,
 the ids left out, in document order) **only when at least one claim is
 inactive**; the key is absent otherwise. In text mode the same ids are named in one stderr line.
 
-To close a conflict the owners decided, set `status superseded` or
-`status waived` in the header of the losing claim. The claim stays in the
-spec and is no longer solved.
+To close a conflict the owners decided, retire the losing claim with
+`raki propose --supersede` and `raki approve --retire`; `raki apply` sets
+`status superseded` in its header
+([Retiring a claim](reference/cli.md#retiring-a-claim-propose---supersede)).
+To waive a claim, set `status waived` in its header by hand. The claim stays
+in the spec and is no longer solved.
 
 ## Built-In Logic
 
@@ -172,6 +175,10 @@ A `where` line under a `forall` is the guard of the block: its assertions
 hold only for the entities the guard selects. Two assertions whose guards
 cannot hold for the same entity do not overlap, so they are never compared
 and never conflict.
+
+A `where` line in a block without a `forall` line guards nothing. The parser
+warns about it (see
+[rule warnings](reqspec.md#rule-warnings-a-line-that-does-not-say-what-it-seems-to-say)).
 
 The rule is narrow. Two guards are disjoint only when both blocks have the
 same `forall` type and each guard has an `==` test of the same attribute

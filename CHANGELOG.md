@@ -4,6 +4,25 @@ All notable changes to this project are recorded here.
 
 ## Unreleased
 
+- `raki propose --supersede CLAIM-ID` (repeatable) retires claims of the spec
+  in the same proposal that adds the new ones. The candidate is judged against
+  the spec as it would be after the change; when that gives another winner to a
+  conflict between two claims that stay, `propose` says so. `approve` is
+  refused until the call names each retired claim with the new flag
+  `--retire CLAIM-ID`, and the approval record keeps them. `apply` refuses an
+  approval that confirms other claims than the proposal retires; it sets the
+  status `superseded` in the head of each and changes nothing else in it. A
+  retired claim above the priority cap needs `approve --allow-priority`. The
+  MCP tools have the arguments `supersede` (`propose`) and `retire`
+  (`approve`). See ADR-0035.
+- Two lines that ReqSpec accepts but that do not say what they seem to say now
+  give a warning with the claim, the line and what to write instead: a `where`
+  in a block without `forall`, and `must not` in two words (also `may not`,
+  `should not` and `post not`). `raki check` prints it for the spec and
+  `raki propose` for the claims file; the exit code and the solver result do
+  not change. `raki check` now also prints the other parse advisories of the
+  spec on stderr, with `--format text` and with `--format json`, as the other
+  commands do.
 - The name check of `raki propose` reads the `term`, `attr` and `enum`
   declarations of the spec, of the `--overlay-spec` file and of the candidate
   itself. A `forall` type that names a declared term or enum, and an attribute

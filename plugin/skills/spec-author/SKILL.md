@@ -14,9 +14,19 @@ what `propose` reports to the person in plain words; their decision goes to
 `approve` (with `resolve` entries naming the claim they chose, and `by` their
 address), and `apply` writes the spec. Follow the `next` array of each result
 for what may come after it; raki refuses what is not allowed and says why.
-When the person decides that an existing claim gives way, draft its
-`status superseded` or `status waived` line as part of the proposal and name
-that claim and its owner. Use `check` and `conflicts` to show the result.
+When the person decides that an existing claim gives way, put its id in the
+`supersede` argument of `propose`, with the fragment that holds the claims
+that take its place (an empty fragment when none does). Before you call
+`approve`, tell the person which claims the proposal retires and who owns
+each one (`superseded_claims` in the `propose` result), and any
+`changed_outcomes`. Pass in `retire` only the ids the person agreed to;
+`approve` is refused while one is missing. When a retired claim is listed in
+`priority_above_cap`, the `approve` tool cannot lift the cap: the person runs
+`raki approve` with `--retire` and `--allow-priority` on the command line.
+`supersede` sets the status
+`superseded` and no other: when the person wants to waive a claim, say that
+this is an edit of the spec that they make themselves. Use `check` and
+`conflicts` to show the result.
 Never edit a `.reqspec` file or `.hueraki/` directly: the plugin's hook
 refuses it. Without the MCP server, run `raki propose --record`,
 `raki approve` and `raki apply` with `--format json`.

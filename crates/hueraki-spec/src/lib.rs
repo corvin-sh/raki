@@ -1750,6 +1750,9 @@ impl<'a> Parser<'a> {
 
         // The file line of each assertion of `draft.assertions`.
         let mut assertion_lines: Vec<usize> = Vec::new();
+        let mut where_lines: Vec<usize> = Vec::new();
+        // Lines that parse but do not say what they seem to say.
+        let mut rule_warnings: Vec<(usize, String)> = Vec::new();
         while let Some((line_no, line)) = self.advance() {
             if line == "}" {
                 break;
@@ -1769,12 +1772,18 @@ impl<'a> Parser<'a> {
                     );
                     continue;
                 }
+                if line.starts_with("where ") {
+                    where_lines.push(line_no);
+                }
                 draft.conditions.push(line.to_owned());
                 continue;
             }
             if let Some(assertion) = parse_assertion_line(line_no, line, draft.default_profile) {
                 match assertion {
                     Ok(assertion) => {
+                        if let Some(warning) = not_in_name_warning(line, &assertion.property) {
+                            rule_warnings.push((line_no, warning));
+                        }
                         assertion_lines.push(line_no);
                         draft.assertions.push(assertion);
                     }
@@ -1790,9 +1799,23 @@ impl<'a> Parser<'a> {
         let line_end = self.lines[self.idx - 1].0;
 
         self.note_enum_uses(&draft, &assertion_lines);
+        if draft.forall_binding().is_none() {
+            let warning = where_without_forall_warning(draft.subject_text.is_some());
+            rule_warnings.extend(where_lines.iter().map(|line| (*line, warning.clone())));
+        }
+        rule_warnings.sort_by_key(|(line, _)| *line);
 
         match self.finish_claim(header_line, draft) {
             Ok(claim) => {
+                // A claim that is not solved can mislead nobody.
+                if matches!(claim.status, ClaimStatus::Accepted | ClaimStatus::Proposed) {
+                    for (line, warning) in rule_warnings {
+                        self.warnings.push(SpecDiagnostic::new(
+                            line,
+                            format!("{RULE_WARNING_PREFIX}claim={} {warning}", claim.id),
+                        ));
+                    }
+                }
                 self.claims.push(claim);
                 self.claim_spans.push(ClaimSpan {
                     line_start: header_line,
@@ -1808,12 +1831,7 @@ impl<'a> Parser<'a> {
     /// is the first one of the block, as the solver reads it (ADR-0026
     /// section 1). Nothing of the claim is changed.
     fn note_enum_uses(&mut self, draft: &ClaimDraft, assertion_lines: &[usize]) {
-        let binding = draft.conditions.iter().find_map(|condition| {
-            let (variable, ty) = condition.strip_prefix("forall ")?.split_once(':')?;
-            let (variable, ty) = (variable.trim(), ty.trim());
-            (!variable.is_empty() && !ty.is_empty()).then_some((variable, ty))
-        });
-        let Some((variable, forall_type)) = binding else {
+        let Some((variable, forall_type)) = draft.forall_binding() else {
             return;
         };
         for (assertion, &line) in draft.assertions.iter().zip(assertion_lines) {
@@ -1958,6 +1976,16 @@ struct ClaimDraft {
 }
 
 impl ClaimDraft {
+    /// The variable and the type of the first `forall v : T` line of the
+    /// block, as the solver reads it (ADR-0026 section 1).
+    fn forall_binding(&self) -> Option<(&str, &str)> {
+        self.conditions.iter().find_map(|condition| {
+            let (variable, ty) = condition.strip_prefix("forall ")?.split_once(':')?;
+            let (variable, ty) = (variable.trim(), ty.trim());
+            (!variable.is_empty() && !ty.is_empty()).then_some((variable, ty))
+        })
+    }
+
     fn from_header(header: &str) -> Option<Self> {
         let tokens: Vec<_> = header.split_whitespace().collect();
         // Optional leading `soft ` modifier (DEFER-TELEO-10): when present the
@@ -2001,6 +2029,53 @@ impl ClaimDraft {
             assertions: Vec::new(),
         })
     }
+}
+
+/// How the message of a rule warning starts: a line of a claim body that
+/// parses but does not say what it seems to say. A rule warning is one of
+/// [`ReqSpecDocument::diagnostics`]; it changes nothing of the claim.
+const RULE_WARNING_PREFIX: &str = "rule warning: ";
+
+/// The rule warning of a `where` line in a block without a usable `forall`
+/// line, without its prefix and claim.
+fn where_without_forall_warning(has_subject: bool) -> String {
+    let forall = if has_subject {
+        "write `forall x : <Term>` in place of the `subject` line"
+    } else {
+        "add a line `forall x : <Term>`"
+    };
+    format!(
+        "kind=where_without_forall: this `where` does not limit the rule, because the block \
+         has no `forall` line; {forall} and test `x.<attribute>` in the `where`"
+    )
+}
+
+/// The rule warning of an assertion line such as `must not a.b == c`, without
+/// its prefix and claim. The parser takes `not a.b` for the name of the
+/// attribute (`property`), so the line forbids nothing. `None` for every
+/// other line, `pre` and `always` lines included.
+fn not_in_name_warning(line: &str, property: &str) -> Option<String> {
+    let (keyword, rest) = line.split_once(' ')?;
+    let (not, _) = property.split_once(char::is_whitespace)?;
+    if !not.eq_ignore_ascii_case("not") {
+        return None;
+    }
+    // The rest of the line after `not`, as written.
+    let predicate = rest.trim_start().get(not.len()..)?.trim_start();
+    let instead = format!("`must_not {predicate}`");
+    let advice = match keyword {
+        "should" => format!(
+            "there is no `should_not`: write {instead}, or keep `should` and turn the test \
+             around (`!=` for `==`)"
+        ),
+        "must" | "may" | "post" => format!("write {instead}"),
+        "must_not" => format!("write `not` once: {instead}"),
+        _ => return None,
+    };
+    Some(format!(
+        "kind=not_in_name: `{keyword} {not}` is read as `{keyword}` on an attribute named \
+         `{property}`, so this line forbids nothing; {advice}"
+    ))
 }
 
 /// The fields a claim header may carry between its `requirement <name>`
@@ -14522,5 +14597,122 @@ policy cta_is_red
                 Some(format!("{forall} && {guard}"))
             );
         }
+    }
+
+    /// `claim_rule_line_traps_are_warned`: the two body lines that parse but
+    /// do not say what they seem to say are named, and nothing of the claim
+    /// changes.
+    #[test]
+    fn claim_rule_line_traps_are_warned_holds_for_every_form() {
+        // The body starts at line 13.
+        let spec = |status: &str, body: &str| {
+            format!(
+                "module m\nperson al {{\n  email = \"al@example.com\"\n}}\npriority P1 = 1\n\
+                 source note = markdown(\"n.md\") lines 1..2\nrequirement r\n  owner al\n  \
+                 priority P1\n  source note\n  status {status}\n{{\n{body}\n}}\n"
+            )
+        };
+        let warnings = |status: &str, body: &str| -> Vec<(usize, String)> {
+            parse_reqspec(&spec(status, body))
+                .expect("the spec parses")
+                .diagnostics
+                .into_iter()
+                .map(|diagnostic| (diagnostic.line, diagnostic.message))
+                .collect()
+        };
+        for (body, line, parts) in [
+            (
+                "subject s.t\nwhere x.k == a\nmust x.y == 1",
+                14,
+                [
+                    "kind=where_without_forall",
+                    "in place of the `subject` line",
+                ],
+            ),
+            (
+                "where x.k == a\nmust x.y == 1",
+                13,
+                ["kind=where_without_forall", "add a line `forall"],
+            ),
+            (
+                "forall x\nwhere x.k == a\nmust x.y == 1",
+                14,
+                ["kind=where_without_forall", "add a line `forall"],
+            ),
+            (
+                "subject s.t\nmust not x.y == true",
+                14,
+                ["kind=not_in_name", "write `must_not x.y == true`"],
+            ),
+            (
+                "subject s.t\nmust  not  x.y contains \"not x.y\"",
+                14,
+                [
+                    "named `not  x.y`",
+                    "write `must_not x.y contains \"not x.y\"`",
+                ],
+            ),
+            (
+                "subject s.t\nmust not t == 1",
+                14,
+                ["named `not t`", "write `must_not t == 1`"],
+            ),
+            (
+                "subject s.t\nmust not st != 1",
+                14,
+                ["named `not st`", "write `must_not st != 1`"],
+            ),
+            (
+                "subject s.t\nmust NOT x.y == 1",
+                14,
+                ["`must NOT`", "write `must_not x.y == 1`"],
+            ),
+            (
+                "subject s.t\nmay not x.y == 1",
+                14,
+                ["kind=not_in_name", "write `must_not x.y == 1`"],
+            ),
+            (
+                "subject s.t\npost not x.y == 1",
+                14,
+                ["kind=not_in_name", "write `must_not x.y == 1`"],
+            ),
+            (
+                "subject s.t\nshould not x.y == 1",
+                14,
+                ["there is no `should_not`", "`must_not x.y == 1`"],
+            ),
+            (
+                "subject s.t\nmust_not not x.y == 1",
+                14,
+                ["write `not` once", "`must_not x.y == 1`"],
+            ),
+        ] {
+            for status in ["accepted", "proposed"] {
+                let found = warnings(status, body);
+                assert_eq!(found.len(), 1, "{body}: {found:?}");
+                assert_eq!(found[0].0, line, "{body}");
+                assert!(
+                    found[0].1.starts_with("rule warning: claim=claim_r kind="),
+                    "{found:?}"
+                );
+                for part in parts {
+                    assert!(found[0].1.contains(part), "{body}: {found:?}");
+                }
+            }
+            // Not solved, so not warned about.
+            assert_eq!(warnings("superseded", body), [], "{body}");
+        }
+        for body in [
+            "forall x : m.Item\nwhere x.k == a\nmust_not x.y == 1",
+            "subject s.t\nmust not == 1\nmust x.not == 1\nmust nothing.y == 1",
+            "subject s.t\npre not x.y == 1\nalways not x.y",
+        ] {
+            assert_eq!(warnings("accepted", body), [], "{body}");
+        }
+        // The rule is kept as it was read.
+        let document = parse_reqspec(&spec("accepted", "subject s.t\nmust not x.y == 1"))
+            .expect("the spec parses");
+        assert_eq!(document.claims[0].assertions[0].property, "not x.y");
     }
 }
