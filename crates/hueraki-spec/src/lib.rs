@@ -15607,4 +15607,33 @@ term Button owner omar \"A button of the interface.\"
             "{warnings:?}"
         );
     }
+
+    /// An `always` line has no property, so the type of a bound subject does
+    /// not give it the profile of the claim: it keeps the temporal profile it
+    /// has under any subject. A property line of the same block has the
+    /// profile of the claim.
+    #[test]
+    fn an_always_line_under_a_bound_subject_keeps_the_temporal_profile() {
+        let body = |subject: &str| {
+            format!(
+                "{GLOSSARY_HEAD}policy banner\n  owner omar\n  priority P1\n  source note\n{{\n  \
+                 {subject}\n  must color == red\n  always shown implies visible\n}}\n"
+            )
+        };
+        let profiles = |subject: &str| -> Vec<(AssertionOperator, Profile)> {
+            let doc = parse_reqspec(&body(subject)).unwrap();
+            doc.claims[0]
+                .assertions
+                .iter()
+                .map(|a| (a.operator, a.profile))
+                .collect()
+        };
+        let expected = [
+            (AssertionOperator::Equals, Profile::TextIntent),
+            (AssertionOperator::Always, Profile::TemporalWorkflow),
+        ];
+        assert_eq!(profiles("subject ui.banner : Button"), expected);
+        // The unbound block of the same lines has the same profiles.
+        assert_eq!(profiles("subject ui.banner"), expected);
+    }
 }

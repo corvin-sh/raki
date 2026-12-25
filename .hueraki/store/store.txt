@@ -40687,19 +40687,6 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-577
 file: crates/hueraki-solver/src/lib.rs
-line-start: 756
-line-end: 764
-symbol: AttributeId
-anchor: symbol
-evidence: current behaviour
-attributed-by: solve-crew@hueraki.dev
-date: 2026-12-14
-evidence-digest: 301d51ccba591c0b
-span-kind: impl
-
-type: lineage
-invariant-id: REQ-INV-577
-file: crates/hueraki-solver/src/lib.rs
 line-start: 780
 line-end: 782
 symbol: AttributeId::as_str
@@ -40773,6 +40760,20 @@ evidence: constructor of the full id that of() returns
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-25
 evidence-digest: 17b15c9c0fc12c12
+claim: claim_solver_attribute_id_identity_alias_and_reach
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-577
+file: crates/hueraki-solver/src/lib.rs
+line-start: 907
+line-end: 915
+symbol: AttributeId
+anchor: symbol
+evidence: current behaviour
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 3b47613c9435d96c
 claim: claim_solver_attribute_id_identity_alias_and_reach
 span-kind: impl
 
@@ -45027,19 +45028,6 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-BOUND-SUBJECT
 file: crates/hueraki-cli/tests/bound_subject.rs
-line-start: 712
-line-end: 743
-symbol: a_bound_subject_meets_the_unbound_block_of_its_name_in_every_kind
-anchor: symbol
-attributed-by: solve-crew@hueraki.dev
-date: 2026-12-25
-evidence-digest: f60b026c42550111
-claim: claim_bound_subject_is_checked_and_compared_as_its_term
-span-kind: test
-
-type: lineage
-invariant-id: REQ-INV-BOUND-SUBJECT
-file: crates/hueraki-cli/tests/bound_subject.rs
 line-start: 713
 line-end: 790
 symbol: check_json_counts_the_unbound_subjects
@@ -45047,6 +45035,19 @@ anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-25
 evidence-digest: 61697ea3b301b4ef
+claim: claim_bound_subject_is_checked_and_compared_as_its_term
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-BOUND-SUBJECT
+file: crates/hueraki-cli/tests/bound_subject.rs
+line-start: 714
+line-end: 746
+symbol: a_bound_subject_meets_the_unbound_block_of_its_name_in_every_kind
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: d97c9b70596f97ed
 claim: claim_bound_subject_is_checked_and_compared_as_its_term
 span-kind: test
 
