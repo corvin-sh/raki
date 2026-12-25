@@ -603,7 +603,7 @@ fn a_person_only_the_claims_file_declares_is_an_undeclared_by() {
 }
 
 #[test]
-fn approve_refuses_a_swapped_fragment_file_before_anything_else_is_decided() {
+fn approve_refuses_a_swapped_fragment_file_whoever_the_by_names() {
     let ws = Workspace::new(FLOW);
     let id = ws.record("f4.txt", &f4(), &[]);
     let fragment_file = ws.proposal_files(".fragment").remove(0);
@@ -645,6 +645,271 @@ fn approve_refuses_a_swapped_fragment_file_before_anything_else_is_decided() {
     std::fs::write(&fragment_file, original).expect("restore fragment");
     ws.approve_and_apply(&id, "rita");
     assert_eq!(count(&ws.read("flow.reqspec"), "term ResetLink"), 1);
+}
+
+/// The digest refusal of `approve`: exit 2, `malformed_input` in the JSON
+/// form, the digest message, no warning, and the store as it was.
+fn assert_digest_refusal(ws: &Workspace, args: &[&str], stored: &BTreeMap<String, Vec<u8>>) {
+    for format in [&[][..], &["--format", "json"][..]] {
+        let refused = ws.run(&[args, format].concat(), "");
+        assert_eq!(refused.code, 2, "{refused:?}");
+        assert!(
+            refused.stderr.contains(
+                ".fragment does not have the digest the proposal recorded; nothing was written\n"
+            ),
+            "{refused:?}"
+        );
+        assert!(!refused.stderr.contains("warning:"), "{refused:?}");
+        assert!(!refused.stderr.contains("open conflict"), "{refused:?}");
+        assert!(!refused.stderr.contains("--retire"), "{refused:?}");
+        assert!(!refused.stderr.contains("--resolve"), "{refused:?}");
+        if format.is_empty() {
+            assert_eq!(refused.stdout, "", "{refused:?}");
+        } else {
+            assert!(
+                refused.stdout.contains("\"status\":\"malformed_input\""),
+                "{refused:?}"
+            );
+        }
+        assert_eq!(&ws.store(), stored, "{refused:?}");
+    }
+}
+
+#[test]
+fn approve_reports_a_changed_spec_and_not_the_digest_when_both_changed() {
+    // The spec version is decided before the fragment digest: with the spec
+    // file and the stored claims file both changed, the refusal is the one
+    // of the spec. Moving the digest check up fails this test.
+    let ws = Workspace::new(FLOW);
+    let id = ws.record("f4.txt", &f4(), &[]);
+    let fragment_file = ws.proposal_files(".fragment").remove(0);
+    std::fs::write(&fragment_file, "enum E = a\n").expect("swap fragment");
+    ws.write("flow.reqspec", &format!("{FLOW}# a later line\n"));
+    let stored = ws.store();
+    for format in [&[][..], &["--format", "json"][..]] {
+        let mut args = vec!["approve", "--proposal", &id, "--by", "rita"];
+        args.extend(format);
+        let refused = ws.run(&args, "");
+        assert_eq!(refused.code, 2, "{refused:?}");
+        assert!(
+            refused
+                .stderr
+                .contains("flow.reqspec changed since the proposal was checked"),
+            "{refused:?}"
+        );
+        assert!(
+            !refused.stderr.contains("does not have the digest"),
+            "{refused:?}"
+        );
+        if format.is_empty() {
+            assert_eq!(refused.stdout, "", "{refused:?}");
+        } else {
+            assert!(
+                refused.stdout.contains("\"status\":\"hash_mismatch\""),
+                "{refused:?}"
+            );
+            assert!(
+                !refused.stdout.contains("does not have the digest"),
+                "{refused:?}"
+            );
+        }
+        assert_eq!(ws.store(), stored, "{refused:?}");
+    }
+    assert!(ws.proposal_files(".approval").is_empty());
+    // With the spec back, the changed claims file is what is left to report.
+    ws.write("flow.reqspec", FLOW);
+    assert_digest_refusal(
+        &ws,
+        &["approve", "--proposal", &id, "--by", "rita"],
+        &stored,
+    );
+}
+
+#[test]
+fn approve_of_an_approved_proposal_reports_its_state_and_not_a_changed_fragment() {
+    // The proposal state is decided before the fragment digest.
+    let ws = Workspace::new(FLOW);
+    let id = ws.record("f4.txt", &f4(), &[]);
+    let approved = ws.approve(&id, "rita");
+    assert_eq!(approved.code, 0, "{approved:?}");
+    let fragment_file = ws.proposal_files(".fragment").remove(0);
+    std::fs::write(&fragment_file, "enum E = a\n").expect("swap fragment");
+    let stored = ws.store();
+    for format in [&[][..], &["--format", "json"][..]] {
+        let mut args = vec!["approve", "--proposal", &id, "--by", "sam"];
+        args.extend(format);
+        let refused = ws.run(&args, "");
+        assert_eq!(refused.code, 2, "{refused:?}");
+        assert!(
+            refused
+                .stderr
+                .contains("is approved; a proposal is approved once, nothing was written\n"),
+            "{refused:?}"
+        );
+        assert!(
+            !refused.stderr.contains("does not have the digest"),
+            "{refused:?}"
+        );
+        if !format.is_empty() {
+            assert!(
+                refused.stdout.contains("\"status\":\"not_permitted\""),
+                "{refused:?}"
+            );
+        }
+        assert_eq!(ws.store(), stored, "{refused:?}");
+    }
+    assert_eq!(ws.approved_by(), "rita");
+}
+
+#[test]
+fn approve_reports_a_changed_fragment_before_by_resolve_retire_and_the_cap_are_judged() {
+    let swap = |ws: &Workspace| {
+        let fragment_file = ws.proposal_files(".fragment").remove(0);
+        let original = std::fs::read(&fragment_file).expect("read fragment");
+        std::fs::write(&fragment_file, "enum E = a\n").expect("swap fragment");
+        (fragment_file, original)
+    };
+    let claim = |name: &str, priority: &str, bound: &str| {
+        format!(
+            "\nrequirement {name}\n  owner sam\n  priority {priority}\n  source memo\n{{\n  \
+             forall l : accounts.ResetLink\n  must l.valid_minutes {bound}\n}}\n"
+        )
+    };
+
+    // An open introduced conflict: without --resolve, and with a --resolve
+    // that names a conflict the proposal does not have. `stranger` names
+    // nobody declared, which alone is a warning.
+    let ws = Workspace::new(FLOW);
+    let fragment = format!("{}{}", f4(), claim("reset_link_lasts", "P1", ">= 60"));
+    let run = ws.propose("f.txt", &fragment, &["--record"]);
+    assert_eq!(run.code, 1, "{run:?}");
+    let conflict = conflict_id(&run);
+    let id = proposal_id(&run);
+    let approve = ["approve", "--proposal", &id, "--by", "stranger"];
+    // With the checked bytes each of these calls is refused for its own
+    // reason, so the digest refusal below does hide a later one.
+    let open = ws.run(&approve, "");
+    assert_eq!(open.code, 2, "{open:?}");
+    assert!(open.stderr.contains("open conflict(s)"), "{open:?}");
+    let unknown = ["--resolve", "conflict_numeric_0000=claim_reset_link_lasts"];
+    let wrong = ws.run(&[&approve[..], &unknown].concat(), "");
+    assert_eq!(wrong.code, 2, "{wrong:?}");
+    assert!(
+        !wrong.stderr.contains("does not have the digest"),
+        "{wrong:?}"
+    );
+    assert!(ws.proposal_files(".approval").is_empty());
+    let (fragment_file, original) = swap(&ws);
+    let stored = ws.store();
+    assert_digest_refusal(&ws, &approve, &stored);
+    assert_digest_refusal(&ws, &[&approve[..], &unknown].concat(), &stored);
+    // The call that would be accepted with the checked bytes is refused too.
+    let resolve = format!("{conflict}=claim_reset_link_lasts");
+    let resolved = [&approve[..], &["--resolve", &resolve]].concat();
+    assert_digest_refusal(&ws, &resolved, &stored);
+    std::fs::write(&fragment_file, original).expect("restore fragment");
+    let approved = ws.run(&resolved, "");
+    assert_eq!(approved.code, 0, "{approved:?}");
+    assert_eq!(approved.stderr, undeclared_warning("stranger"));
+
+    // A retired claim that the call does not confirm with --retire.
+    let ws = Workspace::new(FLOW);
+    let id = ws.record(
+        "f4.txt",
+        &f4(),
+        &["--supersede", "claim_reset_link_expires"],
+    );
+    let approve = ["approve", "--proposal", &id, "--by", "stranger"];
+    let unconfirmed = ws.run(&approve, "");
+    assert_eq!(unconfirmed.code, 2, "{unconfirmed:?}");
+    assert!(unconfirmed.stderr.contains("--retire"), "{unconfirmed:?}");
+    swap(&ws);
+    let stored = ws.store();
+    assert_digest_refusal(&ws, &approve, &stored);
+
+    // A claim above the priority cap, without --allow-priority.
+    let ws =
+        Workspace::new(&FLOW.replace("priority P1 = 1\n", "priority P0 = 0\npriority P1 = 1\n"));
+    let fragment = format!("{}{}", f4(), claim("reset_link_hours", "P0", "<= 20"));
+    let run = ws.propose("f.txt", &fragment, &["--record"]);
+    let id = proposal_id(&run);
+    let approve = ["approve", "--proposal", &id, "--by", "stranger"];
+    let capped = ws.run(&approve, "");
+    assert_eq!(capped.code, 2, "{capped:?}");
+    assert!(capped.stderr.contains("--allow-priority"), "{capped:?}");
+    swap(&ws);
+    let stored = ws.store();
+    assert_digest_refusal(&ws, &approve, &stored);
+    assert!(ws.proposal_files(".approval").is_empty());
+}
+
+#[test]
+fn a_missing_fragment_file_keeps_the_message_of_each_command() {
+    // One function makes the digest check of both commands; a file that
+    // cannot be read keeps the message each command had.
+    let ws = Workspace::new(FLOW);
+    let id = ws.record("f4.txt", &f4(), &[]);
+    let fragment_file = ws.proposal_files(".fragment").remove(0);
+    let original = std::fs::read(&fragment_file).expect("read fragment");
+    std::fs::remove_file(&fragment_file).expect("remove fragment");
+    let stored = ws.store();
+    assert_digest_refusal(
+        &ws,
+        &["approve", "--proposal", &id, "--by", "rita"],
+        &stored,
+    );
+
+    std::fs::write(&fragment_file, &original).expect("restore fragment");
+    let approved = ws.approve(&id, "rita");
+    assert_eq!(approved.code, 0, "{approved:?}");
+    let token = approved.stdout.lines().next().expect("token").to_owned();
+    std::fs::remove_file(&fragment_file).expect("remove fragment");
+    let stored = ws.store();
+    let apply = [
+        "apply",
+        "--proposal",
+        &id,
+        "--token-stdin",
+        "--format",
+        "json",
+    ];
+    let refused = ws.run(&apply, &token);
+    assert_eq!(refused.code, 2, "{refused:?}");
+    assert!(
+        refused
+            .stderr
+            .starts_with("raki apply: cannot read .hueraki/store/proposals/prop-"),
+        "{refused:?}"
+    );
+    assert!(
+        refused.stderr.contains(".fragment: No such file"),
+        "{refused:?}"
+    );
+    assert!(
+        !refused.stderr.contains("does not have the digest"),
+        "{refused:?}"
+    );
+    assert!(
+        refused.stdout.contains("\"status\":\"malformed_input\""),
+        "{refused:?}"
+    );
+    assert_eq!(ws.store(), stored);
+    assert_eq!(ws.read("flow.reqspec"), FLOW);
+    // A file that differs is the digest message in `apply` too, and with
+    // the checked bytes back the same token applies.
+    std::fs::write(&fragment_file, "enum E = a\n").expect("swap fragment");
+    let refused = ws.run(&apply, &token);
+    assert_eq!(refused.code, 2, "{refused:?}");
+    assert!(
+        refused.stderr.contains(
+            ".fragment does not have the digest the proposal recorded; nothing was written\n"
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(ws.read("flow.reqspec"), FLOW);
+    std::fs::write(&fragment_file, &original).expect("restore fragment");
+    let applied = ws.run(&apply, &token);
+    assert_eq!(applied.code, 0, "{applied:?}");
 }
 
 #[test]
