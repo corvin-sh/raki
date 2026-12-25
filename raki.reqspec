@@ -6435,7 +6435,7 @@ policy core_contrib_force_and_objective_builders
   must o.core_objective_with_parent == sets_the_parent_last_call_wins
 }
 
-source b1_solver_l332_368 = markdown("docs/solver.md") lines 422..456 hash "2cc5160987d1ae79"
+source b1_solver_l332_368 = markdown("docs/solver.md") lines 439..473 hash "2cc5160987d1ae79"
 
 policy core_resolve_conflict_bases_and_escalation
   owner cli_crew
@@ -6712,7 +6712,7 @@ policy spec_store_lock_acquire_and_release
   must k.spec_lock_release == removes_the_file_only_when_it_holds_what_this_guard_wrote
 }
 
-source s2_solver_l369_376 = markdown("docs/solver.md") lines 457..465 hash "12ff06a1bd7c1ed7"
+source s2_solver_l369_376 = markdown("docs/solver.md") lines 474..482 hash "12ff06a1bd7c1ed7"
 
 policy solver_result_status_and_constructors
   owner cli_crew
@@ -6754,7 +6754,7 @@ policy solver_solve_claims_and_backend
   must s.solver_backend_solve == decodes_formulas_only_sat_else_unknown
 }
 
-source s2_solver_l193_219 = markdown("docs/solver.md") lines 258..338 hash "395caaf88965686c"
+source s2_solver_l193_219 = markdown("docs/solver.md") lines 275..355 hash "395caaf88965686c"
 
 policy solver_attribute_id_identity_alias_and_reach
   owner cli_crew
@@ -7063,6 +7063,19 @@ policy guard_or_after_bare_joint_is_never_disjoint
   must_not g.guard_with_bare_or_after_bare_joint_called == disjoint
   must_not g.guard_with_unpairable_parenthesis_after_bare_joint_called == disjoint
   must g.quoted_or_after_bare_joint_read_as == value
+}
+
+source guard_double_pipe_or_any_case_reference = markdown("docs/solver.md") lines 249..264 hash "2e0f5a27732e01f4"
+
+policy guard_with_double_pipe_or_any_case_or_is_never_disjoint
+  owner cli_crew
+  priority P1
+  source guard_double_pipe_or_any_case_reference
+{
+  forall g : raki.GuardWithDoublePipeOrAnyCaseOr
+  must_not g.guard_with_bare_double_pipe_called == disjoint
+  must_not g.guard_with_bare_or_in_any_letter_case_called == disjoint
+  must g.quoted_double_pipe_or_quoted_or_read_as == value
 }
 
 source guard_variables_reference = markdown("docs/solver.md") lines 201..215 hash "e763586481d04c3e"

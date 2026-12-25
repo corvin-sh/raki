@@ -1208,30 +1208,49 @@ fn has_bare_parenthesis(word: &str) -> bool {
     unquoted_text(word).any(|text| text.contains(['(', ')']))
 }
 
-/// Whether a word of a guard is the bare word `or`. A quoted `"or"` is a
-/// value, and so is an `or` inside a longer quoted text.
+/// Whether a word of a guard is the bare word `or`, in any letter case
+/// (`or`, `OR`, `Or`, `oR`). A quoted `"or"` is a value, and so is an `or`
+/// inside a longer quoted text; a longer bare word that only holds the
+/// letters (`order`, `x.or`) is no `or`.
 fn is_bare_or(word: &str) -> bool {
-    word == "or"
+    word.eq_ignore_ascii_case("or")
+}
+
+/// Whether a word of a guard has `||` outside quoted text: the word `||`
+/// itself, or a longer word that holds it (`p||x.k`). A quoted `"||"` is a
+/// value.
+fn has_bare_double_pipe(word: &str) -> bool {
+    unquoted_text(word).any(|text| text.contains("||"))
+}
+
+/// Whether a word of a guard joins two tests so that either may hold: the
+/// bare word `or` in any letter case ([`is_bare_or`]) or a `||` outside
+/// quoted text ([`has_bare_double_pipe`]). A guard with such a word, in its
+/// `where` part or after a bare ` && ` on the `where` line, is never called
+/// disjoint (`claim_guard_with_double_pipe_or_any_case_or_is_never_disjoint`).
+fn is_bare_disjunction(word: &str) -> bool {
+    is_bare_or(word) || has_bare_double_pipe(word)
 }
 
 /// The words of a `where` guard as tokens. The `(` a word starts with and
 /// the `)` it ends with are tokens of their own; both runs are outside
 /// quoted text, because a word starts and ends there. `None` when what is
 /// left of a word still has a parenthesis outside quoted text (`re(d`,
-/// `red)or`), and when a word is `or`.
+/// `red)or`), and when a word is `or` in any letter case or holds `||`
+/// outside quoted text ([`is_bare_disjunction`]).
 ///
 /// These are the words of the `where` part only. The text after a bare
 /// ` && ` on the `where` line is no part of it and gets no tokens: it adds
-/// no test, quoted text in it is a value, and a bare `or` or a parenthesis
-/// outside quotes in it makes the guard `None`, never disjoint, by the same
-/// two word tests as here ([`is_bare_or`], [`has_bare_parenthesis`]; see
-/// [`guard_equalities`]).
+/// no test, quoted text in it is a value, and a bare `or`, a `||` or a
+/// parenthesis outside quotes in it makes the guard `None`, never disjoint,
+/// by the same word tests as here ([`is_bare_disjunction`],
+/// [`has_bare_parenthesis`]; see [`guard_equalities`]).
 fn guard_tokens<'a>(words: &[ConditionWord<'a>]) -> Option<Vec<GuardToken<'a>>> {
     let mut tokens = Vec::new();
     for word in words {
         let rest = word.raw.trim_start_matches('(');
         let core = rest.trim_end_matches(')');
-        if has_bare_parenthesis(core) || is_bare_or(core) {
+        if has_bare_parenthesis(core) || is_bare_disjunction(core) {
             return None;
         }
         tokens.extend((rest.len()..word.raw.len()).map(|_| GuardToken::Open));
@@ -1364,7 +1383,8 @@ fn closing_index(tokens: &[GuardToken<'_>]) -> Option<usize> {
 /// with several `forall` lines has one `forall` part for each).
 ///
 /// `None` when the condition has no `forall`, no `where`, or a `where` that
-/// contains `or` outside quotes, or when a quoted text is not closed: such a
+/// contains `or` in any letter case or `||` outside quotes, or when a quoted
+/// text is not closed: such a
 /// guard is never called disjoint from another. The same holds for the block
 /// of a bound subject, whose `where` limits nothing (ADR-0037). Each test
 /// keeps the variable its path starts with, the rest of the path and the
@@ -1377,10 +1397,16 @@ fn closing_index(tokens: &[GuardToken<'_>]) -> Option<usize> {
 ///
 /// The text after a bare ` && ` on the `where` line (a part that does not
 /// start with `where `) adds no test. Quoted text in it is a value. The
-/// bare word `or` or a parenthesis outside quotes in it makes the guard
-/// `None`, so it is never called disjoint: the reader cannot tell what
-/// such a guard selects
-/// (`claim_guard_or_after_bare_joint_is_never_disjoint`).
+/// bare word `or` in any letter case, a `||` or a parenthesis outside quotes
+/// in it makes the guard `None`, so it is never called disjoint: the reader
+/// cannot tell what such a guard selects
+/// (`claim_guard_or_after_bare_joint_is_never_disjoint`,
+/// `claim_guard_with_double_pipe_or_any_case_or_is_never_disjoint`).
+///
+/// Only the parts after the `where` part are scanned that way. A `forall`
+/// part before it is a binding whatever its words are (`forall or : T`,
+/// `forall x : T(1)`), and a `forall` part after it without such a word is
+/// a binding too: it does not make the guard `None`.
 fn guard_equalities(condition: Option<&str>) -> Option<BlockGuard> {
     if subject_binding(condition).is_some() {
         return None;
@@ -1401,10 +1427,11 @@ fn guard_equalities(condition: Option<&str>) -> Option<BlockGuard> {
             && part
                 .words
                 .iter()
-                .any(|word| is_bare_or(word.raw) || has_bare_parenthesis(word.raw))
+                .any(|word| is_bare_disjunction(word.raw) || has_bare_parenthesis(word.raw))
         {
             // A `&&` inside the guard starts a part without the word `where`,
-            // whatever its first word is.
+            // whatever its first word is. A part before the guard is not
+            // scanned: `guarded` is false there.
             return None;
         } else if let Some(binding) = part.text.strip_prefix("forall ") {
             let (variable, ty) = binding.split_once(':')?;
@@ -4717,6 +4744,194 @@ mod tests {
         assert!(!has_bare_parenthesis(r#""(q)""#));
         assert!(is_bare_or("or"));
         assert!(!is_bare_or(r#""or""#));
+        for word in ["or", "OR", "Or", "oR"] {
+            assert!(is_bare_or(word), "{word}");
+            assert!(is_bare_disjunction(word), "{word}");
+        }
+        for word in ["order", "ORDER", "x.or", "x.OR", "o", r#""OR""#, r#"O"R""#] {
+            assert!(!is_bare_or(word), "{word}");
+            assert!(!is_bare_disjunction(word), "{word}");
+        }
+        for word in ["||", "p||x.k", "|||", r#""a"||"b""#, r#""a"||"#] {
+            assert!(has_bare_double_pipe(word), "{word}");
+            assert!(is_bare_disjunction(word), "{word}");
+        }
+        for word in [
+            r#""||""#,
+            r#""a || b""#,
+            r#"x"||"y"#,
+            "|",
+            "a|b",
+            r#"|"|"|"#,
+        ] {
+            assert!(!has_bare_double_pipe(word), "{word}");
+            assert!(!is_bare_disjunction(word), "{word}");
+        }
+    }
+
+    /// `||`, and `or` in any letter case, in the `where` part: the guard has
+    /// no reading, so a pair it would hide is compared.
+    #[test]
+    fn double_pipe_or_any_case_or_in_the_where_part_is_never_disjoint() {
+        for left in [
+            "x.k == a and x.n == p || x.k == b",
+            "x.k == a and x.n == p OR x.k == b",
+            "x.k == a and x.n == p Or x.k == b",
+            "x.k == a and x.n == p oR x.k == b",
+            "x.k == a and x.n == p||x.k == b",
+            "x.k == a || x.k == b",
+            "x.k == a OR x.k == b",
+            "x.k == a and ||",
+            "(x.k == a) || (x.k == b)",
+            "(x.k == a OR x.k == b)",
+            "x.k == a (||) x.k == b",
+            r#"x.k == a and x.n == "p"||x.k == b"#,
+        ] {
+            assert_eq!(guard_tests(left), None, "{left}");
+            for right in ["x.k == b", "(x.k == b)", "x.k == c"] {
+                assert_eq!(where_conflicts(left, right), 1, "{left} / {right}");
+                assert_eq!(where_conflicts(right, left), 1, "{right} / {left}");
+            }
+        }
+        // Without the joining word the same guard is disjoint from the other.
+        assert_eq!(where_conflicts("x.k == a and x.n == p", "x.k == b"), 0);
+        assert_eq!(where_conflicts("x.k == b", "x.k == a and x.n == p"), 0);
+    }
+
+    /// The same after a bare ` && ` on the `where` line.
+    #[test]
+    fn double_pipe_or_any_case_or_after_a_bare_joint_is_never_disjoint() {
+        for left in [
+            "x.k == a && x.n == p || x.k == b",
+            "x.k == a && x.n == p OR x.k == b",
+            "x.k == a && x.n == p Or x.k == b",
+            "x.k == a && x.n == p oR x.k == b",
+            "x.k == a && x.n == p||x.k == b",
+            "x.k == a && ||",
+            "x.k == a && OR",
+            "x.k == a && where x.n == p && x.j == 1 || x.k == b",
+            "x.k == a && forall z : m.Item ||",
+            "x.k == a && forall z : m.Item OR",
+            r#"x.k == a && x.n == "p"||x.k == b"#,
+        ] {
+            assert_eq!(guard_tests(left), None, "{left}");
+            for right in ["x.k == b", "(x.k == b)", "x.k == c"] {
+                assert_eq!(where_conflicts(left, right), 1, "{left} / {right}");
+                assert_eq!(where_conflicts(right, left), 1, "{right} / {left}");
+            }
+        }
+        assert_eq!(where_conflicts("x.k == a && x.n == p", "x.k == b"), 0);
+        assert_eq!(where_conflicts("x.k == b", "x.k == a && x.n == p"), 0);
+    }
+
+    /// A quoted `||` or `OR` is a value, in the `where` part and after a bare
+    /// ` && `, and a longer bare word that only holds the letters is no `or`.
+    #[test]
+    fn quoted_double_pipe_and_quoted_or_are_values() {
+        for (left, tests) in [
+            (r#"x.k == a and x.n == "||""#, vec![("k", "a"), ("n", "||")]),
+            (r#"x.k == a and x.n == "OR""#, vec![("k", "a"), ("n", "OR")]),
+            (
+                r#"x.k == a and x.n == "a || b""#,
+                vec![("k", "a"), ("n", "a || b")],
+            ),
+            (
+                r#"x.k == a and x.n == "p OR q""#,
+                vec![("k", "a"), ("n", "p OR q")],
+            ),
+            (
+                "x.k == a and x.n == order",
+                vec![("k", "a"), ("n", "order")],
+            ),
+            (
+                "x.k == a and x.n == ORDER",
+                vec![("k", "a"), ("n", "ORDER")],
+            ),
+            ("x.k == a and x.or == p", vec![("k", "a"), ("or", "p")]),
+            ("x.k == a and x.OR == p", vec![("k", "a"), ("OR", "p")]),
+            (r#"x.k == a && x.n == "||""#, vec![("k", "a")]),
+            (r#"x.k == a && x.n == "OR""#, vec![("k", "a")]),
+            (r#"x.k == a && x.n == "a || b""#, vec![("k", "a")]),
+            (r#"x.k == a && x.n == "p OR q""#, vec![("k", "a")]),
+            (r#"x.k == a && "||""#, vec![("k", "a")]),
+            ("x.k == a && x.n == order", vec![("k", "a")]),
+            ("x.k == a && x.n == ORDER", vec![("k", "a")]),
+            ("x.k == a && x.or == p", vec![("k", "a")]),
+        ] {
+            assert_eq!(guard_tests(left), tests_of(&tests), "{left}");
+            for right in ["x.k == b", "(x.k == b)"] {
+                assert_eq!(where_conflicts(left, right), 0, "{left} / {right}");
+                assert_eq!(where_conflicts(right, left), 0, "{right} / {left}");
+            }
+        }
+        // The quoted value is compared by its text.
+        assert_eq!(where_conflicts(r#"x.n == "||""#, r#"x.n == "OR""#), 0);
+        assert_eq!(where_conflicts(r#"x.n == "||""#, r#"x.n == "||""#), 1);
+    }
+
+    /// A part before the `where` part is not scanned for `or`, `||` or
+    /// parentheses: a `forall` line with such a word is a binding, and the
+    /// guard under it is read.
+    #[test]
+    fn forall_part_before_the_guard_is_not_scanned() {
+        for (forall, variable) in [
+            ("forall or : m.Item", "or"),
+            ("forall OR : m.Item", "OR"),
+            ("forall x : m.Item(1)", "x"),
+            ("forall x : (m.Item", "x"),
+            ("forall x : m.Item or", "x"),
+            ("forall x : m.Item || m.Other", "x"),
+            ("modality=May && forall x : m.Item)", "x"),
+            ("forall x : m.Item && forall or : m.Other(", "x"),
+        ] {
+            let block = |value: &str| format!("{forall} && where {variable}.k == {value}");
+            let (left, right) = (block("a"), block("b"));
+            let guard = guard_equalities(Some(&left)).unwrap_or_else(|| panic!("{left}"));
+            assert_eq!(
+                guard.tests,
+                vec![GuardTest {
+                    variable: variable.to_owned(),
+                    attribute: "k".to_owned(),
+                    value: "a".to_owned(),
+                }],
+                "{left}"
+            );
+            assert!(guards_are_disjoint(Some(&left), Some(&right)), "{left}");
+            assert_eq!(scoped_conflicts(&left, &right), 0, "{left}");
+            assert_eq!(scoped_conflicts(&right, &left), 0, "{left}");
+        }
+    }
+
+    /// A `forall` part after the `where` part is a binding of the block and
+    /// keeps the guard readable.
+    #[test]
+    fn forall_part_after_the_guard_keeps_the_guard_readable() {
+        let block = |value: &str| {
+            format!("forall x : m.Item && where x.k == {value} && forall y : m.Other")
+        };
+        let (left, right) = (block("a"), block("b"));
+        let guard = guard_equalities(Some(&left)).unwrap();
+        assert_eq!(
+            guard.bindings,
+            vec![
+                ("x".to_owned(), "m.Item".to_owned()),
+                ("y".to_owned(), "m.Other".to_owned())
+            ]
+        );
+        assert_eq!(
+            guard.tests,
+            vec![GuardTest {
+                variable: "x".to_owned(),
+                attribute: "k".to_owned(),
+                value: "a".to_owned(),
+            }]
+        );
+        assert_eq!(guard.type_of(&guard.tests[0]), Some("m.Item"));
+        assert!(guards_are_disjoint(Some(&left), Some(&right)));
+        assert_eq!(scoped_conflicts(&left, &right), 0);
+        assert_eq!(scoped_conflicts(&right, &left), 0);
+        // The same value on both sides is compared as before.
+        assert_eq!(scoped_conflicts(&left, &block("a")), 1);
     }
 
     #[test]
