@@ -1,7 +1,8 @@
 //! Process tests for the name check of `raki propose` and `--strict-names`
 //! (issue #150, ADR-0027, `docs/reference/cli.md`, "Name check of
 //! `propose`"; `claim_propose_warns_on_unreachable_fragment_name`,
-//! `claim_strict_names_fails_on_name_warning`).
+//! `claim_strict_names_fails_on_name_warning`,
+//! `claim_propose_name_check_reads_declarations`).
 //!
 //! The solver compares two assertions only when they are the same attribute
 //! under overlapping subjects. A fragment written in names the spec does not
@@ -772,6 +773,563 @@ fn a_fragment_written_in_spec_names_has_no_warning() {
     let run = raki(&["propose", &spec, "--claims", &fragment, "--strict-names"]);
     assert_eq!(run.code, Some(0), "stderr: {}", run.stderr);
     assert!(run.stderr.is_empty());
+}
+
+// ---------------------------------------------------------------------------
+// Declarations: `term`, `attr` and `enum` are known names
+// (`claim_propose_name_check_reads_declarations`)
+// ---------------------------------------------------------------------------
+
+/// A spec with one term, one attribute and one claim that uses it.
+const FLOW: &str = "module accounts\n\n\
+     person sam {\n  email = \"sam@example.com\"\n}\n\n\
+     person rita {\n  email = \"rita@example.com\"\n}\n\n\
+     priority P0 = 0\npriority P1 = 1\n\n\
+     source note = markdown(\"docs/n.md\") lines 1..1\n\n\
+     term ResetLink owner sam \"A link sent by email that lets a user set a new password.\"\n  \
+     attr valid_minutes : Integer\n\n\
+     policy link_dies_fast\n  owner sam\n  priority P0\n  source note\n{\n  \
+     forall l : accounts.ResetLink\n  must l.valid_minutes <= 60\n}\n";
+
+/// One claim of the `accounts` module: `body` is the lines between the
+/// braces.
+fn accounts_claim(name: &str, body: &[&str]) -> String {
+    let mut text = format!("policy {name}\n  owner rita\n  priority P1\n  source note\n{{\n");
+    for line in body {
+        text.push_str("  ");
+        text.push_str(line);
+        text.push('\n');
+    }
+    text.push_str("}\n");
+    text
+}
+
+/// A fragment that brings its own term and a claim on it.
+fn session_fragment() -> String {
+    format!(
+        "term Session owner rita \"A signed-in period of one user.\"\n  \
+         attr valid_hours : Integer\n\n{}",
+        accounts_claim(
+            "session_lives_a_day",
+            &["forall s : accounts.Session", "must s.valid_hours == 24"]
+        )
+    )
+}
+
+/// A claim on an attribute the existing term does not declare.
+fn link_hours_fragment() -> String {
+    accounts_claim(
+        "link_lives_a_day",
+        &["forall l : accounts.ResetLink", "must l.valid_hours == 24"],
+    )
+}
+
+const LINK_HOURS_WARNING: &str = "name warning: claim=claim_link_lives_a_day \
+     kind=unknown_attribute name=accounts.ResetLink.valid_hours: attribute \"valid_hours\" is \
+     not declared on term \"ResetLink\"; declared: valid_minutes";
+
+/// A term, its attribute and an enum that the spec declares are known
+/// names although no claim uses them: no `unknown_entity` for the `forall`
+/// type, no `unknown_attribute` for the declared attribute, and a `forall`
+/// type that names a declared enum is a known type.
+#[test]
+fn declared_names_of_the_spec_give_no_warning() {
+    let spec = format!(
+        "{}term Button owner al \"A thing to press.\"\n  attr color : Color\n\
+         enum Color = red, blue\n",
+        base()
+    );
+    let fragment = claim(
+        "policy",
+        "wish",
+        "P1",
+        &["forall b : shop.Button", "must b.color == red"],
+    );
+    let fx = fixture(&spec, &fragment);
+    for extra in [&[][..], &["--strict-names"][..]] {
+        let run = fx.propose(extra);
+        assert_eq!(run.code, Some(0), "{extra:?}: {}", run.stderr);
+        assert!(run.stderr.is_empty(), "stderr: {}", run.stderr);
+    }
+    assert!(!fx
+        .propose(&["--format", "json"])
+        .stdout
+        .contains("name_warnings"));
+
+    // Without the declarations the same fragment has both warnings.
+    let run = fixture(&base(), &fragment).propose(&[]);
+    assert_eq!(
+        warning_lines(&run.stderr),
+        [
+            "raki propose: name warning: claim=claim_wish kind=unknown_entity \
+             name=shop.Button: forall type `shop.Button` is the forall type of no claim of \
+             the spec",
+            "raki propose: name warning: claim=claim_wish kind=unknown_attribute \
+             name=shop.Button.color: attribute `shop.Button.color` is used by no claim of \
+             the spec",
+        ]
+    );
+
+    // An enum name is a known `forall` type; an attribute under it is
+    // under no declared term and warns with the text it had.
+    let fragment = claim(
+        "policy",
+        "tint",
+        "P1",
+        &["forall c : shop.Color", "must c.contrast >= 3"],
+    );
+    let run = fixture(&spec, &fragment).propose(&[]);
+    assert_eq!(
+        warning_lines(&run.stderr),
+        [
+            "raki propose: name warning: claim=claim_tint kind=unknown_attribute \
+          name=shop.Color.contrast: attribute `shop.Color.contrast` is used by no claim of \
+          the spec"
+        ]
+    );
+}
+
+/// A fragment that brings its own `term` gets no warning for the term and
+/// the attribute it declares: exit 0, no `name_warnings` key, and it passes
+/// with `--strict-names`.
+#[test]
+fn declared_names_of_the_fragment_give_no_warning() {
+    let fx = fixture(FLOW, &session_fragment());
+    let run = fx.propose(&[]);
+    assert_eq!(run.code, Some(0), "stderr: {}", run.stderr);
+    assert!(run.stderr.is_empty(), "stderr: {}", run.stderr);
+    assert_eq!(
+        run.stdout,
+        format!("proposed: module=accounts claims=claim_session_lives_a_day\n{OK_LINE}")
+    );
+    let json = fx.propose(&["--format", "json"]);
+    assert_eq!(json.code, Some(0));
+    assert!(!json.stdout.contains("name_warnings"), "{}", json.stdout);
+    assert!(json.stdout.ends_with("\"diagnostics\":[]}\n"));
+    let strict = fx.propose(&["--strict-names"]);
+    assert_eq!(strict.code, Some(0), "stderr: {}", strict.stderr);
+    assert!(strict.stderr.is_empty());
+
+    // The names that only a claim of the fragment uses stay unknown: the
+    // same claim without the declaration has both warnings.
+    let bare = accounts_claim(
+        "session_lives_a_day",
+        &["forall s : accounts.Session", "must s.valid_hours == 24"],
+    );
+    let run = fixture(FLOW, &bare).propose(&[]);
+    let lines = warning_lines(&run.stderr);
+    assert_eq!(lines.len(), 2, "stderr: {}", run.stderr);
+    assert!(lines[0].contains("kind=unknown_entity name=accounts.Session: "));
+    assert!(lines[1]
+        .ends_with("attribute `accounts.Session.valid_hours` is used by no claim of the spec"));
+}
+
+/// A term that the overlay spec declares is a known name of a run with
+/// `--overlay-spec`, and of no run without it.
+#[test]
+fn declared_names_of_the_overlay_spec_give_no_warning() {
+    let overlay = "extends \"accounts\"\n\n\
+         term Session owner rita \"A signed-in period of one user.\"\n  \
+         attr valid_hours : Integer\n";
+    let fragment = accounts_claim(
+        "session_lives_a_day",
+        &["forall s : accounts.Session", "must s.valid_hours == 24"],
+    );
+    let fx = fixture(FLOW, &fragment);
+    let overlay = fx._dir.write("overlay.reqspec", overlay);
+    let alone = fx.propose(&["--strict-names"]);
+    assert_eq!(alone.code, Some(1), "stderr: {}", alone.stderr);
+    assert_eq!(warning_lines(&alone.stderr).len(), 2);
+    let layered = fx.propose(&["--strict-names", "--overlay-spec", &overlay]);
+    assert_eq!(layered.code, Some(0), "stderr: {}", layered.stderr);
+    assert!(
+        warning_lines(&layered.stderr).is_empty(),
+        "{}",
+        layered.stderr
+    );
+
+    // An attribute the overlay term does not declare names that term.
+    let fragment = accounts_claim(
+        "session_idles",
+        &["forall s : accounts.Session", "must s.idle_minutes <= 30"],
+    );
+    let fx = fixture(FLOW, &fragment);
+    let run = fx.propose(&["--overlay-spec", &overlay]);
+    assert_eq!(
+        warning_lines(&run.stderr),
+        [
+            "raki propose: name warning: claim=claim_session_idles kind=unknown_attribute \
+          name=accounts.Session.idle_minutes: attribute \"idle_minutes\" is not declared on \
+          term \"Session\"; declared: valid_hours"
+        ]
+    );
+}
+
+/// An attribute that the declared term of the `forall` type does not have
+/// gives one warning that names the term and lists its declared
+/// attributes. The JSON object keeps its four keys and gains `term` and
+/// `declared_attributes`, and `diagnostics` holds the stderr line.
+#[test]
+fn undeclared_attribute_of_a_declared_term_names_the_term_and_its_attributes() {
+    let fx = fixture(FLOW, &link_hours_fragment());
+    let run = fx.propose(&[]);
+    assert_eq!(run.code, Some(0), "stderr: {}", run.stderr);
+    assert_eq!(
+        warning_lines(&run.stderr),
+        [format!("raki propose: {LINK_HOURS_WARNING}")]
+    );
+    assert!(!run.stderr.contains("is used by no claim of the spec"));
+    assert!(!run.stderr.contains("did you mean"));
+    assert_eq!(
+        run.stdout,
+        format!("proposed: module=accounts claims=claim_link_lives_a_day\n{OK_LINE}")
+    );
+
+    let json = fx.propose(&["--format", "json"]);
+    assert_eq!(json.code, Some(0));
+    let message = "attribute \\\"valid_hours\\\" is not declared on term \\\"ResetLink\\\"; \
+                   declared: valid_minutes";
+    assert!(
+        json.stdout.contains(&format!(
+            "\"name_warnings\":[{{\"claim\":\"claim_link_lives_a_day\",\
+             \"kind\":\"unknown_attribute\",\"name\":\"accounts.ResetLink.valid_hours\",\
+             \"message\":\"{message}\",\"term\":\"ResetLink\",\
+             \"declared_attributes\":[\"valid_minutes\"]}}]"
+        )),
+        "stdout: {}",
+        json.stdout
+    );
+    assert!(
+        json.stdout.contains(&format!(
+            "\"diagnostics\":[{{\"kind\":\"name\",\"file\":null,\"line\":null,\
+             \"severity\":\"warning\",\"message\":\"{}\"}}]",
+            LINK_HOURS_WARNING.replace('"', "\\\"")
+        )),
+        "stdout: {}",
+        json.stdout
+    );
+
+    // The declared attributes are listed in the order written.
+    let spec = FLOW.replace(
+        "  attr valid_minutes : Integer\n",
+        "  attr valid_minutes : Integer\n  attr audience : String\n  attr kind : String\n",
+    );
+    let run = fixture(&spec, &link_hours_fragment()).propose(&["--format", "json"]);
+    assert!(run
+        .stderr
+        .contains("; declared: valid_minutes, audience, kind\n"));
+    assert!(run
+        .stdout
+        .contains("\"declared_attributes\":[\"valid_minutes\",\"audience\",\"kind\"]"));
+}
+
+/// The vocabulary is a union: an attribute the term does not declare, and
+/// that a claim of the spec already uses under the same `forall` type, is
+/// a known name, whether an assertion or a `where` guard uses it.
+#[test]
+fn undeclared_attribute_that_a_base_claim_uses_stays_known_under_a_declared_term() {
+    let spec = format!(
+        "{FLOW}{}",
+        accounts_claim(
+            "link_is_single_use",
+            &[
+                "forall l : accounts.ResetLink",
+                "where l.audience == staff",
+                "must l.uses <= 1"
+            ]
+        )
+    );
+    let fragment = accounts_claim(
+        "link_is_used",
+        &[
+            "forall l : accounts.ResetLink",
+            "where l.audience == staff and l.uses != 7",
+            "must l.uses >= 0",
+            "must l.audience != guest",
+        ],
+    );
+    let run = fixture(&spec, &fragment).propose(&["--strict-names"]);
+    assert_eq!(run.code, Some(0), "stderr: {}", run.stderr);
+    assert!(run.stderr.is_empty(), "stderr: {}", run.stderr);
+}
+
+/// An attribute that the `where` guard reads through the `forall` variable
+/// of a declared term follows the rule of the term: undeclared it warns
+/// with the term and its attributes, declared it is silent. A guard under a
+/// `forall` type that is no declared term is not checked, and neither is a
+/// path inside a quoted guard value.
+#[test]
+fn guard_attribute_of_a_declared_term_is_checked_against_the_declared_attributes() {
+    let spec = FLOW.replace(
+        "  attr valid_minutes : Integer\n",
+        "  attr valid_minutes : Integer\n  attr kind : String\n",
+    );
+    let misspelt = accounts_claim(
+        "reset_link_is_short",
+        &[
+            "forall l : accounts.ResetLink",
+            "where l.knd == reset",
+            "must l.valid_minutes <= 30",
+        ],
+    );
+    let fx = fixture(&spec, &misspelt);
+    let run = fx.propose(&[]);
+    assert_eq!(run.code, Some(0), "stderr: {}", run.stderr);
+    assert_eq!(
+        warning_lines(&run.stderr),
+        [
+            "raki propose: name warning: claim=claim_reset_link_is_short \
+          kind=unknown_attribute name=accounts.ResetLink.knd: attribute \"knd\" is not \
+          declared on term \"ResetLink\"; declared: valid_minutes, kind"
+        ]
+    );
+    let json = fx.propose(&["--format", "json"]);
+    assert!(json
+        .stdout
+        .contains("\"term\":\"ResetLink\",\"declared_attributes\":[\"valid_minutes\",\"kind\"]"));
+    assert_eq!(fx.propose(&["--strict-names"]).code, Some(1));
+
+    let declared = accounts_claim(
+        "reset_link_is_short",
+        &[
+            "forall l : accounts.ResetLink",
+            "where l.kind == reset and l.valid_minutes != \"see l.other\"",
+            "must l.valid_minutes <= 30",
+        ],
+    );
+    let run = fixture(&spec, &declared).propose(&["--strict-names"]);
+    assert_eq!(run.code, Some(0), "stderr: {}", run.stderr);
+    assert!(run.stderr.is_empty(), "stderr: {}", run.stderr);
+
+    // Tests without spaces and tests after `&&` are read too, and a name is
+    // reported once for all assertions of the claim.
+    let dense = accounts_claim(
+        "reset_link_is_short",
+        &[
+            "forall l : accounts.ResetLink",
+            "where l.kind==reset && l.knd==reset",
+            "must l.valid_minutes <= 30",
+            "must l.knd == reset",
+        ],
+    );
+    let run = fixture(&spec, &dense).propose(&[]);
+    let warnings = warning_lines(&run.stderr);
+    assert_eq!(warnings.len(), 1, "stderr: {}", run.stderr);
+    assert!(warnings[0].contains(" name=accounts.ResetLink.knd: "));
+
+    // No declared term: the guard is not checked, as before.
+    let fragment = claim(
+        "policy",
+        "short_title",
+        "P1",
+        &[
+            "forall a : raki.TitleArgument",
+            "where a.knd == short",
+            "must a.title_max_chars == 120",
+        ],
+    );
+    let run = fixture(&base(), &fragment).propose(&["--strict-names"]);
+    assert_eq!(run.code, Some(0), "stderr: {}", run.stderr);
+    assert!(run.stderr.is_empty(), "stderr: {}", run.stderr);
+}
+
+/// A value outside the enum of an enum-typed declared attribute stays the
+/// parse error it was, with its did-you-mean, for an enum the spec
+/// declares and for one the fragment declares. The value of a `where`
+/// guard is not checked.
+#[test]
+fn value_outside_a_declared_enum_stays_a_parse_error_with_did_you_mean() {
+    let glossary = "enum LinkKind = reset, invite\n";
+    let spec = format!(
+        "{}{glossary}",
+        FLOW.replace(
+            "  attr valid_minutes : Integer\n",
+            "  attr valid_minutes : Integer\n  attr kind : LinkKind\n",
+        )
+    );
+    let wrong_value = accounts_claim(
+        "link_kind",
+        &["forall l : accounts.ResetLink", "must l.kind == rest"],
+    );
+    let expected = "value \"rest\" of attribute \"ResetLink.kind\" is not in enum \
+                    \"LinkKind\"; did you mean \"reset\"?";
+    let run = fixture(&spec, &wrong_value).propose(&[]);
+    assert_eq!(run.code, Some(1), "stderr: {}", run.stderr);
+    assert!(run.stderr.contains(expected), "stderr: {}", run.stderr);
+    assert!(warning_lines(&run.stderr).is_empty());
+
+    // The enum and the term come with the fragment.
+    let fragment = format!(
+        "term Invite owner rita \"A link that lets a new user join.\"\n  \
+         attr kind : InviteKind\nenum InviteKind = reset, team\n\n{}",
+        accounts_claim(
+            "invite_kind",
+            &["forall i : accounts.Invite", "must i.kind == rest"]
+        )
+    );
+    let run = fixture(FLOW, &fragment).propose(&[]);
+    assert_eq!(run.code, Some(1), "stderr: {}", run.stderr);
+    assert!(
+        run.stderr.contains(
+            "value \"rest\" of attribute \"Invite.kind\" is not in enum \"InviteKind\"; did \
+             you mean \"reset\"?"
+        ),
+        "stderr: {}",
+        run.stderr
+    );
+
+    // A guard value outside the enum is not checked.
+    let guarded = accounts_claim(
+        "reset_link_is_short",
+        &[
+            "forall l : accounts.ResetLink",
+            "where l.kind == rest",
+            "must l.valid_minutes <= 30",
+        ],
+    );
+    let run = fixture(&spec, &guarded).propose(&["--strict-names"]);
+    assert_eq!(run.code, Some(0), "stderr: {}", run.stderr);
+    assert!(run.stderr.is_empty(), "stderr: {}", run.stderr);
+}
+
+/// `--strict-names` with an undeclared attribute of a declared term: status
+/// `name_warnings`, exit 1, the same message. With `--record` it is still
+/// the usage error that writes nothing.
+#[test]
+fn strict_names_stops_on_an_undeclared_attribute_of_a_declared_term() {
+    let fx = fixture(FLOW, &link_hours_fragment());
+    let text = fx.propose(&["--strict-names"]);
+    assert_eq!(text.code, Some(1));
+    assert_eq!(
+        warning_lines(&text.stderr),
+        [format!("raki propose: {LINK_HOURS_WARNING}")]
+    );
+    assert_eq!(
+        text.stdout,
+        "proposed: module=accounts claims=claim_link_lives_a_day\n\
+         name_warnings: introduced=0 resolved=0 escalated=0 existing=0\n"
+    );
+    let json = fx.propose(&["--strict-names", "--format", "json"]);
+    assert_eq!(json.code, Some(1));
+    assert!(json.stdout.contains("\"status\":\"name_warnings\""));
+    assert!(json.stdout.contains("\"term\":\"ResetLink\""));
+
+    let run = fx.propose(&["--strict-names", "--record", "--store", &fx.store]);
+    assert_eq!(run.code, Some(2), "stderr: {}", run.stderr);
+    assert!(run
+        .stderr
+        .contains("--strict-names cannot be used with --record"));
+    assert!(proposal_files(&fx.store).is_empty());
+    assert!(!PathBuf::from(&fx.store).exists());
+}
+
+/// A spec that declares no term and no enum: the warnings, stdout and the
+/// exit codes are the ones the check gave before it read declarations, and
+/// no warning object has `term` or `declared_attributes`.
+#[test]
+fn spec_without_declared_names_warns_as_before() {
+    let fx = fixture(&base(), &misnamed_title_fragment());
+    let run = fx.propose(&[]);
+    assert_eq!(run.code, Some(0));
+    assert_eq!(
+        run.stderr,
+        "raki propose: name warning: claim=claim_title_limit_200 kind=unknown_entity \
+         name=raki.InvariantTitle: forall type `raki.InvariantTitle` is the forall type of no \
+         claim of the spec\n\
+         raki propose: name warning: claim=claim_title_limit_200 kind=unknown_attribute \
+         name=raki.InvariantTitle.max_chars: attribute `raki.InvariantTitle.max_chars` is used \
+         by no claim of the spec\n"
+    );
+    assert_eq!(
+        run.stdout,
+        format!("proposed: module=shop claims=claim_title_limit_200\n{OK_LINE}")
+    );
+    assert_eq!(fx.propose(&["--strict-names"]).code, Some(1));
+    let json = fx.propose(&["--format", "json"]);
+    assert!(json.stdout.contains(
+        "\"name_warnings\":[{\"claim\":\"claim_title_limit_200\",\"kind\":\"unknown_entity\",\
+         \"name\":\"raki.InvariantTitle\",\"message\":\"forall type `raki.InvariantTitle` is \
+         the forall type of no claim of the spec\"},{\"claim\":\"claim_title_limit_200\",\
+         \"kind\":\"unknown_attribute\",\"name\":\"raki.InvariantTitle.max_chars\",\
+         \"message\":\"attribute `raki.InvariantTitle.max_chars` is used by no claim of the \
+         spec\"}]"
+    ));
+    assert!(!json.stdout.contains("\"term\""));
+    assert!(!json.stdout.contains("declared_attributes"));
+
+    // The subject kinds keep their text.
+    let fragment = format!(
+        "{}{}",
+        claim(
+            "requirement",
+            "badge_items",
+            "P1",
+            &["subject shop.badge", "must shop.max_items <= 5"]
+        ),
+        claim(
+            "requirement",
+            "any_items",
+            "P1",
+            &["must shop.max_items <= 40"]
+        )
+    );
+    let run = fixture(&base(), &fragment).propose(&[]);
+    assert_eq!(
+        warning_lines(&run.stderr),
+        [
+            "raki propose: name warning: claim=claim_badge_items kind=not_under_subject \
+             name=shop.max_items: attribute `shop.max_items` is not used under subject \
+             `shop.badge`; the spec uses it under: shop.cart",
+            "raki propose: name warning: claim=claim_any_items kind=no_subject \
+             name=shop.max_items: the claim has neither `subject` nor `forall`: attribute \
+             `shop.max_items` is compared with claims under every subject (the spec uses it \
+             under: shop.cart)",
+        ]
+    );
+}
+
+/// A base with no claim: a name under an undeclared type gives no warning,
+/// as before, and the rule of a declared term still holds: a declared
+/// attribute is silent and an undeclared one names the term.
+#[test]
+fn declared_term_rule_holds_for_a_base_with_no_claim() {
+    let spec = format!(
+        "{HEADER}term Button owner al \"A thing to press.\"\n  attr color : String\n  \
+         attr label : String\n"
+    );
+    let fragment = format!(
+        "{}{}{}",
+        claim(
+            "policy",
+            "wish",
+            "P1",
+            &["forall w : shop.Wish", "must w.size <= 10"]
+        ),
+        claim(
+            "policy",
+            "button_color",
+            "P1",
+            &["forall b : shop.Button", "must b.color == red"]
+        ),
+        claim(
+            "policy",
+            "button_colour",
+            "P1",
+            &["forall b : shop.Button", "must b.colour == red"]
+        )
+    );
+    let fx = fixture(&spec, &fragment);
+    let run = fx.propose(&[]);
+    assert_eq!(run.code, Some(0), "stderr: {}", run.stderr);
+    assert_eq!(
+        warning_lines(&run.stderr),
+        [
+            "raki propose: name warning: claim=claim_button_colour kind=unknown_attribute \
+          name=shop.Button.colour: attribute \"colour\" is not declared on term \"Button\"; \
+          declared: color, label"
+        ]
+    );
+    assert_eq!(fx.propose(&["--strict-names"]).code, Some(1));
 }
 
 /// `raki help propose` lists `--strict-names`.

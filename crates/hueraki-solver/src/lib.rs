@@ -803,8 +803,9 @@ fn forall_binding(condition: Option<&str>) -> Option<(&str, &str)> {
 /// (`b.color` under `forall b : design_ui.Button` gives
 /// `design_ui.Button.color` and `design_ui.color`). In every other case the
 /// id is the property as written and there is no alias.
-fn full_attribute_id(property: &str, condition: Option<&str>) -> (String, Option<String>) {
-    let typed = forall_binding(condition).and_then(|(variable, ty)| {
+/// `binding` is the variable and the type of the block's [`forall_binding`].
+fn full_attribute_id(property: &str, binding: Option<(&str, &str)>) -> (String, Option<String>) {
+    let typed = binding.and_then(|(variable, ty)| {
         let rest = property.strip_prefix(variable)?.strip_prefix('.')?;
         Some((ty, rest))
     });
@@ -840,7 +841,12 @@ impl AttributeId {
     /// The id of a property as written, in a block whose condition text is
     /// `condition` (the text the ReqSpec parser writes).
     pub fn new(property: &str, condition: Option<&str>) -> Self {
-        let (id, alias) = full_attribute_id(property.trim(), condition);
+        Self::bound(property, forall_binding(condition))
+    }
+
+    /// [`Self::new`] with the `forall` of the condition already read.
+    fn bound(property: &str, binding: Option<(&str, &str)>) -> Self {
+        let (id, alias) = full_attribute_id(property.trim(), binding);
         Self { id, alias }
     }
 
@@ -903,6 +909,47 @@ impl AttributeId {
 /// condition text; `None` for a block without a `forall`.
 pub fn forall_type(assertion: &Assertion) -> Option<&str> {
     forall_binding(assertion.condition.as_deref()).map(|(_, ty)| ty)
+}
+
+/// The attributes the `where` guard of the block of an assertion reads
+/// through the `forall` variable, as full attribute ids, in the order
+/// written: every path that starts with the variable, whatever joins the
+/// tests (`and`, `or`, `&&`) and with or without spaces around an operator.
+/// Empty for a block without a `forall` or without a `where`. Quoted text is
+/// read by the one reader of the condition, so a path inside a quoted value
+/// is no attribute.
+pub fn guard_attributes(assertion: &Assertion) -> Vec<AttributeId> {
+    let condition = assertion.condition.as_deref();
+    let binding = forall_binding(condition);
+    let Some((variable, _)) = binding else {
+        return Vec::new();
+    };
+    let mut attributes = Vec::new();
+    let mut in_guard = false;
+    for part in condition_parts(condition.unwrap_or_default()) {
+        // A `&&` inside the guard starts a part without the word `where`.
+        in_guard =
+            part.text.starts_with("where ") || (in_guard && !part.text.starts_with("forall "));
+        if !in_guard {
+            continue;
+        }
+        let paths = part
+            .words
+            .iter()
+            // Every second piece of a word is inside its quotes.
+            .flat_map(|word| word.raw.split('"').step_by(2))
+            .flat_map(|text| text.split(|c| "=!<>&|()[],".contains(c)));
+        for path in paths {
+            let read_through_variable = path
+                .strip_prefix(variable)
+                .and_then(|rest| rest.strip_prefix('.'))
+                .is_some_and(|rest| !rest.is_empty());
+            if read_through_variable {
+                attributes.push(AttributeId::bound(path, binding));
+            }
+        }
+    }
+    attributes
 }
 
 /// The subject an assertion is compared under: its own, else the one of its
@@ -2666,13 +2713,15 @@ mod tests {
     fn full_attribute_id_replaces_the_forall_variable_by_its_type() {
         let typed = |id: &str, alias: &str| (id.to_owned(), Some(alias.to_owned()));
         assert_eq!(
-            full_attribute_id("b.color", Some("forall b : design_ui.Button")),
+            full_attribute_id("b.color", Some(("b", "design_ui.Button"))),
             typed("design_ui.Button.color", "design_ui.color")
         );
         assert_eq!(
             full_attribute_id(
                 "o.total.amount",
-                Some("modality=MustNot && forall o : Order && where o.kind == x")
+                forall_binding(Some(
+                    "modality=MustNot && forall o : Order && where o.kind == x"
+                ))
             ),
             typed("Order.total.amount", "total.amount")
         );
@@ -2685,7 +2734,7 @@ mod tests {
             ("b.color", None),
         ] {
             assert_eq!(
-                full_attribute_id(property, condition),
+                full_attribute_id(property, forall_binding(condition)),
                 (property.to_owned(), None),
                 "{property} {condition:?}"
             );
@@ -2803,6 +2852,64 @@ mod tests {
             identity_claim("b", None, cta, "ac1.needs", Op::Equals, text("B")),
         ]);
         assert!(report.conflicts.is_empty());
+    }
+
+    /// The name check of `raki propose` reads the attributes of a guard
+    /// through this function: every path read through the `forall` variable,
+    /// as a full attribute id.
+    #[test]
+    fn guard_attributes_are_the_paths_read_through_the_forall_variable() {
+        let ids = |condition: Option<&str>| -> Vec<String> {
+            let mut a = assertion("a", "c.exit_code", AssertionOperator::Equals, text("2"));
+            a.condition = condition.map(str::to_owned);
+            guard_attributes(&a)
+                .iter()
+                .map(|id| id.as_str().to_owned())
+                .collect()
+        };
+        assert_eq!(
+            ids(Some(
+                "modality=May && forall c : raki.Call && where c.kind == usage and c.code != 2 \
+                 or other.path == 1 and c.note == \"see c.hidden and c.more\""
+            )),
+            ["raki.Call.kind", "raki.Call.code", "raki.Call.note"]
+        );
+        let alias = {
+            let mut a = assertion("a", "c.exit_code", AssertionOperator::Equals, text("2"));
+            a.condition = Some("forall c : raki.Call && where c.kind == usage".to_owned());
+            guard_attributes(&a)[0].alias().map(str::to_owned)
+        };
+        assert_eq!(alias.as_deref(), Some("raki.kind"));
+        // Without spaces, and joined by `&&`; a second `forall` ends the guard.
+        assert_eq!(
+            ids(Some(
+                "forall c : raki.Call && where c.kind==usage && (c.code>=2||c.size<3) && \
+                 c.note==\"a && c.hidden==1\" && forall c.d : raki.Other"
+            )),
+            [
+                "raki.Call.kind",
+                "raki.Call.code",
+                "raki.Call.size",
+                "raki.Call.note"
+            ]
+        );
+        // Both sides of an operator are read.
+        assert_eq!(
+            ids(Some(
+                "forall c : raki.Call && where c.kind == c.knd and c.size<c.max"
+            )),
+            [
+                "raki.Call.kind",
+                "raki.Call.knd",
+                "raki.Call.size",
+                "raki.Call.max"
+            ]
+        );
+        // The variable is matched whole: `cc.kind` is not read through `c`.
+        assert!(ids(Some("forall c : raki.Call && where cc.kind == usage")).is_empty());
+        assert!(ids(Some("forall c : raki.Call")).is_empty());
+        assert!(ids(Some("where c.kind == usage")).is_empty());
+        assert!(ids(None).is_empty());
     }
 
     #[test]

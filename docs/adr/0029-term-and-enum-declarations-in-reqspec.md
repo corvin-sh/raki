@@ -297,9 +297,10 @@ these keys and is what it was. The schema stays `hueraki.spec-report.v2`.
 - **A term is found by the last segment of the `forall` type only.** Two
   modules that each have an `Order` share the one term of the spec.
 - **No did-you-mean for names.** An unknown attribute or type name in a
-  claim is not reported here.
-- **The MCP tools, `raki vocab` and the `propose` name warnings are not
-  changed.**
+  claim is not reported by the parser. The name check of `propose` reads
+  the declarations and names the declared attributes of the term
+  ([ADR-0027](0027-fragment-name-check-and-vocabulary.md) sections 1 and 2).
+- **The MCP tools and `raki vocab` are unchanged.**
 
 ## Related
 
