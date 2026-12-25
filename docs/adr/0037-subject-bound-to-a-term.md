@@ -159,10 +159,12 @@ The solver reads the type from the condition text, as it reads a `forall`
 line, so the formula of a constraint carries it in `condition=` and nothing
 else of the formula changes. The profile of a property under
 `subject <name> : <Type>` is that of `v.<property>` under `forall v : <Type>`:
-the first word of the property is an attribute of the type and names no
+a property that is one bare word is an attribute of the type and names no
 profile, so the attribute `security` does not move the assertion to the
 security profile. An unbound `security` does, and is not compared with it, as
-it is not compared with the `forall` twin. A `where` line of the block names no
+it is not compared with the `forall` twin. A property whose alias starts with
+the prefix of a profile (`security.level`, `security(x)`) has that profile, as
+section 4 says. A `where` line of the block names no
 profile either: `where x.k == api.z` there does not move the assertion. The
 name of the subject is not part of the condition text.
 

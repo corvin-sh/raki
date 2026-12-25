@@ -905,12 +905,12 @@ fn full_attribute_id(
 /// copy of the rule.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct AttributeId {
-    /// The property, with a leading `forall` variable replaced by its
-    /// `forall` type.
+    /// The property, or the typed id: the type of a `forall` line in place of
+    /// its variable, or the term of `subject <name> : <Term>` before it.
     id: String,
-    /// Set only for a `forall`-typed id: the id with the last segment of the
-    /// `forall` type removed, which is how an id written without a `forall`
-    /// names the same attribute.
+    /// Set only for an id typed by a `forall` line or by a bound subject
+    /// (`subject <name> : <Term>`): the id with the last segment of the type
+    /// removed, which is how an id written with no type names the attribute.
     alias: Option<String>,
 }
 
@@ -4768,8 +4768,8 @@ mod tests {
         assert_eq!(report.conflicts.len(), 1);
     }
 
-    /// The type of a bound subject is part of the formula (in `condition=`),
-    /// so a constraint read back from its formula is compared the same way.
+    /// The type of a bound subject is part of the formula (in `condition=`), so
+    /// a decoded atom has the same type and id. It is not compared (`from_formula`).
     #[test]
     fn formula_round_trip_keeps_the_type_of_a_bound_subject() {
         let claim = subject_claim(

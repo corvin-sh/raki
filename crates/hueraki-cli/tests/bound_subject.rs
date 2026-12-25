@@ -707,7 +707,9 @@ fn a_bound_subject_keeps_the_profile_of_the_kind_of_its_claim() {
 /// A bound subject meets the unbound block of its name in a claim of the same
 /// kind, for every kind and wherever the prefix of a profile stands in the
 /// alias. The bare attribute `security` names no profile and the unbound
-/// property `security` does, so these two are not compared.
+/// property `security` does, so these two are not compared. `security(x)` is
+/// not a bare word: its alias starts with the prefix of a profile, as
+/// `security.level` does, so it is compared.
 #[test]
 fn a_bound_subject_meets_the_unbound_block_of_its_name_in_every_kind() {
     for kind in [
@@ -728,6 +730,7 @@ fn a_bound_subject_meets_the_unbound_block_of_its_name_in_every_kind() {
             ("accessibility.Button", "color", "accessibility.color", 1),
             ("shop.api.Button", "color", "shop.api.color", 1),
             ("Button", "security", "security", 0),
+            ("Button", "security(x)", "security(x)", 1),
         ] {
             let subject = format!("subject ui.x : {ty}");
             let red = format!("must {attribute} == red");

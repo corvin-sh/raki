@@ -6709,7 +6709,7 @@ policy solver_solve_claims_and_backend
   must s.solver_backend_solve == decodes_formulas_only_sat_else_unknown
 }
 
-source s2_solver_l193_219 = markdown("docs/solver.md") lines 236..269 hash "1b9e728c2b6a7dbf"
+source s2_solver_l193_219 = markdown("docs/solver.md") lines 241..321 hash "395caaf88965686c"
 
 policy solver_attribute_id_identity_alias_and_reach
   owner cli_crew
