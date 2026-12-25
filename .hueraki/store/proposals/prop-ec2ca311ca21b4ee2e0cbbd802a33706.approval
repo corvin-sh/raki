@@ -1,9 +1,0 @@
-schema: raki.proposal.v1
-proposal: prop-ec2ca311ca21b4ee2e0cbbd802a33706
-approved-by: cli_crew
-approved-on: 2026-12-25
-via: pipe
-spec-version: 990472d2f8b0b4c8
-token-sha256: 5e688c7e5d960b6cfb87ae83031d8a6975846b5549c8db83fb6aac783808a4ca
-retire-confirmed: claim_show_names_lists_spec_vocabulary cli_crew
-retire-confirmed: claim_mcp_propose_inherits_overlay_spec_variable cli_crew

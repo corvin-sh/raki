@@ -354,6 +354,28 @@ fn supersede_keeps_the_names_of_the_retired_claim_known() {
     );
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert!(!run.stderr.contains("name warning"), "{}", run.stderr);
+
+    // Under a declared term too: `days` is known only because the retired
+    // claim uses it. A name that neither the term nor a claim has still fails.
+    let under_term = |name: &str, attribute: &str, limit: u32| {
+        claim(name, "alice", "", limit)
+            .replace("subject shop.cart", "forall c : shop.Coupon")
+            .replace("cart.limit", &format!("c.{attribute}"))
+    };
+    let ws = Workspace::new(&format!(
+        "{HEAD}\nterm Coupon owner alice \"A code that lowers a price.\"\n  attr uses : Integer\n{}",
+        under_term("old_days", "days", 30)
+    ));
+    let flags = ["--supersede", "claim_old_days", "--strict-names"];
+    for attribute in ["days", "uses"] {
+        let run = ws.propose(&under_term("new_rule", attribute, 14), &flags);
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        assert!(!run.stderr.contains("name warning"), "{}", run.stderr);
+    }
+    let run = ws.propose(&under_term("new_rule", "dayz", 14), &flags);
+    assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
+    let text = "attribute \"dayz\" is not declared on term \"Coupon\"; declared: uses";
+    assert!(run.stderr.contains(text), "{}", run.stderr);
 }
 
 /// CRLF line ends, comments, a tab indent and trailing spaces in the head

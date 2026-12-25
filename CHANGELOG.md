@@ -4,12 +4,6 @@ All notable changes to this project are recorded here.
 
 ## Unreleased
 
-- A word declared with `term`, in the spec or in the candidate, is a known name
-  for `raki propose`: the matching `forall` type and the `attr` names of the
-  term give no name warning and pass `--strict-names`. An attribute the term
-  does not declare is still reported, and so is a type with another module
-  prefix than the one that claims in force use. `raki show --names` lists the declared
-  terms after the other names, with the new kind `term`. See ADR-0036.
 - `raki propose --supersede CLAIM-ID` (repeatable) retires claims of the spec
   in the same proposal that adds the new ones. The candidate is judged against
   the spec as it would be after the change; when that gives another winner to a
@@ -17,9 +11,10 @@ All notable changes to this project are recorded here.
   refused until the call names each retired claim with the new flag
   `--retire CLAIM-ID`, and the approval record keeps them. `apply` refuses an
   approval that confirms other claims than the proposal retires; it sets the
-  status `superseded` in the head of each and changes nothing else in it. A retired claim above the priority cap needs
-  `approve --allow-priority`. The MCP tools have the arguments `supersede`
-  (`propose`) and `retire` (`approve`). See ADR-0035.
+  status `superseded` in the head of each and changes nothing else in it. A
+  retired claim above the priority cap needs `approve --allow-priority`. The
+  MCP tools have the arguments `supersede` (`propose`) and `retire`
+  (`approve`). See ADR-0035.
 - Two lines that ReqSpec accepts but that do not say what they seem to say now
   give a warning with the claim, the line and what to write instead: a `where`
   in a block without `forall`, and `must not` in two words (also `may not`,
@@ -28,6 +23,22 @@ All notable changes to this project are recorded here.
   not change. `raki check` now also prints the other parse advisories of the
   spec on stderr, with `--format text` and with `--format json`, as the other
   commands do.
+- The name check of `raki propose` reads the `term`, `attr` and `enum`
+  declarations of the spec, of the `--overlay-spec` file and of the candidate
+  itself. A `forall` type that names a declared term or enum, and an attribute
+  the term declares, are known names also when no claim uses them yet, so a
+  candidate that brings its own `term` has no name warning. An attribute that a
+  declared term does not have, in an assertion or in a `where` guard, gives
+  `unknown_attribute` with a text that names the term and lists its declared
+  attributes (`attribute "valid_hours" is not declared on term "ResetLink";
+  declared: valid_minutes`); its JSON object gains `term` and
+  `declared_attributes`. With `--strict-names`, and with `strict_names` of the
+  MCP `propose` tool, that warning is the status `name_warnings`. A spec
+  without declarations gets the warnings it got before.
+- `raki show --names` lists a declared term as the `forall` type
+  `<module>.<Term>` and each of its attributes as `<module>.<Term>.<attr>`,
+  also when no claim uses them, and an attribute that only a `where` guard
+  under a declared term reads.
 - A double-quoted value in a `where` guard may contain spaces, and `and`, `or`,
   `&&` and `==` inside the quotes are plain text: `x.k == "a b"` and
   `x.k == "a c"` are now disjoint. A `where` or `forall` line with an odd number

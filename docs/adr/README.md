@@ -5,11 +5,6 @@ Each file `NNNN-title.md` in this directory records one decision. An ADR with
 
 ## Records that replace a sentence of an earlier one
 
-- [ADR-0036](0036-declared-terms-are-known-names.md), declared terms are known
-  names: adds the terms of [ADR-0029](0029-term-and-enum-declarations.md) to
-  the vocabulary of [ADR-0027](0027-fragment-name-check-and-vocabulary.md)
-  section 1 and to the names list of
-  [ADR-0033](0033-mcp-show-tool-and-strict-names.md) section 4.
 - [ADR-0035](0035-propose-supersede.md), `propose --supersede`: replaces what
   `apply` writes in [ADR-0015](0015-propose-approve-apply.md) section 6 for a
   proposal that retires claims, adds lines to the proposal record of ADR-0015

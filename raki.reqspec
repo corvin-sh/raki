@@ -981,7 +981,7 @@ policy different_attributes_do_not_conflict
   must_not p.pair_solver_outcome == conflict
 }
 
-source propose_name_warning_adr = markdown("docs/adr/0027-fragment-name-check-and-vocabulary.md") lines 80..82
+source propose_name_warning_adr = markdown("docs/adr/0027-fragment-name-check-and-vocabulary.md") lines 133..135
 
 policy propose_warns_on_unreachable_fragment_name
   owner cli_crew
@@ -989,13 +989,28 @@ policy propose_warns_on_unreachable_fragment_name
   source propose_name_warning_adr
 {
   forall p : raki.ProposeNameCheckRun
-  where p.fragment_name_reaches_spec_claim == no
+  where p.fragment_name_reaches_spec_claim == no and p.fragment_name_is_declared == no
   must p.name_warning_report == printed
   must p.default_propose_status == unchanged
   must p.default_propose_exit_code == unchanged
 }
 
-source strict_names_adr = markdown("docs/adr/0027-fragment-name-check-and-vocabulary.md") lines 96..99
+source propose_declared_names_adr = markdown("docs/adr/0027-fragment-name-check-and-vocabulary.md") lines 43..58 hash "ec5b804e901bdad5"
+
+policy propose_name_check_reads_declarations
+  owner cli_crew
+  priority P1
+  source propose_declared_names_adr
+{
+  forall d : raki.ProposeDeclaredNameRun
+  must d.declared_term_as_forall_type == known_name
+  must d.declared_attribute_of_its_term == known_name
+  must d.declared_enum_name == known_name
+  must d.declarations_read_from == spec_overlay_spec_and_fragment
+  must d.undeclared_attribute_under_declared_term_report == term_and_its_declared_attributes
+}
+
+source strict_names_adr = markdown("docs/adr/0027-fragment-name-check-and-vocabulary.md") lines 152..155
 
 policy strict_names_fails_on_name_warning
   owner cli_crew
@@ -3141,7 +3156,6 @@ policy mcp_propose_inherits_overlay_spec_variable
   owner cli_crew
   priority P1
   source adr0020_l237_238
-  status superseded
 {
   forall t : raki.McpProposeOverlay
   must t.mcp_propose_new_arguments == 0
@@ -6185,7 +6199,7 @@ policy ingest_owner_directory_and_priority_rows
 # states only what the code does today (built code is the source of truth).
 # ----
 
-source b1_reqspec_l625_632 = markdown("docs/reqspec.md") lines 676..683 hash "95b848e4701ab987"
+source b1_reqspec_l625_632 = markdown("docs/reqspec.md") lines 675..682 hash "95b848e4701ab987"
 
 policy core_id_types_reject_invalid_identifiers
   owner cli_crew
@@ -6862,7 +6876,7 @@ policy show_unknown_claim_is_missing_input
 
 source mcp_show_bound_adr = markdown("docs/adr/0033-mcp-show-tool-and-strict-names.md") lines 53..71 hash "50b552055bd9746f"
 source show_names_adr = markdown("docs/adr/0033-mcp-show-tool-and-strict-names.md") lines 89..93 hash "5c40e3747c049c85"
-source mcp_strict_names_adr = markdown("docs/adr/0033-mcp-show-tool-and-strict-names.md") lines 108..120 hash "0c502100fb43ffc9"
+source mcp_strict_names_adr = markdown("docs/adr/0033-mcp-show-tool-and-strict-names.md") lines 113..125 hash "0c502100fb43ffc9"
 
 policy mcp_show_result_is_bounded
   owner cli_crew
@@ -6882,7 +6896,6 @@ policy show_names_lists_spec_vocabulary
   owner cli_crew
   priority P1
   source show_names_adr
-  status superseded
 {
   forall s : raki.ShowNamesRun
   must s.show_names_content == subjects_then_forall_types_then_full_attribute_ids
@@ -7086,70 +7099,4 @@ policy mcp_approve_takes_retire
   forall t : raki.McpApproveTool
   must t.mcp_approve_retire_argument == optional_array_of_claim_ids
   must t.mcp_approve_without_retire_of_a_retired_claim == refused_naming_the_claims
-}
-
-source declared_term_known_adr = markdown("docs/adr/0036-declared-terms-are-known-names.md") lines 39..53 hash "1306ee40320c0741"
-source undeclared_attribute_adr = markdown("docs/adr/0036-declared-terms-are-known-names.md") lines 54..61 hash "dbd1a2c14e7d0fb4"
-source show_names_terms_adr = markdown("docs/adr/0036-declared-terms-are-known-names.md") lines 65..72 hash "689278d975ce98a4"
-
-policy declared_term_is_a_known_name
-  owner cli_crew
-  priority P1
-  source declared_term_known_adr
-{
-  forall p : raki.ProposeNameCheckRun
-  where p.forall_type_known_through_a_declared_term == yes
-  must p.declared_term_forall_type == known_entity
-  must p.declared_term_attr_names == known_attributes
-}
-
-policy term_stands_for_the_types_in_use
-  owner cli_crew
-  priority P1
-  source declared_term_known_adr
-{
-  forall p : raki.ProposeNameCheckRun
-  where p.claims_in_force_use_the_term_under == another_full_type
-  must p.other_module_prefix_report == unknown_entity_naming_the_type_in_use
-  must p.claim_retired_by_the_same_proposal_counts_as == in_force
-}
-
-policy undeclared_attribute_of_a_term_is_reported
-  owner cli_crew
-  priority P1
-  source undeclared_attribute_adr
-{
-  forall p : raki.ProposeNameCheckRun
-  where p.attribute_declared_by_term_or_used_by_a_claim == no
-  must p.undeclared_attribute_report == unknown_attribute
-}
-
-policy show_names_lists_declared_terms
-  owner cli_crew
-  priority P1
-  source show_names_terms_adr
-{
-  forall s : raki.ShowNamesRun
-  must s.show_names_declared_terms == listed_last_with_their_attributes
-}
-
-policy show_names_lists_names_then_declared_terms
-  owner cli_crew
-  priority P1
-  source show_names_terms_adr
-{
-  forall s : raki.ShowNamesRun
-  must s.show_names_content == subjects_then_forall_types_then_full_attribute_ids_then_declared_terms
-  must s.show_names_vocabulary == same_as_the_name_check_of_propose
-  must s.show_names_status == ok
-}
-
-policy mcp_propose_overlay_comes_from_the_server_variable
-  owner cli_crew
-  priority P1
-  source adr0020_l237_238
-{
-  forall t : raki.McpProposeOverlay
-  must t.mcp_propose_overlay_arguments == 0
-  must t.mcp_child_overlay_spec_variable == inherited_from_the_server
 }

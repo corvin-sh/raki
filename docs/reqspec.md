@@ -577,8 +577,7 @@ Not checked, and without any diagnostic or warning: an attribute no term
 declares; a `forall` type that names no term; a block with a `subject` and
 no `forall` (a subject names one thing, not a type); operators other than
 `==` and `!=`; the `where` guard; values of an attribute whose type is not
-an enum. Unknown names are reported by `raki propose` only; a declared term and
-its attributes are known names there
+an enum. Unknown names are reported by `raki propose` only
 ([Name check](reference/cli.md#name-check-of-propose)). A
 declaration adds no claim and no assertion: `conflicts`, `resolve` and the
 conflict identity do not read it.

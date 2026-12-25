@@ -3913,6 +3913,79 @@ fn claim_mcp_propose_strict_names_records_nothing() {
     }
 }
 
+/// `claim_propose_name_check_reads_declarations` through the server: with
+/// `strict_names` an attribute that a declared term does not have is the
+/// status `name_warnings`, the warning names the term and lists its
+/// declared attributes, and the store has no proposal. A claim on a declared
+/// attribute that no claim uses yet is `ok`.
+#[test]
+fn strict_names_reports_the_declared_attributes_of_a_term_and_stores_nothing() {
+    let ws = Workspace::new("declared-names");
+    ws.write(
+        SPEC_FILE,
+        &format!(
+            "{SPEC}term Link owner al \"A link sent by email.\"\n  \
+             attr valid_minutes : Integer\n  attr audience : String\n"
+        ),
+    );
+    ws.link("REQ-INV-001", "claim_a", "alpha");
+    let before = ws.everything();
+    let fragment = |attribute: &str| {
+        format!(
+            "requirement c\n  owner al\n  priority P1\n  source pol\n{{\n  \
+             forall l : m.Link\n  must l.{attribute} == 24\n}}\n"
+        )
+    };
+    let mut server = ws.server();
+
+    let strict = server.call(
+        "propose",
+        &strict_args(&fragment("valid_hours"), "declared-key-0001"),
+    );
+    assert_eq!(
+        (strict.status(), strict.is_error),
+        ("name_warnings", false),
+        "{}",
+        strict.raw
+    );
+    let line = "name warning: claim=claim_c kind=unknown_attribute name=m.Link.valid_hours: \
+                attribute \"valid_hours\" is not declared on term \"Link\"; declared: \
+                valid_minutes, audience";
+    assert_eq!(strict.envelope().get("diagnostics").messages(), [line]);
+    let warnings = strict
+        .envelope()
+        .get("summary")
+        .find("name_warnings")
+        .expect("name_warnings")
+        .arr();
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0].get("kind").str(), "unknown_attribute");
+    assert_eq!(warnings[0].get("name").str(), "m.Link.valid_hours");
+    assert_eq!(warnings[0].get("term").str(), "Link");
+    let declared: Vec<&str> = warnings[0]
+        .get("declared_attributes")
+        .arr()
+        .iter()
+        .map(|name| name.str())
+        .collect();
+    assert_eq!(declared, ["valid_minutes", "audience"]);
+    assert_eq!(ws.everything(), before, "a strict_names call wrote");
+    assert!(!ws.store_dir().join("proposals").exists());
+
+    let known = server.call(
+        "propose",
+        &strict_args(&fragment("valid_minutes"), "declared-key-0002"),
+    );
+    assert_eq!(known.status(), "ok", "{}", known.raw);
+    assert!(known
+        .envelope()
+        .get("summary")
+        .find("name_warnings")
+        .is_none());
+    assert_eq!(ws.everything(), before, "a strict_names call wrote");
+    assert_eq!(server.finish().0, 0);
+}
+
 /// A conflict and a claim above the priority cap are reported before a name
 /// warning; a value that is not a boolean, and a call without the required
 /// key, are refused before any command runs.
