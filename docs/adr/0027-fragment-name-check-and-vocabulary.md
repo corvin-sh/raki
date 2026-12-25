@@ -40,6 +40,11 @@ The vocabulary is read from the claims of the spec, whatever their status:
   section 1), with the entities of its block: the subject, the `forall`
   type, or both.
 
+A `pre` or `always` line of a claim holds a predicate and no property: it
+adds no attribute to the vocabulary, so `raki show --names` lists none for
+it and the name check knows none by it. The subject and the block type of
+its claim are entities as for any other line.
+
 One rule does not read every claim: the rule of a term under a new full
 type, at the end of this section, reads only the claims in force, those
 whose status is not `rejected`, `superseded` or `waived`. The names of a
@@ -135,6 +140,20 @@ the claim is compared with claims under every subject, and names those
 subjects. A subject-less claim is not unreachable: it overlaps every
 subject, so the warning is about reaching more than the author may mean.
 
+**A line without a property.** A `pre` line and an `always` line hold a
+predicate and no property, so they name no attribute. Such a line of a
+fragment gets no `unknown_attribute`, no `not_under_subject` and no
+`no_subject` warning, in every block: under a bound subject, under a
+`forall` line, under a `subject` line without a type and with no subject.
+This holds whether or not a claim of the spec has such a line. The solver
+compares a `pre` or `always` line with no other line, so none of the three
+warnings would be true of it. The subject and the type of its block are
+checked as for any other line and can get `unknown_entity`. A property that
+is named `pre` or `always` and stands on a `must`, `must_not`, `should`,
+`may` or `post` line is an attribute and is checked as one. A `pre` or
+`always` line of the spec adds no attribute to the vocabulary (section 1),
+so it makes no such property a known name.
+
 **Under a declared term.** When the `forall` type of the block names a
 declared term and the assertion reads an attribute through the `forall`
 variable that reaches no base assertion, the term decides: an attribute the
@@ -171,7 +190,8 @@ the name check there by its name and by its alias, also when no claim
 asserts it: an `attr` line of a declared term, and an attribute that only a
 `where` guard under a declared term reads. An attribute that is not on the
 list gives `unknown_attribute` with the text `is used by no claim of the
-spec`.
+spec`. A `pre` or `always` line of the spec is not on the list: it names no
+attribute (section 1).
 
 **A term under a new full type.** When the type of the block, of its
 `forall` line or of its bound subject, names a declared term, and claims in
@@ -265,7 +285,9 @@ on its list.
 - `raki.reqspec` gains `claim_propose_warns_on_unreachable_fragment_name`
   and `claim_strict_names_fails_on_name_warning`, with the declarations
   `claim_propose_name_check_reads_declarations`, and with the rule of a term
-  under a new full type `claim_propose_warns_on_term_under_new_full_type`.
+  under a new full type `claim_propose_warns_on_term_under_new_full_type`,
+  and with the rule of a line without a property
+  `claim_propose_name_check_skips_lines_without_property`.
   The claim of `raki vocab` was retired with the command (ADR-0031).
 - The envelope has one more status, `name_warnings`.
 - An agent can run `raki show --names` before it writes a fragment, and a

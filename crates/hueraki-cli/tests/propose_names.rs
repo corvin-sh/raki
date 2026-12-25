@@ -3,7 +3,8 @@
 //! `propose`"; `claim_propose_warns_on_unreachable_fragment_name`,
 //! `claim_strict_names_fails_on_name_warning`,
 //! `claim_propose_name_check_reads_declarations`,
-//! `claim_propose_warns_on_term_under_new_full_type`).
+//! `claim_propose_warns_on_term_under_new_full_type`,
+//! `claim_propose_name_check_skips_lines_without_property`).
 //!
 //! The solver compares two assertions only when they are the same attribute
 //! under overlapping subjects. A fragment written in names the spec does not
@@ -2142,4 +2143,140 @@ fn help_lists_strict_names() {
     assert_eq!(run.code, Some(0));
     assert!(run.stdout.contains("[--strict-names]"));
     assert!(run.stdout.contains("name_warnings"));
+}
+
+// ---------------------------------------------------------------------------
+// A line without a property: `pre` and `always`
+// ---------------------------------------------------------------------------
+
+/// `docs/examples/checkout.reqspec` of this repository: a spec with claims,
+/// one of which (under the subject `conflict.lifecycle`) has an `always` line.
+fn checkout_spec() -> String {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../docs/examples/checkout.reqspec")
+        .canonicalize()
+        .expect("docs/examples/checkout.reqspec")
+        .to_str()
+        .expect("utf-8 path")
+        .to_owned()
+}
+
+/// A fragment claim `zz` in the words of the checkout example.
+fn checkout_fragment(body: &[&str]) -> String {
+    let mut text =
+        String::from("requirement zz\n owner alice\n priority P1\n source product_note\n{\n");
+    for line in body {
+        text.push_str(&format!(" {line}\n"));
+    }
+    text.push_str("}\n");
+    text
+}
+
+/// `claim_propose_name_check_skips_lines_without_property`: a `pre` or an
+/// `always` line has no property, so it gives no name warning, whether a
+/// claim of the spec has such a line (`always`) or none has (`pre`). Under a
+/// bound subject and under `forall` the run passes with `--strict-names`.
+#[test]
+fn a_pre_or_always_line_gives_no_name_warning_with_strict_names() {
+    let spec = checkout_spec();
+    let dir = TempDir::new();
+    for head in [
+        "subject u.x : design_ui.Button",
+        "forall b : design_ui.Button",
+    ] {
+        for line in ["pre loaded(b)", "always shown(b)"] {
+            let fragment = dir.write("c.reqspec", &checkout_fragment(&[head, line]));
+            for extra in [&["--strict-names"][..], &[]] {
+                let mut args = vec!["propose", spec.as_str(), "--claims", fragment.as_str()];
+                args.extend_from_slice(extra);
+                let run = raki(&args);
+                assert_eq!(
+                    run.code,
+                    Some(0),
+                    "{head} / {line}: {} {}",
+                    run.stdout,
+                    run.stderr
+                );
+                assert!(
+                    !run.stderr.contains("name warning"),
+                    "{head} / {line}: {}",
+                    run.stderr
+                );
+                assert!(run.stdout.contains("ok: introduced=0 "), "{}", run.stdout);
+            }
+        }
+    }
+}
+
+/// A `pre` line hides no other name: an unknown attribute beside it is the
+/// one name warning, and `--strict-names` exits 1 on it.
+#[test]
+fn a_pre_line_beside_an_unknown_attribute_leaves_that_warning() {
+    let spec = checkout_spec();
+    let dir = TempDir::new();
+    let fragment = dir.write(
+        "c.reqspec",
+        &checkout_fragment(&[
+            "subject u.x : design_ui.Button",
+            "pre loaded(b)",
+            "must nosuch == 1",
+        ]),
+    );
+    let run = raki(&["propose", &spec, "--claims", &fragment, "--strict-names"]);
+    assert_eq!(run.code, Some(1), "{} {}", run.stdout, run.stderr);
+    let lines = warning_lines(&run.stderr);
+    assert_eq!(lines.len(), 1, "{}", run.stderr);
+    assert!(
+        lines[0].contains("kind=unknown_attribute name=design_ui.Button.nosuch:"),
+        "{}",
+        lines[0]
+    );
+    let default = raki(&["propose", &spec, "--claims", &fragment]);
+    assert_eq!(default.code, Some(0), "{}", default.stderr);
+    assert_eq!(warning_lines(&default.stderr), lines);
+}
+
+/// A property named `always` on a `must` line is an attribute. The `always`
+/// line that checkout.reqspec has under the same subject is not on the names
+/// list, so `--strict-names` exits 1 on the unknown attribute.
+#[test]
+fn a_must_line_named_always_is_unknown_beside_an_always_line_of_the_spec() {
+    let spec = checkout_spec();
+    let dir = TempDir::new();
+    let fragment = dir.write(
+        "c.reqspec",
+        &checkout_fragment(&["subject conflict.lifecycle", "must always == 1"]),
+    );
+    let run = raki(&["propose", &spec, "--claims", &fragment, "--strict-names"]);
+    assert_eq!(run.code, Some(1), "{} {}", run.stdout, run.stderr);
+    let lines = warning_lines(&run.stderr);
+    assert_eq!(lines.len(), 1, "{}", run.stderr);
+    assert!(
+        lines[0].contains("kind=unknown_attribute name=always:"),
+        "{}",
+        lines[0]
+    );
+}
+
+/// `claim_show_names_omits_lines_without_property`: checkout.reqspec has an
+/// `always` line and no `pre` line, and its names list has no attribute for
+/// either word. The subject of the claim with the `always` line is listed.
+#[test]
+fn show_names_lists_no_attribute_for_a_pre_or_an_always_line() {
+    let spec = checkout_spec();
+    let run = raki(&["show", &spec, "--names"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(
+        run.stdout
+            .lines()
+            .any(|line| line == "subject conflict.lifecycle"),
+        "{}",
+        run.stdout
+    );
+    for line in run.stdout.lines() {
+        assert!(
+            !line.starts_with("attribute always") && !line.starts_with("attribute pre"),
+            "{line}"
+        );
+    }
 }

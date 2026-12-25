@@ -253,10 +253,14 @@ the block of a bound subject as it reads a block with `forall`:
 - the name of a bound subject is not checked: it gives no `unknown_entity`,
   since the block is compared through its type;
 - `not_under_subject` uses the overlap of section 4, and is not given for a
-  declared attribute or for a `pre` or `always` line.
+  declared attribute;
+- a `pre` or `always` line has no property and gets no `unknown_attribute`,
+  `not_under_subject` or `no_subject` warning, as in every other block
+  (ADR-0027 section 2).
 
 `raki show --names` lists the type of a bound subject with the `forall`
-types and its attributes by their full id.
+types and its attributes by their full id. A `pre` or `always` line of the
+block adds no attribute to the list.
 
 An unbound subject gets none of this, as before.
 
