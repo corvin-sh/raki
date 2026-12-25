@@ -89,8 +89,9 @@ help:
 	@echo "                   then the unclaimed-code check, then the self-tests of scripts/public-check.sh and scripts/raki-checkout.sh (where present), then tools/export-public-selftest.sh (export of HEAD, leak guard, verify of the export)"
 	@echo "  export-public COMMIT=... TARGET=... [NAMES=...] (default \$$HOME/.config/publish-guard/names.txt; missing = exit 2)"
 	@echo "                   Build the public export of COMMIT in the empty directory TARGET, run the leak guard and make verify there; never pushes"
-	@echo "  install          Install raki release binary for the current user (~/.cargo/bin)"
-	@echo "  install-source   Build and install raki from source"
+	@echo "  install          Build and install raki from the checkout into PREFIX/bin (default ~/.cargo/bin)"
+	@echo "  install-source   Alias of install"
+	@echo "  install-bin      Download a raki release binary into PREFIX/bin instead (needs gh and a published release)"
 	@echo "  uninstall        Remove the user-installed raki"
 	@echo "  update           git pull --ff-only + reinstall raki"
 	@echo "  clean            cargo clean"
@@ -216,13 +217,20 @@ verify:
 # uses PUBLISH_GUARD_NAMES, then $HOME/.config/publish-guard/names.txt. A
 # missing, unreadable or empty names file fails the export with exit 2.
 # Nothing is pushed.
-# TARGET is also the platform triple of `make install`, which has a default,
-# so it counts here only when given on the command line.
+# TARGET is also the platform triple of `make install-bin`, which has a
+# default, so it counts here only when given on the command line.
 export-public:
 	@sh tools/export-public.sh "$(COMMIT)" "$(if $(filter command line,$(origin TARGET)),$(TARGET))" $(if $(NAMES),"$(NAMES)")
 
-install: install-bin
+# Build the code of this checkout, on whatever branch, and install it under
+# PREFIX (the binary is $(PREFIX)/bin/raki). Nothing is downloaded.
+install:
+	$(CARGO) install --path crates/$(CLI_CRATE) --locked --force --root "$(PREFIX)"
 
+# Alias of `install`, kept for callers of the old name (`make update`).
+install-source: install
+
+# Download a release binary instead of building. Nothing calls this target.
 install-bin:
 	@if [ "$(TARGET)" = "unsupported" ]; then \
 	  echo "Unsupported platform: $$(uname -s)-$$(uname -m)"; \
@@ -238,9 +246,6 @@ install-bin:
 	tar -xzf "$(DOWNLOAD_DIR)/$(ARCHIVE)" -C "$(DOWNLOAD_DIR)"
 	install -m 0755 "$(DOWNLOAD_DIR)/$(BIN_NAME)" "$(BIN_DIR)/$(BIN_NAME)"
 	@echo "Installed $(BIN_NAME) to $(BIN_DIR)"
-
-install-source:
-	$(CARGO) install --path crates/$(CLI_CRATE) --locked --force
 
 uninstall:
 	-$(CARGO) uninstall $(CLI_CRATE)
