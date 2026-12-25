@@ -3953,6 +3953,18 @@ a base too.
 | `not_under_subject` | The attribute is the same attribute as base assertions, and none of them has a subject that overlaps the subject of the candidate assertion. The warning names the candidate subject and the subjects the spec uses the attribute under. | The full attribute id. |
 | `no_subject` | The candidate assertion has neither a subject nor a `forall`, and every base assertion of the same attribute has a subject. The claim is then compared with claims under every subject, and the warning says so and names those subjects. | The full attribute id. |
 
+A `pre` line and an `always` line hold a predicate and no property, so they
+name no attribute: such a line of the candidate gets no `unknown_attribute`,
+`not_under_subject` or `no_subject` warning, in every block (under a bound
+subject, under `forall`, under a `subject` line without a type, and with no
+subject) and whether or not a claim of the spec has such a line. The solver
+compares these lines with no other line. The subject and the type of the
+block are still checked and can get `unknown_entity`. A property that is
+named `pre` or `always` on a `must`, `must_not`, `should`, `may` or `post` line is
+an attribute and is checked as one. A `pre` or `always` line of the spec is
+not on the list of [`raki show --names`](#the-names-of-a-spec---names) and
+makes no such property a known name.
+
 "The same attribute" as a base assertion is the rule of [ADR-0026](../adr/0026-conflict-identity-by-full-attribute-id.md) section 2 with the `requires`
 exemption of its section 4, and "overlaps" is the subject rule of the
 solver: equal, or one side has none. The check calls the functions of
@@ -4039,7 +4051,8 @@ name check there by its `name` and by its `alias`, also when no claim
 asserts it: an `attr` line of a declared term as `<module>.<Term>.<attr>`
 and `<module>.<attr>`, and an attribute that only a `where` guard under a
 declared term reads. An attribute that is not on the list still gives
-`unknown_attribute` with the text `is used by no claim of the spec`.
+`unknown_attribute` with the text `is used by no claim of the spec`. A
+`pre` or `always` line of the spec is not on the list: it names no attribute.
 
 **Under a bound subject.** A block with `subject <name> : <Type>`
 ([ReqSpec: A subject bound to a term](../reqspec.md#a-subject-bound-to-a-term-subject-name--term),
@@ -4057,7 +4070,7 @@ attribute of the type:
 - the name of a bound subject is not checked, since the block is compared
   through its type;
 - for `not_under_subject`, two bound subjects of the same type overlap
-  whatever their names, as in the solver (`bound_subjects_overlap`); an attribute the term declares, and a `pre` or `always` line, never gives it.
+  whatever their names, as in the solver (`bound_subjects_overlap`); an attribute the term declares never gives it.
 
 #### A term under a new full type
 
@@ -4630,7 +4643,11 @@ not on the list: the name check of `propose` warns about it.
 
 An attribute on the list is known to the name check of `propose` by its
 `name` and by its `alias`, also in a claim without `forall`: the list and
-the check are built by the same code.
+the check are built by the same code. A `pre` or `always` line of a claim
+holds a predicate and no property, so it adds no attribute to the list; the
+subject and the type of its block are listed. A property that is named `pre`
+or `always` on a `must`, `must_not`, `should`, `may` or `post` line is listed
+as any attribute.
 
 A declared `enum` and its values are not on the list: no line is printed
 for them and the kinds stay `subject`, `forall` and `attribute`. The name
@@ -4650,7 +4667,7 @@ raki show docs/examples/checkout.reqspec --names --limit 3 --format json   # exi
 ```
 
 ```json
-{"schema":"raki.spec-report.v1","command":"show","status":"ok","summary":{"names":3,"matched":14,"truncated":true,"next_after":3,"spec_hash":"8212e4133fea8c36"},"items":[{"kind":"subject","name":"api.POST(\"/checkout\")"},{"kind":"subject","name":"checkout.primary_cta"},{"kind":"subject","name":"conflict.lifecycle"}],"diagnostics":[]}
+{"schema":"raki.spec-report.v1","command":"show","status":"ok","summary":{"names":3,"matched":13,"truncated":true,"next_after":3,"spec_hash":"8212e4133fea8c36"},"items":[{"kind":"subject","name":"api.POST(\"/checkout\")"},{"kind":"subject","name":"checkout.primary_cta"},{"kind":"subject","name":"conflict.lifecycle"}],"diagnostics":[]}
 ```
 
 ## Keys of `invariant add` and `lineage attach`

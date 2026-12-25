@@ -981,7 +981,7 @@ policy different_attributes_do_not_conflict
   must_not p.pair_solver_outcome == conflict
 }
 
-source propose_name_warning_adr = markdown("docs/adr/0027-fragment-name-check-and-vocabulary.md") lines 201..203
+source propose_name_warning_adr = markdown("docs/adr/0027-fragment-name-check-and-vocabulary.md") lines 221..223
 
 policy propose_warns_on_unreachable_fragment_name
   owner cli_crew
@@ -995,7 +995,7 @@ policy propose_warns_on_unreachable_fragment_name
   must p.default_propose_exit_code == unchanged
 }
 
-source propose_declared_names_adr = markdown("docs/adr/0027-fragment-name-check-and-vocabulary.md") lines 49..64 hash "ec5b804e901bdad5"
+source propose_declared_names_adr = markdown("docs/adr/0027-fragment-name-check-and-vocabulary.md") lines 54..69 hash "ec5b804e901bdad5"
 
 policy propose_name_check_reads_declarations
   owner cli_crew
@@ -1010,7 +1010,7 @@ policy propose_name_check_reads_declarations
   must d.undeclared_attribute_under_declared_term_report == term_and_its_declared_attributes
 }
 
-source strict_names_adr = markdown("docs/adr/0027-fragment-name-check-and-vocabulary.md") lines 222..225
+source strict_names_adr = markdown("docs/adr/0027-fragment-name-check-and-vocabulary.md") lines 242..245
 
 policy strict_names_fails_on_name_warning
   owner cli_crew
@@ -1023,7 +1023,7 @@ policy strict_names_fails_on_name_warning
   must p.strict_names_clean_fragment_exit_code == 1
 }
 
-source propose_term_full_type_adr = markdown("docs/adr/0027-fragment-name-check-and-vocabulary.md") lines 66..75 hash "389355fe469f8b3f"
+source propose_term_full_type_adr = markdown("docs/adr/0027-fragment-name-check-and-vocabulary.md") lines 71..80 hash "389355fe469f8b3f"
 
 policy propose_warns_on_term_under_new_full_type
   owner cli_crew
@@ -1035,6 +1035,36 @@ policy propose_warns_on_term_under_new_full_type
   must t.new_full_type_name_warning_report == printed_with_the_full_types_in_use
   must t.new_full_type_default_propose_status == unchanged
   must t.new_full_type_default_propose_exit_code == unchanged
+}
+
+source propose_line_without_property_adr = markdown("docs/adr/0027-fragment-name-check-and-vocabulary.md") lines 143..147 hash "9a89b11713d9d347"
+
+policy propose_name_check_skips_lines_without_property
+  owner cli_crew
+  priority P1
+  source propose_line_without_property_adr
+{
+  forall l : raki.ProposeLineWithoutPropertyRun
+  where l.fragment_line_kind == pre_or_always
+  must_not l.line_without_property_unknown_attribute_warning == printed
+  must_not l.line_without_property_not_under_subject_warning == printed
+  must_not l.line_without_property_no_subject_warning == printed
+  must l.line_without_property_block_shapes_covered == bound_subject_forall_plain_subject_and_no_subject
+  must l.line_without_property_subject_and_block_type_check == unchanged
+}
+
+source show_names_without_property_adr = markdown("docs/adr/0027-fragment-name-check-and-vocabulary.md") lines 43..46 hash "f9999802e28cb1b1"
+
+policy show_names_omits_lines_without_property
+  owner cli_crew
+  priority P1
+  source show_names_without_property_adr
+{
+  forall s : raki.ShowNamesRun
+  where s.spec_line_kind == pre_or_always
+  must_not s.line_without_property_attribute_on_names_list == listed
+  must_not s.line_without_property_attribute_for_name_check == known
+  must s.line_without_property_subject_and_block_type_on_names_list == listed
 }
 
 source may_modality_adr = markdown("docs/adr/0028-may-is-compared-against-must-and-must-not.md") lines 43..50

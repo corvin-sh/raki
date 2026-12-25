@@ -8795,8 +8795,9 @@ const NAME_UNKNOWN_ATTRIBUTE: &str = "unknown_attribute";
 const NAME_NOT_UNDER_SUBJECT: &str = "not_under_subject";
 const NAME_NO_SUBJECT: &str = "no_subject";
 
-/// What the name check reads of one assertion: its full
-/// attribute id and the entities of its block.
+/// What the name check reads of one assertion that has a property: its
+/// full attribute id and the entities of its block. A `pre` or an `always`
+/// line ([`is_line_without_property`]) has no such entry.
 struct VocabAssertion {
     attribute: hueraki_solver::AttributeId,
     subject: Option<String>,
@@ -8865,6 +8866,10 @@ impl<'d> SpecVocabulary<'d> {
                     vocabulary.types_in_force.extend(block_type.clone());
                 }
                 vocabulary.forall_types.extend(block_type);
+                // A `pre` or an `always` line names no attribute.
+                if is_line_without_property(assertion) {
+                    continue;
+                }
                 vocabulary.assertions.push(VocabAssertion {
                     attribute: hueraki_solver::AttributeId::of(assertion),
                     subject,
@@ -8882,6 +8887,18 @@ impl<'d> SpecVocabulary<'d> {
             .rsplit_once('.')
             .map_or(forall_type, |(_, tail)| tail);
         self.terms.iter().find(|term| term.name == name)
+    }
+
+    /// Whether the declared term that `block_type` names declares the
+    /// attribute `written` (the name as written after `attr`). `block_type`
+    /// is the type of a block: of its `forall` line or of its bound subject.
+    /// `false` when the type names no declared term.
+    fn term_declares(&self, block_type: &str, written: &str) -> bool {
+        self.declared_term(block_type).is_some_and(|term| {
+            term.attributes
+                .iter()
+                .any(|declared| declared.name == written)
+        })
     }
 
     /// Whether a `forall` type is a known entity: the `forall` type of a
@@ -9037,6 +9054,20 @@ impl NameWarning {
     }
 }
 
+/// Whether an assertion is a line without a property: a `pre` or an
+/// `always` line (operator `Matches` or `Always`). Such a line holds a
+/// predicate and names no attribute, so the solver compares it with no
+/// other line, the vocabulary of a spec has no attribute for it (ADR-0027
+/// section 1) and the name check gives it no attribute warning (section 2).
+/// A property that is named `pre` or `always` on a `must` line
+/// is an attribute like any other.
+fn is_line_without_property(assertion: &hueraki_core::Assertion) -> bool {
+    matches!(
+        assertion.operator,
+        hueraki_core::AssertionOperator::Matches | hueraki_core::AssertionOperator::Always
+    )
+}
+
 /// The name check of `raki propose` (ADR-0027 section 2): the warnings of
 /// the `fragment` claims against the vocabulary, in document order, one per
 /// claim, kind and name. Pure. The vocabulary is the names the `base` claims
@@ -9048,7 +9079,9 @@ impl NameWarning {
 /// full type: the warning names the types in use. In a block with no
 /// `forall` line and no bound subject, an attribute that the names list of
 /// the spec has without a claim ([`SpecVocabulary::listed_without_a_claim`],
-/// under `module`) is a known name by its full id and by its alias.
+/// under `module`) is a known name by its full id and by its alias. A `pre`
+/// or an `always` line has no property ([`is_line_without_property`]): its
+/// subject and its block type are checked, and it gets no attribute warning.
 fn fragment_name_warnings<'a>(
     base: &[hueraki_core::Claim],
     module: &str,
@@ -9084,21 +9117,22 @@ fn fragment_name_warnings<'a>(
                 )
             })
         };
-        // An attribute the block reads through its `forall` variable, or
-        // under its bound subject (`forall` is then the type of the
-        // subject), that reaches no assertion of the base: known when the declared term of
-        // the `forall` type declares it or a guard of the base reads it, else
-        // the warning that names the term and what it declares, built once
-        // per name because it copies the list. `None` outside a declared
-        // term.
+        // An attribute the block reads through its `forall` variable or
+        // under its bound subject, that reaches no assertion of the base.
+        // `block_type` is the type of the block: of its `forall` line or of
+        // its bound subject. The attribute is known when the declared term
+        // of the block type declares it or a guard of the base reads it,
+        // else the warning that names the term and what it declares, built
+        // once per name because it copies the list. `None` outside a
+        // declared term.
         let mut undeclared: BTreeSet<String> = BTreeSet::new();
-        let mut under_term = |forall: Option<&str>, attribute: &hueraki_solver::AttributeId| {
-            let forall = forall?;
-            let term = vocabulary.declared_term(forall)?;
+        let mut under_term = |block_type: Option<&str>, attribute: &hueraki_solver::AttributeId| {
+            let block_type = block_type?;
+            let term = vocabulary.declared_term(block_type)?;
             let name = attribute.as_str();
-            let written = name.strip_prefix(forall)?.strip_prefix('.')?;
+            let written = name.strip_prefix(block_type)?.strip_prefix('.')?;
             attribute.alias()?;
-            if term.attributes.iter().any(|known| known.name == written)
+            if vocabulary.term_declares(block_type, written)
                 || vocabulary.guard_attributes.contains(attribute)
                 || !undeclared.insert(name.to_owned())
             {
@@ -9208,6 +9242,12 @@ fn fragment_name_warnings<'a>(
                     ),
                 ));
             }
+            // A `pre` or an `always` line has no property: the subject and
+            // the block type above are all there is to check. This one test
+            // serves every block shape and all three attribute warnings.
+            if is_line_without_property(assertion) {
+                continue;
+            }
             let attribute = hueraki_solver::AttributeId::of(assertion);
             let name = attribute.as_str();
             let reached = reached(&attribute);
@@ -9241,16 +9281,9 @@ fn fragment_name_warnings<'a>(
                     (known.subject.as_deref(), known.subject_type.as_deref()),
                 )
             });
-            // Under a bound subject a declared attribute is a known name, and
-            // a `pre` or `always` line (no alias) is no attribute.
-            let known = subject_type.is_some_and(|ty| {
-                attribute.alias().is_none()
-                    || vocabulary.declared_term(ty).is_some_and(|term| {
-                        term.attributes
-                            .iter()
-                            .any(|declared| declared.name == assertion.property)
-                    })
-            });
+            // Under a bound subject a declared attribute is a known name.
+            let known =
+                subject_type.is_some_and(|ty| vocabulary.term_declares(ty, &assertion.property));
             if let (false, Some(subject)) = (overlaps || known, subject) {
                 found.push(NameWarning {
                     subject: Some(subject.to_owned()),
@@ -34872,6 +34905,251 @@ mod spec_format_tests {
         assert!(fragment_name_warnings(&base.claims, "s", &[], &[], base.claims.iter()).is_empty());
     }
 
+    /// The base and the fragment claims of the tests of a line without a
+    /// property. The base has a declared term `Button`, a claim under
+    /// `forall b : m.Button`, and claims under the subjects `s.a` and `s.b`;
+    /// with `words` the claim under `s.a` also has a `pre` and an `always`
+    /// line. Returns the kind and the name of each warning of the fragment
+    /// claim whose block is `body`.
+    fn line_without_property_warnings(words: bool, body: &str) -> Vec<(&'static str, String)> {
+        let header = "module m\nperson al {\n  email = \"al@example.com\"\n}\npriority P1 = 1\n\
+                      source pol = markdown(\"p.md\") lines 1..2\n\
+                      term Button owner al \"A thing to press.\"\n  attr color : Color\n\
+                      enum Color = red, blue\n";
+        let claim = |name: &str, body: &str| {
+            format!("requirement {name}\n  owner al\n  priority P1\n  source pol\n{{\n{body}}}\n")
+        };
+        let old = if words {
+            "  subject s.a\n  must s.size == 1\n  pre loaded(b)\n  always shown(b)\n"
+        } else {
+            "  subject s.a\n  must s.size == 1\n"
+        };
+        let base_text = format!(
+            "{header}{}{}{}",
+            claim("typed", "  forall b : m.Button\n  must b.color == red\n"),
+            claim("old", old),
+            claim("other", "  subject s.b\n  must s.weight == 1\n"),
+        );
+        let base = hueraki_spec::parse_reqspec(&base_text).expect("base parses");
+        let candidate = hueraki_spec::parse_reqspec(&format!("{base_text}{}", claim("frag", body)))
+            .expect("candidate parses");
+        let fragment = candidate
+            .claims
+            .iter()
+            .filter(|claim| claim.id.as_str() == "claim_frag");
+        fragment_name_warnings(
+            &base.claims,
+            &candidate.module,
+            &candidate.terms,
+            &candidate.enums,
+            fragment,
+        )
+        .into_iter()
+        .map(|warning| (warning.kind, warning.name))
+        .collect()
+    }
+
+    /// `claim_propose_name_check_skips_lines_without_property` (ADR-0027
+    /// section 2): a `pre` and an `always` line give no name warning in any
+    /// of the four block shapes, against a base without such a line and
+    /// against a base with one.
+    #[test]
+    fn fragment_name_warnings_skip_a_pre_and_an_always_line_in_every_block() {
+        let shapes = [
+            ("bound subject", "  subject s.b : m.Button\n"),
+            ("forall", "  forall b : m.Button\n"),
+            ("plain subject", "  subject s.b\n"),
+            ("no subject", ""),
+        ];
+        for words in [false, true] {
+            for (shape, head) in shapes {
+                for line in ["pre loaded(b)", "always shown(b)"] {
+                    let body = format!("{head}  {line}\n");
+                    assert_eq!(
+                        line_without_property_warnings(words, &body),
+                        [],
+                        "{shape}, `{line}`, base with such a line: {words}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// A line without a property hides nothing else: an unknown attribute
+    /// beside it still warns, a property named `pre` or `always` on a `must`
+    /// line is checked as an attribute, and the subject and the block type
+    /// of a block with a `pre` or `always` line are checked as before.
+    #[test]
+    fn fragment_name_warnings_keep_the_other_checks_beside_a_pre_or_always_line() {
+        let warnings = |words: bool, body: &str| line_without_property_warnings(words, body);
+        let owned = |kind: &'static str, name: &str| (kind, name.to_owned());
+        for words in [false, true] {
+            assert_eq!(
+                warnings(
+                    words,
+                    "  subject s.b : m.Button\n  pre loaded(b)\n  must nosuch == 1\n"
+                ),
+                [owned(NAME_UNKNOWN_ATTRIBUTE, "m.Button.nosuch")],
+            );
+            assert_eq!(
+                warnings(
+                    words,
+                    "  forall b : m.Button\n  always shown(b)\n  must b.nosuch == 1\n"
+                ),
+                [owned(NAME_UNKNOWN_ATTRIBUTE, "m.Button.nosuch")],
+            );
+            // The subject and the block type are checked before the line is
+            // skipped.
+            for line in ["pre loaded(b)", "always shown(b)"] {
+                assert_eq!(
+                    warnings(words, &format!("  subject s.zz\n  {line}\n")),
+                    [owned(NAME_UNKNOWN_ENTITY, "s.zz")],
+                );
+                assert_eq!(
+                    warnings(words, &format!("  forall n : m.Nope\n  {line}\n")),
+                    [owned(NAME_UNKNOWN_ENTITY, "m.Nope")],
+                );
+                assert_eq!(
+                    warnings(words, &format!("  subject s.zz : m.Nope\n  {line}\n")),
+                    [owned(NAME_UNKNOWN_ENTITY, "m.Nope")],
+                );
+            }
+        }
+        // A property named `pre` or `always` on a `must` line is an
+        // attribute: unknown when no claim uses it. A `pre` or `always` line
+        // of the base, also under the same subject, is not in the
+        // vocabulary and makes it no known name.
+        for (words, word) in [
+            (false, "pre"),
+            (false, "always"),
+            (true, "pre"),
+            (true, "always"),
+        ] {
+            for subject in ["s.a", "s.b"] {
+                assert_eq!(
+                    warnings(words, &format!("  subject {subject}\n  must {word} == 1\n")),
+                    [owned(NAME_UNKNOWN_ATTRIBUTE, word)],
+                    "base with such a line: {words}"
+                );
+            }
+            assert_eq!(
+                warnings(words, &format!("  must {word} == 1\n")),
+                [owned(NAME_UNKNOWN_ATTRIBUTE, word)],
+            );
+            assert_eq!(
+                warnings(
+                    words,
+                    &format!("  subject s.b : m.Button\n  must {word} == 1\n")
+                ),
+                [owned(NAME_UNKNOWN_ATTRIBUTE, &format!("m.Button.{word}"))],
+            );
+        }
+        // A block whose only line is a `pre` or an `always` line, under a
+        // declared term that the base uses under another full type.
+        for line in ["pre loaded(b)", "always shown(b)"] {
+            assert_eq!(
+                warnings(false, &format!("  forall b : other.Button\n  {line}\n")),
+                [owned(NAME_UNKNOWN_ENTITY, "other.Button")],
+            );
+            assert_eq!(
+                warnings(false, &format!("  subject s.b : other.Button\n  {line}\n")),
+                [owned(NAME_UNKNOWN_ENTITY, "other.Button")],
+            );
+        }
+        // And it is compared as one: the base uses `s.size` under `s.a`.
+        assert_eq!(
+            warnings(
+                false,
+                "  subject s.b\n  pre loaded(b)\n  must s.size == 2\n"
+            ),
+            [owned(NAME_NOT_UNDER_SUBJECT, "s.size")],
+        );
+        assert_eq!(
+            warnings(false, "  always shown(b)\n  must s.size == 2\n"),
+            [owned(NAME_NO_SUBJECT, "s.size")],
+        );
+    }
+
+    /// `claim_show_names_omits_lines_without_property` (ADR-0027 section
+    /// 1): a `pre` or an `always` line of the spec adds no attribute to the
+    /// names list, and the subject and the `forall` type of a claim that has
+    /// only such lines are listed. A property named `always` on a `must`
+    /// line is listed as an attribute and is then a known name.
+    #[test]
+    fn spec_names_list_no_attribute_for_a_pre_or_an_always_line() {
+        let head = "module m\nperson al {\n  email = \"al@example.com\"\n}\npriority P1 = 1\n\
+                    source pol = markdown(\"p.md\") lines 1..2\n";
+        let claim = |name: &str, body: &str| {
+            format!("requirement {name}\n  owner al\n  priority P1\n  source pol\n{{\n{body}}}\n")
+        };
+        let lines = format!(
+            "{head}{}{}{}",
+            claim(
+                "mixed",
+                "  subject s.a\n  must s.size == 1\n  pre loaded(b)\n  always shown(b)\n"
+            ),
+            claim("only_pre", "  subject s.only\n  pre loaded(b)\n"),
+            claim("only_always", "  forall w : m.Widget\n  always shown(w)\n"),
+        );
+        let names = |text: &str| -> Vec<String> {
+            let document = hueraki_spec::parse_reqspec(text).expect("spec parses");
+            SpecVocabulary::of(&document.claims, &document.terms, &document.enums)
+                .names(&document.module)
+                .iter()
+                .map(SpecName::line)
+                .collect()
+        };
+        assert_eq!(
+            names(&lines),
+            [
+                "subject s.a",
+                "subject s.only",
+                "forall m.Widget",
+                "attribute s.size subjects=s.a",
+            ]
+        );
+        let with_must = format!(
+            "{lines}{}",
+            claim("named", "  subject s.c\n  must always == 1\n")
+        );
+        assert_eq!(
+            names(&with_must),
+            [
+                "subject s.a",
+                "subject s.c",
+                "subject s.only",
+                "forall m.Widget",
+                "attribute always subjects=s.c",
+                "attribute s.size subjects=s.a",
+            ]
+        );
+        // The listed attribute is a known name of the name check; the
+        // `always` line under `s.a` is no assertion of it.
+        let base = hueraki_spec::parse_reqspec(&with_must).expect("base parses");
+        let kinds = |body: &str| -> Vec<(&'static str, String)> {
+            let candidate =
+                hueraki_spec::parse_reqspec(&format!("{with_must}{}", claim("frag", body)))
+                    .expect("candidate parses");
+            let fragment = candidate
+                .claims
+                .iter()
+                .filter(|claim| claim.id.as_str() == "claim_frag");
+            fragment_name_warnings(&base.claims, "m", &[], &[], fragment)
+                .into_iter()
+                .map(|warning| (warning.kind, warning.name))
+                .collect()
+        };
+        assert_eq!(kinds("  subject s.c\n  must always == 2\n"), []);
+        assert_eq!(
+            kinds("  subject s.a\n  must always == 2\n"),
+            [(NAME_NOT_UNDER_SUBJECT, "always".to_owned())]
+        );
+        assert_eq!(
+            kinds("  subject s.a\n  must pre == 2\n"),
+            [(NAME_UNKNOWN_ATTRIBUTE, "pre".to_owned())]
+        );
+    }
+
     /// `claim_propose_name_check_reads_declarations`: the name check over
     /// parsed claims and declarations. A declared term is a known `forall`
     /// type and its attributes are known; another attribute read through
@@ -35134,6 +35412,15 @@ mod spec_format_tests {
         assert!(lines(&in_shop, &order("new", "proposed", "shop.Order")).is_empty());
         let both = format!("{in_shop}{}", order("c", "accepted", "billing.Order"));
         assert!(lines(&both, &new).is_empty());
+        // A claim whose only line is a `pre` or an `always` line puts its
+        // block type in use all the same.
+        for only in [
+            "  forall o : billing.Order\n  pre loaded(o)\n",
+            "  subject cart : billing.Order\n  always shown(cart)\n",
+        ] {
+            let base = format!("{in_shop}{}", claim("c", "accepted", only));
+            assert!(lines(&base, &new).is_empty(), "{only}");
+        }
 
         // Every type in use, sorted and once; a bare `Order` is a full type
         // of its own, and the type of a bound subject is one too.
