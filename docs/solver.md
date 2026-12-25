@@ -203,6 +203,15 @@ so a quoted value equals its bare spelling, `"a b"` and `"a c"` are disjoint,
 and `where c.n == "p and c.k == q"` has no test of `c.k`. There are no escapes
 (see [reqspec.md](reqspec.md#quoted-values-in-a-where-guard)).
 
+Parentheses around a test, a value or a group of tests do not change the
+guard: `where (c.mode == a)`, `where c.mode == (a)` and
+`where (c.mode == a) and (c.kind == x)` are the guards without them. A
+parenthesis inside a double-quoted value is part of the value. A guard with a
+parenthesis the reader cannot pair around a test, a value or a group of tests
+(`where (c.mode == a`, `where c.mode == a(b`) is never disjoint from another.
+The same holds for a parenthesis after a bare `&&` on the `where` line and
+for parentheses nested deeper than 32.
+
 | Left guard | Right guard | Compared |
 |---|---|---|
 | `where c.mode == a` | `where c.mode == b` | no: disjoint |

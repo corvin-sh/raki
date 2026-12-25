@@ -4,6 +4,19 @@ All notable changes to this project are recorded here.
 
 ## Unreleased
 
+- Parentheses in a `where` guard no longer hide a conflict. `where (b.color ==
+  red)` was read as a test against the value `red)`, so it was taken for
+  disjoint from `where b.color == red` and `raki conflicts` printed
+  `no conflicts` for two rules with the same guard and different `must` lines.
+  Parentheses around a test, a value or a group of tests are now read as the
+  guard without them: `(b.color == red)`, `( b.color == red )`,
+  `b.color == (red)` and `(b.color == red) and (b.size == 1)`. A parenthesis
+  inside a double-quoted value stays part of the value. A guard with a
+  parenthesis that has no such reading (`(b.color == red`, `b.color == re(d`,
+  `b.kind in (a, b)`, a parenthesis after a bare `&&` on the `where` line,
+  parentheses nested deeper than 32) is never called disjoint from another, so its rules are
+  compared; two rules that relied on such a guard to stay apart are now
+  reported as a conflict. See the Guards section of `docs/solver.md`.
 - A `subject` line can name its term: `subject ui.banner : Button`. Under
   such a bound subject a property is an attribute of the term, written
   without a prefix (`must color == red`). The enum value check then reads the
