@@ -16,10 +16,13 @@
 #![forbid(unsafe_code)]
 #![cfg(unix)]
 
+#[path = "support/raki_env.rs"]
+mod raki_env;
+
 use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -145,12 +148,10 @@ impl Workspace {
 
     /// Run raki with `args`, the extra environment `env` and `stdin`.
     fn run_full(&self, args: &[&str], env: &[(&str, &str)], stdin: Stdio) -> Run {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_raki"));
+        let mut command = raki_env::command();
         command
             .args(args)
             .current_dir(&self.0)
-            .env_remove("RAKI_OVERLAY")
-            .env_remove("RAKI_OVERLAY_SPEC")
             .stdin(stdin)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());

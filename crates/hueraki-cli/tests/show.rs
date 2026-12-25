@@ -4,8 +4,10 @@
 //! The expected JSON is written out as text, so the key order, the types and
 //! the escaping are compared too.
 
+#[path = "support/raki_env.rs"]
+mod raki_env;
+
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 #[path = "support/envelope.rs"]
@@ -89,7 +91,7 @@ struct Run {
 }
 
 fn run_in(dir: &Path, args: &[&str]) -> Run {
-    let out = Command::new(env!("CARGO_BIN_EXE_raki"))
+    let out = raki_env::command()
         .args(args)
         .current_dir(dir)
         .output()

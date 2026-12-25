@@ -18,6 +18,9 @@
 #![forbid(unsafe_code)]
 #![cfg(unix)]
 
+#[path = "support/raki_env.rs"]
+mod raki_env;
+
 #[path = "support/overlay.rs"]
 mod overlay;
 
@@ -123,14 +126,13 @@ impl Workspace {
     /// neither overlay variable.
     fn command(&self, program: &str, dir: &Path) -> Command {
         let mut command = Command::new(program);
+        raki_env::scrub(&mut command);
         command
             .current_dir(dir)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("HOME", &self.0)
             .env_remove("XDG_CONFIG_HOME")
-            .env_remove("RAKI_OVERLAY")
-            .env_remove("RAKI_OVERLAY_SPEC")
             .env_remove("GIT_DIR")
             .env_remove("GIT_WORK_TREE")
             .env_remove("GIT_INDEX_FILE")

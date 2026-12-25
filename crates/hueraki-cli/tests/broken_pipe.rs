@@ -14,8 +14,11 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "support/raki_env.rs"]
+mod raki_env;
+
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -87,7 +90,7 @@ fn write_code_root(root: &Path) {
 /// Run `raki <args>` with stdout open and return its stdout. `codes` are the
 /// exit codes the command may end with.
 fn stdout_open(args: &[&str], codes: &[i32]) -> String {
-    let output = Command::new(env!("CARGO_BIN_EXE_raki"))
+    let output = raki_env::command()
         .args(args)
         .stdin(Stdio::null())
         .output()
@@ -156,7 +159,7 @@ fn checkout_reqspec() -> String {
 /// only read end lives in the helper. `raki --version` never reads stdin; once
 /// `wait` has returned the helper is gone and with it the read end.
 fn closed_pipe_writer() -> Stdio {
-    let mut helper = Command::new(env!("CARGO_BIN_EXE_raki"))
+    let mut helper = raki_env::command()
         .arg("--version")
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -171,7 +174,7 @@ fn closed_pipe_writer() -> Stdio {
 /// Run `raki <args>` with a stdout pipe whose read end is already closed.
 fn run_closed_stdout(args: &[&str]) -> Run {
     let writer = closed_pipe_writer();
-    let output = Command::new(env!("CARGO_BIN_EXE_raki"))
+    let output = raki_env::command()
         .args(args)
         .stdin(Stdio::null())
         .stdout(writer)
@@ -253,7 +256,7 @@ fn conflicts_exits_141_on_closed_stdout() {
 /// With stdout open nothing changes: same bytes, exit 0, empty stderr.
 #[test]
 fn open_stdout_is_unchanged() {
-    let output = Command::new(env!("CARGO_BIN_EXE_raki"))
+    let output = raki_env::command()
         .arg("--version")
         .output()
         .expect("spawn raki");
@@ -274,7 +277,7 @@ fn other_stdout_error_is_reported() {
         .write(true)
         .open("/dev/full")
         .expect("open /dev/full");
-    let output = Command::new(env!("CARGO_BIN_EXE_raki"))
+    let output = raki_env::command()
         .arg("--version")
         .stdin(Stdio::null())
         .stdout(full)
@@ -480,7 +483,7 @@ fn ingest_emit_reqspec_write_failure_still_prints_report() {
     stdout_open(&["ingest", "--root", utf8(&root)], &[0, 1]);
     let report = stdout_open(&["ingest", "--root", utf8(&root)], &[0, 1]);
     let missing = tmp.path().join("no-such-dir").join("projection.reqspec");
-    let output = Command::new(env!("CARGO_BIN_EXE_raki"))
+    let output = raki_env::command()
         .args([
             "ingest",
             "--root",
@@ -521,7 +524,7 @@ fn supersede_write_failure_still_prints_plan() {
     // first. A directory at that path makes the write fail, for any user.
     let blocker = old_path.with_extension("raki-supersede.tmp");
     std::fs::create_dir(&blocker).expect("create blocker dir");
-    let output = Command::new(env!("CARGO_BIN_EXE_raki"))
+    let output = raki_env::command()
         .args(args)
         .stdin(Stdio::null())
         .output()

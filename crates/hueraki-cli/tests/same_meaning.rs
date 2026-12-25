@@ -33,9 +33,12 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "support/raki_env.rs"]
+mod raki_env;
+
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
 const MANIFEST: &str = "manifest.txt";
 
@@ -370,11 +373,7 @@ fn check_counts(rows: &[Row], problems: &mut Vec<String>) {
 }
 
 fn raki(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_raki"))
-        .env_remove("RAKI_OVERLAY_SPEC")
-        .args(args)
-        .output()
-        .expect("run raki")
+    raki_env::command().args(args).output().expect("run raki")
 }
 
 /// Reduces one `raki conflicts` run to `conflict`, `no conflict` or

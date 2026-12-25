@@ -7,13 +7,11 @@
 
 #![forbid(unsafe_code)]
 
-use std::process::Command;
+#[path = "support/raki_env.rs"]
+mod raki_env;
 
 fn help(args: &[&str]) -> String {
-    let output = Command::new(env!("CARGO_BIN_EXE_raki"))
-        .args(args)
-        .output()
-        .expect("spawn raki");
+    let output = raki_env::command().args(args).output().expect("spawn raki");
     assert_eq!(output.status.code(), Some(0), "raki {args:?} exit code");
     String::from_utf8(output.stdout).expect("stdout utf8")
 }
@@ -79,10 +77,7 @@ fn ban_list_matches_the_tokens_it_names() {
 #[test]
 fn documented_flag_names_are_accepted() {
     let run = |args: &[&str]| {
-        let out = Command::new(env!("CARGO_BIN_EXE_raki"))
-            .args(args)
-            .output()
-            .expect("spawn raki");
+        let out = raki_env::command().args(args).output().expect("spawn raki");
         String::from_utf8(out.stderr).expect("stderr utf8")
     };
     let check = run(&["check", "absent.reqspec", "--require-approved"]);

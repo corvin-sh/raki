@@ -11,8 +11,10 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "support/raki_env.rs"]
+mod raki_env;
+
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 // ---------------------------------------------------------------------------
@@ -329,10 +331,7 @@ struct Run {
 }
 
 fn run(args: &[&str]) -> Run {
-    let output = Command::new(env!("CARGO_BIN_EXE_raki"))
-        .args(args)
-        .output()
-        .expect("spawn raki");
+    let output = raki_env::command().args(args).output().expect("spawn raki");
     Run {
         code: output.status.code().expect("raki exited with a code"),
         stdout: String::from_utf8(output.stdout).expect("stdout is UTF-8"),
@@ -1084,7 +1083,7 @@ fn check_closure_keeps_its_own_json_shape() {
 
     // A store that passes keeps the closure JSON of its own: no envelope.
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let passing = std::process::Command::new(env!("CARGO_BIN_EXE_raki"))
+    let passing = raki_env::command()
         .current_dir(&root)
         .args(["check", "--coverage", "--format", "json"])
         .output()

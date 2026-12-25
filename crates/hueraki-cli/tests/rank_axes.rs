@@ -11,12 +11,15 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "support/raki_env.rs"]
+mod raki_env;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 fn raki() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_raki"))
+    raki_env::command()
 }
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);

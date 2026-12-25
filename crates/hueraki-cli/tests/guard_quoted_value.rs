@@ -7,8 +7,11 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "support/raki_env.rs"]
+mod raki_env;
+
 use std::path::PathBuf;
-use std::process::{Command, Output};
+use std::process::Output;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -76,7 +79,7 @@ fn raki(command: &str, text: &str) -> Output {
     let dir = TempDir::new();
     let path = dir.0.join("shop.reqspec");
     std::fs::write(&path, text).expect("write spec");
-    Command::new(env!("CARGO_BIN_EXE_raki"))
+    raki_env::command()
         .arg(command)
         .arg(&path)
         .args(["--format", "json"])

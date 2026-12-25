@@ -19,8 +19,11 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "support/raki_env.rs"]
+mod raki_env;
+
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
@@ -91,7 +94,7 @@ fn run_in(cwd: &Path, args: &[&str]) -> Run {
     let out = std::fs::File::create(&out_path).expect("create stdout file");
     let err = std::fs::File::create(&err_path).expect("create stderr file");
     let started = Instant::now();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_raki"))
+    let mut child = raki_env::command()
         .current_dir(cwd)
         .args(args)
         .stdin(Stdio::null())

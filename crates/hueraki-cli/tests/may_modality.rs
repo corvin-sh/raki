@@ -17,8 +17,11 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "support/raki_env.rs"]
+mod raki_env;
+
 use std::path::PathBuf;
-use std::process::{Command, Output};
+use std::process::Output;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -234,10 +237,7 @@ const F02_MAY_VS_MUST: &str = r#"requirement req_F02_may_vs_must
 "#;
 
 fn raki(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_raki"))
-        .args(args)
-        .output()
-        .expect("run raki")
+    raki_env::command().args(args).output().expect("run raki")
 }
 
 /// Run `raki propose <base> --claims <fragment>` in text format; exit

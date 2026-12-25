@@ -34,10 +34,13 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "support/raki_env.rs"]
+mod raki_env;
+
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const ENVELOPE_PREFIX: &str = r#"{"schema":"raki.spec-report.v1","command":""#;
@@ -389,7 +392,7 @@ struct Run {
 }
 
 fn run_raki(cwd: &Path, args: &[String], stdin: Option<&str>) -> Run {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_raki"))
+    let mut child = raki_env::command()
         .current_dir(cwd)
         .args(args)
         .stdin(if stdin.is_some() {

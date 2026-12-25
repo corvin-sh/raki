@@ -9,6 +9,9 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "support/raki_env.rs"]
+mod raki_env;
+
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -430,7 +433,7 @@ impl Workspace {
     }
 
     fn run_with_stdin_bytes(&self, args: &[&str], stdin: Option<&[u8]>) -> Run {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_raki"));
+        let mut command = raki_env::command();
         command
             .args(args)
             .current_dir(&self.root)
@@ -2388,7 +2391,7 @@ fn apply_token_stdin_rejects_bad_idempotency_key_before_reading_stdin() {
 
         // With stdin held open (never written or closed), apply still exits
         // immediately with the idempotency-key usage error.
-        let mut command = Command::new(env!("CARGO_BIN_EXE_raki"));
+        let mut command = raki_env::command();
         let mut child = command
             .args(&args)
             .current_dir(&ws.root)
@@ -2443,7 +2446,7 @@ fn apply_token_stdin_io_error_is_a_raki_error() {
         let _token = ws.approve(&id);
         let before = ws.everything();
         let dir_fd = std::fs::File::open(&ws.root).expect("open workspace dir as stdin");
-        let mut command = Command::new(env!("CARGO_BIN_EXE_raki"));
+        let mut command = raki_env::command();
         let output = command
             .args(json_args(&[
                 "apply",
@@ -2485,7 +2488,7 @@ fn propose_relative_path_from_dir_a_applies_from_dir_b() {
     let store = ws.root.join(".hueraki/store");
     let store_str = store.to_str().expect("UTF-8 store path");
 
-    let approve_out = Command::new(env!("CARGO_BIN_EXE_raki"))
+    let approve_out = raki_env::command()
         .args([
             "approve",
             "--proposal",
@@ -2506,7 +2509,7 @@ fn propose_relative_path_from_dir_a_applies_from_dir_b() {
     let approve_stdout = String::from_utf8(approve_out.stdout).expect("UTF-8 stdout");
     let token = approve_stdout.lines().next().expect("token").to_owned();
 
-    let apply_out = Command::new(env!("CARGO_BIN_EXE_raki"))
+    let apply_out = raki_env::command()
         .args([
             "apply",
             "--proposal",
@@ -2596,7 +2599,7 @@ fn apply_preserves_symlinked_spec_and_updates_target() {
 
 /// Run raki with `args` from the directory `cwd`.
 fn run_in(cwd: &Path, args: &[&str]) -> Run {
-    let output = Command::new(env!("CARGO_BIN_EXE_raki"))
+    let output = raki_env::command()
         .args(args)
         .current_dir(cwd)
         .stdin(Stdio::null())
@@ -2900,7 +2903,7 @@ fn propose_record_refuses_unrecordable_canonical_spec_path() {
     std::fs::create_dir_all(&nl_dir).expect("create newline dir");
     std::fs::write(nl_dir.join("s.reqspec"), BASE_SPEC).expect("write spec");
     std::fs::write(nl_dir.join("clean.frag"), CLEAN_FRAGMENT).expect("write frag");
-    let output = Command::new(env!("CARGO_BIN_EXE_raki"))
+    let output = raki_env::command()
         .args(json_args(&[
             "propose",
             "s.reqspec",
@@ -3165,7 +3168,7 @@ fn claim_store_lock_never_waits_on_input() {
         assert_eq!(setup.code, 0, "seed store: {}", setup.stderr);
         assert!(!ws.store_dir().join("store.lock").exists());
 
-        let mut command = Command::new(env!("CARGO_BIN_EXE_raki"));
+        let mut command = raki_env::command();
         command
             .args([
                 "propose", SPEC, "--claims", "-", "--record", "--store", STORE, "--format", "json",
@@ -3485,7 +3488,7 @@ fn propose_rejects_bad_idempotency_key_before_reading_fragment() {
             "--idempotency-key",
             "bad key",
         ]);
-        let mut command = Command::new(env!("CARGO_BIN_EXE_raki"));
+        let mut command = raki_env::command();
         let mut child = ChildGuard(Some(
             command
                 .args(&args)
@@ -3547,7 +3550,7 @@ const OVERLAY: &str = "overlay.reqspec";
 /// Text over the claims cap is not followed by an end of input: raki must
 /// return without one, which proves that its read is bounded.
 fn run_with_deadline(ws: &Workspace, args: &[&str], stdin: Option<Vec<u8>>) -> Run {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_raki"));
+    let mut command = raki_env::command();
     command
         .args(args)
         .current_dir(&ws.root)

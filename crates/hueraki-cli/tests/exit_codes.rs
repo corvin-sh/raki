@@ -16,9 +16,12 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "support/raki_env.rs"]
+mod raki_env;
+
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 #[path = "support/envelope.rs"]
@@ -67,11 +70,9 @@ struct Run {
 }
 
 fn run_with_stdin(dir: &Path, args: &[&str], stdin: Option<&str>) -> Run {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_raki"))
+    let mut child = raki_env::command()
         .current_dir(dir)
         .args(args)
-        .env_remove("RAKI_OVERLAY")
-        .env_remove("RAKI_OVERLAY_SPEC")
         .stdin(if stdin.is_some() {
             Stdio::piped()
         } else {
@@ -1054,7 +1055,7 @@ fn a_bad_format_flag_leaves_stdout_empty_and_exits_2() {
 /// `tests/broken_pipe.rs`): the helper child holds the only read end and is
 /// gone once `wait` returned.
 fn closed_pipe_writer() -> Stdio {
-    let mut helper = Command::new(env!("CARGO_BIN_EXE_raki"))
+    let mut helper = raki_env::command()
         .arg("--version")
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -1083,7 +1084,7 @@ fn a_closed_stdout_exits_141_with_nothing_on_stderr() {
         &["check", "--coverage"],
     ];
     for args in cases {
-        let output = Command::new(env!("CARGO_BIN_EXE_raki"))
+        let output = raki_env::command()
             .current_dir(dir)
             .args(*args)
             .stdin(Stdio::null())
@@ -1105,7 +1106,7 @@ fn a_closed_stdout_exits_141_with_nothing_on_stderr() {
     }
     // The quiet cases write nothing at all to stderr.
     for args in [&["--version"][..], &["check", "ok.reqspec"]] {
-        let output = Command::new(env!("CARGO_BIN_EXE_raki"))
+        let output = raki_env::command()
             .current_dir(dir)
             .args(args)
             .stdin(Stdio::null())
@@ -1127,7 +1128,7 @@ fn a_stdout_write_error_other_than_a_closed_pipe_exits_2() {
         return;
     };
     let tmp = workspace("full");
-    let output = Command::new(env!("CARGO_BIN_EXE_raki"))
+    let output = raki_env::command()
         .current_dir(tmp.path())
         .args(["check", "ok.reqspec"])
         .stdin(Stdio::null())

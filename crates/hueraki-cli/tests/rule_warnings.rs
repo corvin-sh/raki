@@ -6,9 +6,12 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "support/raki_env.rs"]
+mod raki_env;
+
 use std::io::Write as _;
 use std::path::PathBuf;
-use std::process::{Command, Output, Stdio};
+use std::process::{Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -32,10 +35,9 @@ impl TempDir {
     }
 
     fn raki(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_raki"))
+        raki_env::command()
             .args(args)
             .current_dir(&self.0)
-            .env_remove("RAKI_OVERLAY_SPEC")
             .output()
             .expect("run raki")
     }
@@ -170,7 +172,7 @@ fn claim_rule_line_traps_are_warned_by_propose_and_solved_as_before() {
 fn claim_rule_line_traps_are_warned_through_mcp_check() {
     let dir = TempDir::new();
     dir.write("shop.reqspec", &format!("{HEAD}{}", claim("ban", MUST_NOT)));
-    let mut child = Command::new(env!("CARGO_BIN_EXE_raki"))
+    let mut child = raki_env::command()
         .arg("mcp")
         .current_dir(&dir.0)
         .stdin(Stdio::piped())

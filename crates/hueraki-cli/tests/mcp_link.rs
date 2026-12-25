@@ -23,10 +23,13 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "support/raki_env.rs"]
+mod raki_env;
+
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 // ---------------------------------------------------------------------------
@@ -353,7 +356,7 @@ impl Workspace {
 
     /// Run the `raki` command line itself, not the server.
     fn raki(&self, args: &[&str]) -> Run {
-        let output = Command::new(env!("CARGO_BIN_EXE_raki"))
+        let output = raki_env::command()
             .args(args)
             .current_dir(&self.root)
             .stdin(Stdio::null())
@@ -560,7 +563,7 @@ impl Server {
     /// Start `raki mcp` in `dir` with the environment variables `env`,
     /// which the children of the server inherit.
     fn spawn_with(dir: &Path, env: &[(&str, &str)]) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_raki"))
+        let mut child = raki_env::command()
             .arg("mcp")
             .envs(env.iter().copied())
             .current_dir(dir)

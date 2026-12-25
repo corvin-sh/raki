@@ -14,6 +14,9 @@
 #![forbid(unsafe_code)]
 #![cfg(unix)]
 
+#[path = "support/raki_env.rs"]
+mod raki_env;
+
 use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -328,12 +331,10 @@ impl Workspace {
     }
 
     fn command(&self, args: &[&str], env: &[(&str, &str)]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_raki"));
+        let mut command = raki_env::command();
         command
             .args(args)
             .current_dir(&self.root)
-            .env_remove("RAKI_OVERLAY")
-            .env_remove("RAKI_OVERLAY_SPEC")
             .envs(env.iter().copied());
         command
     }
