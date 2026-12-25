@@ -7563,25 +7563,6 @@ fn propose_term_diagnostic(
     mapped
 }
 
-/// The refusal of a fragment whose `term` lines name more than one owner
-/// (ADR-0036 section 4): a proposal has one approver, and the owner of a
-/// term approves it. `blocks` are the `term` blocks of the fragment, with
-/// lines in the numbering of the fragment. `None` for one owner or none.
-fn propose_term_owners_diagnostic(
-    blocks: &[hueraki_spec::TermBlock],
-) -> Option<hueraki_spec::SpecDiagnostic> {
-    let first = blocks.first()?;
-    let other = blocks.iter().find(|block| block.owner != first.owner)?;
-    Some(hueraki_spec::SpecDiagnostic {
-        line: other.line,
-        message: format!(
-            "the claims file declares or extends terms of more than one owner (term {:?} of \
-             `{}`, term {:?} of `{}`): a proposal has one approver, propose them apart",
-            first.name, first.owner, other.name, other.owner
-        ),
-    })
-}
-
 /// Diagnostic for a spec that parses but ends inside a block with no closing
 /// `}` (the parser closes a block at end of input without complaint). Text
 /// appended to such a spec continues that block, so a fragment would be
@@ -8400,25 +8381,13 @@ fn propose_check(
         return Err(fragment_fail(duplicates));
     }
     // ADR-0036: the `term` blocks of the fragment, new terms and
-    // extensions, with the lines of the candidate. A proposal has one
-    // approver, so they name one owner.
+    // extensions, with the lines of the candidate.
     let fragment_terms: Vec<hueraki_spec::TermBlock> = candidate
         .term_blocks
         .iter()
         .filter(|block| block.line > offset)
         .cloned()
         .collect();
-    let in_fragment: Vec<hueraki_spec::TermBlock> = fragment_terms
-        .iter()
-        .cloned()
-        .map(|mut block| {
-            block.line -= offset;
-            block
-        })
-        .collect();
-    if let Some(diagnostic) = propose_term_owners_diagnostic(&in_fragment) {
-        return Err(fragment_fail(vec![diagnostic]));
-    }
     let extends_term = fragment_terms
         .iter()
         .any(hueraki_spec::TermBlock::is_extension);
@@ -10903,55 +10872,30 @@ fn is_person_alias_form(value: &str) -> bool {
 /// The alias of the declared person that `by` names, by alias or by email
 /// (ADR-0022 section 2). The people are those of the spec the proposal is
 /// for; with an overlay spec those of the public file and of the overlay
-/// file both count. `None` when `by` names nobody declared.
-///
-/// With `term`, the fragment of the proposal and the owner its term names,
-/// only that owner counts (ADR-0036 section 5), also when another person has
-/// the same email. The people are those of the candidate: the fragment is
-/// read after the spec, so a person it declares counts too.
-fn approver_alias(
-    spec: &[u8],
-    overlay: Option<&[u8]>,
-    term: Option<(&str, &str)>,
-    by: &str,
-) -> Option<String> {
+/// file both count. `None` when `by` names nobody declared. A person that
+/// only the fragment of the proposal declares is not one of them (ADR-0038).
+fn approver_alias(spec: &[u8], overlay: Option<&[u8]>, by: &str) -> Option<String> {
     let alias_in = |document: &hueraki_spec::ReqSpecDocument| {
         document
             .people
             .iter()
-            .filter(|person| person.email == by || person_alias(person) == by)
-            .map(person_alias)
-            .find(|alias| term.is_none_or(|(_, owner)| *alias == owner))
-            .map(str::to_owned)
-    };
-    // `text` alone, or followed by the fragment as a later text.
-    let with_fragment = |text: &str| match term {
-        None => (text.to_owned(), None),
-        Some((fragment, _)) => {
-            let (candidate, offset) = propose_candidate_text(text, fragment);
-            (candidate, Some(offset))
-        }
+            .find(|person| person.email == by || person_alias(person) == by)
+            .map(|person| person_alias(person).to_owned())
     };
     let public = String::from_utf8_lossy(spec);
-    let (text, offset) = with_fragment(&public);
-    let parsed = match offset {
-        Some(offset) => parse_spec_layers(&text, &[offset]),
-        None => parse_spec(&text),
-    };
-    let in_public = parsed.ok().as_ref().and_then(alias_in);
+    let in_public = parse_spec(&public).ok().as_ref().and_then(alias_in);
     if in_public.is_some() {
         return in_public;
     }
     let overlay = String::from_utf8_lossy(overlay?);
     let (extends_line, _) = overlay_spec_extends(&overlay).ok()?;
     let (text, before) = layered_spec_text(&public, &overlay, extends_line);
-    let (text, offset) = with_fragment(&text);
     CheckInput {
         path: String::new(),
         text,
         overlay: Some((String::new(), before)),
     }
-    .parse_layered(offset)
+    .parse_layered(None)
     .ok()
     .as_ref()
     .and_then(alias_in)
@@ -11049,17 +10993,18 @@ fn approve(args: &[String]) -> ! {
         ),
         ProposalState::Pending => {}
     }
-    let (record, routed, rewrite) = call.read_stored_form(&files, &id);
+    let (record, routed, _) = call.read_stored_form(&files, &id);
     let spec_bytes = call.read_unchanged_spec(&record, &store_dir);
     // ADR-0020 section 8: a proposal for the overlay spec is dead when
     // either file changed.
     let overlay_bytes = routed.as_ref().map(|overlay| {
         call.read_unchanged_overlay(overlay, &resolve_recorded_path(&store_dir, &overlay.path))
     });
-    // ADR-0036 section 6: who may approve is read from the fragment file,
-    // so it must be the file `propose` checked.
-    let fragment = match read_regular_file(&files.fragment) {
-        Ok(bytes) if hueraki_core::code::sha256(&bytes) == record.fragment_sha256 => bytes,
+    // ADR-0036 section 6: what is approved is the fragment file `propose`
+    // checked, so its bytes are compared with the record before anything
+    // else is decided.
+    match read_regular_file(&files.fragment) {
+        Ok(bytes) if hueraki_core::code::sha256(&bytes) == record.fragment_sha256 => {}
         _ => call.fail(
             SpecStatus::MalformedInput,
             &[NEXT_PROPOSE],
@@ -11068,38 +11013,12 @@ fn approve(args: &[String]) -> ! {
                 files.fragment.display()
             ),
         ),
-    };
-    // ADR-0036 section 5: a proposal that declares or extends a term is
-    // approved by the owner of that term, a person of the candidate. A
-    // source repair holds edits and no ReqSpec text.
-    let fragment_text = String::from_utf8(fragment)
-        .ok()
-        .filter(|_| !rewrite)
-        .unwrap_or_default();
-    let fragment_terms = hueraki_spec::term_blocks(&fragment_text);
-    // ADR-0022 sections 2 and 3: the record holds the alias of a declared
-    // person; any other value is kept as given, with a warning below.
-    // `propose` stored a fragment of one owner, so the candidate is read once.
-    let owner = fragment_terms
-        .first()
-        .map(|block| (fragment_text.as_str(), block.owner.as_str()));
-    let declared = approver_alias(&spec_bytes, overlay_bytes.as_deref(), owner, &by);
-    let not_owned = fragment_terms
-        .iter()
-        .find(|block| declared.as_ref() != Some(&block.owner));
-    if let Some(block) = not_owned {
-        call.fail(
-            SpecStatus::NotPermitted,
-            RETRY,
-            &format!(
-                "proposal {} declares or extends term {:?} of owner `{}`: only that person \
-                 approves it, and --by `{by}` does not name that person; nothing was written",
-                id.as_str(),
-                block.name,
-                block.owner
-            ),
-        );
     }
+    // ADR-0022 sections 2 and 3: the record holds the alias of a declared
+    // person; any other value is kept as given, with a warning below. A
+    // proposal that declares or extends a term is approved as every other
+    // (ADR-0038).
+    let declared = approver_alias(&spec_bytes, overlay_bytes.as_deref(), &by);
 
     let (resolutions, unresolved) = match approve_resolutions(&record, &parsed.resolves) {
         Ok(split) => split,
@@ -15425,8 +15344,8 @@ Try before write: evaluate candidate claims (`-` = stdin) in the context
 of the spec at <path>: their parse errors (`line N: message`), the
 conflicts they would introduce, and the precedence outcome of each.
 Without --record it writes nothing. A candidate may repeat the `term`
-line of a term of the spec, unchanged, to add `attr` lines to it; the
-owner of that term is then the one who approves the proposal.
+line of a term of the spec, unchanged, to add `attr` lines to it; such a
+proposal is approved like any other.
   --max-priority <label>  the priority cap; default the second-highest
                           priority the spec declares. A claim above the
                           cap is `priority_above_cap`, exit 1
@@ -15469,10 +15388,9 @@ hex) on its first stdout line; the store keeps only its SHA-256.
                           <label>; the record names each raised claim
 Refused when the spec changed since propose (`hash_mismatch`), or when
 the proposal is not pending (`not_permitted`). A proposal whose claims
-declare or extend a `term` is approved by the owner of that term only:
-any other --by is refused (`not_permitted`). A stored claims file that
-does not have the digest of the proposal is `malformed_input`. The
-approval is not signed: sign the commit that applies the proposal.
+declare or extend a `term` is approved like any other. A stored claims
+file that does not have the digest of the proposal is `malformed_input`.
+The approval is not signed: sign the commit that applies the proposal.
 Exit 0 approved; 2 raki error (usage_error, missing_input, io_error,
 busy, hash_mismatch, not_permitted, malformed_input).
 ";
@@ -37148,45 +37066,21 @@ mod overlay_spec_tests {
     }
 
     #[test]
-    fn propose_term_owners_diagnostic_refuses_a_second_owner() {
-        let block = |name: &str, owner: &str, line: usize| hueraki_spec::TermBlock {
-            name: name.to_owned(),
-            owner: owner.to_owned(),
-            definition: "d".to_owned(),
-            line,
-            last_line: line,
-            declared_line: line,
-        };
-        assert_eq!(propose_term_owners_diagnostic(&[]), None);
-        assert_eq!(
-            propose_term_owners_diagnostic(&[block("A", "al", 1), block("B", "al", 3)]),
-            None
-        );
-        let refused = propose_term_owners_diagnostic(&[
-            block("A", "al", 1),
-            block("B", "al", 3),
-            block("C", "bo", 5),
-        ])
-        .expect("two owners");
-        assert_eq!(
-            refused.to_string(),
-            "line 5: the claims file declares or extends terms of more than one owner (term \"A\" of `al`, term \"C\" of `bo`): a proposal has one approver, propose them apart"
-        );
-    }
-
-    #[test]
-    fn approver_alias_reads_the_people_of_the_candidate() {
+    fn approver_alias_reads_the_people_of_the_checked_spec() {
         let spec = b"module m\nperson al {\n  email = \"al@example.com\"\n}\n";
-        let fragment =
-            "person zoe {\n  email = \"zoe@example.com\"\n}\nterm Z owner zoe \"A z.\"\n";
-        assert_eq!(approver_alias(spec, None, None, "zoe"), None);
-        let term = Some((fragment, "zoe"));
+        for by in ["al", "al@example.com"] {
+            assert_eq!(approver_alias(spec, None, by).as_deref(), Some("al"));
+        }
+        // A person of the overlay file counts, by alias and by email.
+        let overlay = b"extends \"m\"\nperson zoe {\n  email = \"zoe@example.com\"\n}\n";
         for by in ["zoe", "zoe@example.com"] {
-            assert_eq!(approver_alias(spec, None, term, by).as_deref(), Some("zoe"));
+            assert_eq!(approver_alias(spec, None, by), None);
+            assert_eq!(
+                approver_alias(spec, Some(overlay), by).as_deref(),
+                Some("zoe")
+            );
         }
-        for by in ["al", "al@example.com", "bo"] {
-            assert_eq!(approver_alias(spec, None, term, by), None);
-        }
+        assert_eq!(approver_alias(spec, Some(overlay), "bo"), None);
     }
 
     #[test]

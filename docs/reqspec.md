@@ -598,8 +598,8 @@ later texts:
 
 - the claims file of `raki propose`, read after the spec. `apply` then puts
   the new `attr` lines into the `term` block of the spec, and does not write
-  the repeated `term` line: the spec keeps one block of the term. The owner
-  of the term approves the proposal; see
+  the repeated `term` line: the spec keeps one block of the term. The
+  proposal is approved like any other one; see
   [Adding attributes to a term](reference/cli.md#adding-attributes-to-a-term-propose-approve-and-apply).
 - an overlay spec (`--overlay-spec`), read after the public file. The
   overlay file holds the repeated `term` line and the new `attr` lines.
@@ -769,8 +769,8 @@ anything is written. The fragment is ReqSpec text with these rules:
   declaration in the spec file.
 - It may repeat the `term` line of a term of the spec, unchanged, to add
   `attr` lines to it
-  ([Adding attributes to a term](#adding-attributes-to-a-term)). The owner of
-  the term is then the one who approves the proposal.
+  ([Adding attributes to a term](#adding-attributes-to-a-term)). Such a
+  proposal is approved like any other.
 
 A fragment that the example spec accepts, given on standard input:
 

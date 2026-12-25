@@ -1,0 +1,10 @@
+schema: raki.proposal.v1
+proposal: prop-39dce7f7c14354733542de4f7f9caef6
+spec: raki.reqspec
+spec-version: babe6e2a319a9f0b
+spec-sha256: e67c1dccb77e4d6a4f7508a5297f3ce7fc91fdaca691b6a1a562648d4347827f
+fragment-sha256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+candidate-sha256: d8266c95abcd04cdb9d073004a4cedfcd11cd7e7d579ca3446dbc2e578dc6b52
+verdict: ok
+created: 2026-12-25
+superseded-claim: claim_declaration_proposal_approved_by_term_owner_only cli_crew

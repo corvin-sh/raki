@@ -2678,7 +2678,6 @@ policy undeclared_by_is_a_warning_not_a_refusal
   source adr0022_l53_66
 {
   forall a : raki.UndeclaredApprover
-  where a.proposal_fragment_term_lines == none
   must a.undeclared_by_exit_code == 0
   must a.undeclared_by_record_value == as_given
   must a.undeclared_by_warning_stream == stderr
@@ -7134,6 +7133,7 @@ policy declaration_proposal_approved_by_term_owner_only
   owner cli_crew
   priority P1
   source term_owner_approval_adr
+  status superseded
 {
   forall p : raki.TermProposal
   where p.proposal_fragment_term_lines != none

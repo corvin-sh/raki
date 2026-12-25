@@ -1,6 +1,6 @@
 //! Process tests for ADR-0036: a fragment adds `attr` lines to a term of the
-//! spec through `propose`, `approve` and `apply`, and the owner of the term
-//! is the one who approves.
+//! spec through `propose`, `approve` and `apply`. A proposal with a `term`
+//! line is approved like every other one (ADR-0038).
 //!
 //! Each test runs the compiled `raki` binary (`env!("CARGO_BIN_EXE_raki")`)
 //! in a temp directory of its own. No external test crates.
@@ -89,6 +89,17 @@ impl Workspace {
 
     fn approve(&self, id: &str, by: &str) -> Run {
         self.run(&["approve", "--proposal", id, "--by", by], "")
+    }
+
+    /// The `approved-by` value of the one approval record of the store.
+    fn approved_by(&self) -> String {
+        let files = self.proposal_files(".approval");
+        assert_eq!(files.len(), 1, "{files:?}");
+        self.read(&files[0])
+            .lines()
+            .find_map(|line| line.strip_prefix("approved-by: "))
+            .expect("approved-by line")
+            .to_owned()
     }
 
     /// Approve as `by` and apply; both steps must succeed.
@@ -196,6 +207,14 @@ requirement reset_link_expires
 const HEADER: &str =
     "term ResetLink owner sam \"A link sent by email that lets a user set a new password.\"\n";
 
+/// The warning of `approve` for a `--by` that names no declared person.
+fn undeclared_warning(by: &str) -> String {
+    format!(
+        "warning: --by `{by}` is not a declared person of flow.reqspec; the approval record \
+         holds it as given and cannot be attested\n"
+    )
+}
+
 /// `f4.txt` of the issue, with `sam` as the owner.
 fn f4() -> String {
     format!("{HEADER}  attr valid_hours : Integer\n")
@@ -206,7 +225,7 @@ fn count(text: &str, needle: &str) -> usize {
 }
 
 #[test]
-fn the_flow_of_the_issue_adds_an_attribute_to_the_term_of_its_owner() {
+fn the_flow_adds_an_attribute_to_the_term_and_a_person_who_is_not_its_owner_approves() {
     let ws = Workspace::new(FLOW);
     // Without --record the fragment is reported ok and nothing is written.
     let dry = ws.propose("f4.txt", &f4(), &[]);
@@ -216,44 +235,21 @@ fn the_flow_of_the_issue_adds_an_attribute_to_the_term_of_its_owner() {
     assert_eq!(ws.read("flow.reqspec"), FLOW);
 
     let id = ws.record("f4.txt", &f4(), &[]);
-    let stored = ws.store();
 
-    // Another declared person and a value that names nobody are refused,
-    // with no token, and the store keeps every byte.
-    for by in ["rita", "rita@example.com", "stranger"] {
-        let refused = ws.approve(&id, by);
-        assert_eq!(refused.code, 2, "{refused:?}");
-        assert_eq!(refused.stdout, "", "{refused:?}");
-        assert_eq!(
-            refused.stderr,
-            format!(
-                "raki approve: proposal {id} declares or extends term \"ResetLink\" of owner \
-                 `sam`: only that person approves it, and --by `{by}` does not name that \
-                 person; nothing was written\nraki approve: next: approve\n"
-            )
-        );
-        assert_eq!(ws.store(), stored, "the store changed for --by {by}");
-    }
-    let json = ws.run(
-        &[
-            "approve",
-            "--proposal",
-            &id,
-            "--by",
-            "rita",
-            "--format",
-            "json",
-        ],
-        "",
-    );
-    assert_eq!(json.code, 2, "{json:?}");
+    // `rita` is a declared person and not the owner of the term: the
+    // proposal is approved as every other one, with no warning.
+    let approved = ws.approve(&id, "rita");
+    assert_eq!(approved.code, 0, "{approved:?}");
+    assert_eq!(approved.stderr, "", "{approved:?}");
     assert!(
-        json.stdout.contains("\"status\":\"not_permitted\""),
-        "{json:?}"
+        approved.stdout.contains("approved_by=rita "),
+        "{approved:?}"
     );
-    assert_eq!(ws.store(), stored);
+    assert_eq!(ws.approved_by(), "rita");
+    let token = approved.stdout.lines().next().expect("token");
+    let applied = ws.run(&["apply", "--proposal", &id, "--token-stdin"], token);
+    assert_eq!(applied.code, 0, "{applied:?}");
 
-    ws.approve_and_apply(&id, "sam");
     let spec = ws.read("flow.reqspec");
     assert_eq!(
         spec,
@@ -263,8 +259,6 @@ fn the_flow_of_the_issue_adds_an_attribute_to_the_term_of_its_owner() {
         )
     );
     assert_eq!(count(&spec, "term ResetLink"), 1);
-    let approval = ws.read(&ws.proposal_files(".approval")[0]);
-    assert!(approval.contains("approved-by: sam\n"), "{approval}");
 
     let check = ws.run(&["check", "flow.reqspec", "--format", "json"], "");
     assert_eq!(check.code, 0, "{check:?}");
@@ -281,35 +275,33 @@ fn the_flow_of_the_issue_adds_an_attribute_to_the_term_of_its_owner() {
 }
 
 #[test]
-fn the_owner_approves_by_declared_email_and_the_record_holds_the_alias() {
+fn an_undeclared_by_approves_an_extension_with_the_warning_and_is_recorded_as_given() {
     let ws = Workspace::new(FLOW);
     let id = ws.record("f4.txt", &f4(), &[]);
-    ws.approve_and_apply(&id, "sam@example.com");
-    let approval = ws.read(&ws.proposal_files(".approval")[0]);
-    assert!(approval.contains("approved-by: sam\n"), "{approval}");
+    let approved = ws.approve(&id, "stranger");
+    assert_eq!(approved.code, 0, "{approved:?}");
+    assert_eq!(approved.stderr, undeclared_warning("stranger"));
+    assert_eq!(ws.approved_by(), "stranger");
+    let token = approved.stdout.lines().next().expect("token");
+    let applied = ws.run(&["apply", "--proposal", &id, "--token-stdin"], token);
+    assert_eq!(applied.code, 0, "{applied:?}");
+    assert_eq!(count(&ws.read("flow.reqspec"), "term ResetLink"), 1);
+    assert!(ws
+        .read("flow.reqspec")
+        .contains("  attr valid_hours : Integer\n"));
 }
 
 #[test]
-fn the_owner_approves_by_an_email_that_another_person_has_too() {
-    let rita = "person rita {\n  email = \"sam@example.com\"\n}\n";
-    let ws = Workspace::new(&FLOW.replace("rita@example.com", "sam@example.com"));
-    let id = ws.record("f4.txt", &f4(), &[]);
-    let refused = ws.approve(&id, "rita");
-    assert_eq!(refused.code, 2, "{refused:?}");
-    ws.approve_and_apply(&id, "sam@example.com");
-    let approval = ws.read(&ws.proposal_files(".approval")[0]);
-    assert!(approval.contains("approved-by: sam\n"), "{approval}");
-
-    // The owner is found in the overlay file behind a public person.
-    let ws = Workspace::new(&format!("module accounts\n{rita}"));
-    ws.write(
-        "overlay.reqspec",
-        "extends \"accounts\"\nperson sam {\n  email = \"sam@example.com\"\n}\n",
-    );
-    let id = ws.record("f4.txt", &f4(), &LAYER);
-    ws.approve_and_apply(&id, "sam@example.com");
-    let approval = ws.read(&ws.proposal_files(".approval")[0]);
-    assert!(approval.contains("approved-by: sam\n"), "{approval}");
+fn an_extension_approved_by_a_declared_email_holds_the_alias_of_that_person() {
+    // The owner of the term and another declared person, each by email.
+    for (by, alias) in [("sam@example.com", "sam"), ("rita@example.com", "rita")] {
+        let ws = Workspace::new(FLOW);
+        let id = ws.record("f4.txt", &f4(), &[]);
+        let approved = ws.approve(&id, by);
+        assert_eq!(approved.code, 0, "{approved:?}");
+        assert_eq!(approved.stderr, "", "{approved:?}");
+        assert_eq!(ws.approved_by(), alias);
+    }
 }
 
 /// The id of the one conflict line in `stdout`.
@@ -498,7 +490,6 @@ fn a_leading_attr_line_is_never_read_into_the_last_term_of_the_spec() {
             "term ResetLink owner sam \"A link.\"\n  attr sneaky : Integer\n",
             &[],
         );
-        assert_eq!(ws.approve(&id, "rita").code, 2);
         ws.approve_and_apply(&id, "sam");
         let written = ws.read("flow.reqspec");
         assert_eq!(count(&written, "term ResetLink"), 1, "{written}");
@@ -511,7 +502,7 @@ fn a_leading_attr_line_is_never_read_into_the_last_term_of_the_spec() {
 }
 
 #[test]
-fn a_new_term_with_its_claim_is_approved_by_the_owner_its_header_names() {
+fn a_new_term_with_its_claim_is_approved_by_a_person_who_is_not_its_owner() {
     let ws = Workspace::new(FLOW);
     let fragment = "term Session owner rita \"The time a user stays signed in.\"\n  attr valid_hours : Integer\n\nrequirement session_lives_a_day\n  owner rita\n  priority P1\n  source memo\n{\n  forall s : accounts.Session\n  must s.valid_hours <= 24\n}\n";
     let run = ws.propose("f1.txt", fragment, &["--record"]);
@@ -528,20 +519,8 @@ fn a_new_term_with_its_claim_is_approved_by_the_owner_its_header_names() {
         .and_then(|name| name.strip_suffix(".proposal"))
         .expect("id")
         .to_owned();
-    let stored = ws.store();
-    // The owner of another term is not the owner of this one.
-    for by in ["sam", "stranger"] {
-        let refused = ws.approve(&id, by);
-        assert_eq!(refused.code, 2, "{refused:?}");
-        assert!(
-            refused
-                .stderr
-                .contains("declares or extends term \"Session\" of owner `rita`"),
-            "{refused:?}"
-        );
-        assert_eq!(ws.store(), stored);
-    }
-    ws.approve_and_apply(&id, "rita");
+    // `sam` is declared and does not own the new term `Session`.
+    ws.approve_and_apply(&id, "sam");
     // The term block is appended before its claim, as the fragment has it.
     assert_eq!(ws.read("flow.reqspec"), format!("{FLOW}{fragment}"));
     let check = ws.run(&["check", "flow.reqspec"], "");
@@ -552,55 +531,84 @@ fn a_new_term_with_its_claim_is_approved_by_the_owner_its_header_names() {
     for suffix in [".fragment", ".proposal", ".approval", ".applied"] {
         assert_eq!(ws.proposal_files(suffix).len(), 1, "{suffix}");
     }
-    let approval = ws.read(&ws.proposal_files(".approval")[0]);
-    assert!(approval.contains("approved-by: rita\n"), "{approval}");
+    assert_eq!(ws.approved_by(), "sam");
 }
 
 #[test]
-fn terms_of_two_owners_in_one_fragment_are_refused() {
+fn terms_of_two_owners_in_one_fragment_are_stored_approved_once_and_applied() {
     let ws = Workspace::new(FLOW);
-    ws.assert_refused(
+    // An extension of a term of `sam` and a new term of `rita`.
+    let session = "term Session owner rita \"A session.\"\n  attr hours : Integer\n";
+    let run = ws.propose(
         "f.txt",
-        &format!("{HEADER}  attr valid_hours : Integer\nterm Session owner rita \"A session.\"\n"),
-        &[],
-        "line 3: the claims file declares or extends terms of more than one owner (term \"ResetLink\" of `sam`, term \"Session\" of `rita`): a proposal has one approver, propose them apart",
+        &format!("{HEADER}  attr valid_hours : Integer\n{session}"),
+        &["--record"],
     );
-    // Two terms of one owner are one proposal.
-    let id = ws.record(
-        "g.txt",
-        &format!("{HEADER}  attr valid_hours : Integer\nterm Session owner sam \"A session.\"\n"),
-        &[],
-    );
-    ws.approve_and_apply(&id, "sam");
+    assert_ne!(run.code, 2, "{run:?}");
+    assert_eq!(run.code, 0, "{run:?}");
+    let id = proposal_id(&run);
+    assert!(id.starts_with("prop-"), "{run:?}");
+    ws.approve_and_apply(&id, "rita");
+    // One approval is the whole of it.
+    assert_eq!(ws.approved_by(), "rita");
+    let spec = ws.read("flow.reqspec");
     assert_eq!(
-        ws.run(&["check", "flow.reqspec"], "").stdout,
-        "ok: module=accounts people=2 sources=1 segments=1 claims=1 terms=2 enums=0\n"
+        spec,
+        format!(
+            "{}{session}",
+            FLOW.replace(
+                "  attr valid_minutes : Integer\n",
+                "  attr valid_minutes : Integer\n  attr valid_hours : Integer\n"
+            )
+        )
     );
-}
-
-#[test]
-fn a_person_the_fragment_declares_approves_the_term_it_owns() {
-    let ws = Workspace::new(FLOW);
-    let fragment =
-        "person zoe {\n  email = \"zoe@example.com\"\n}\nterm Badge owner zoe \"A badge.\"\n";
-    for by in ["zoe", "zoe@example.com"] {
-        let id = ws.record("f.txt", &format!("# {by}\n{fragment}"), &[]);
-        let refused = ws.approve(&id, "sam");
-        assert_eq!(refused.code, 2, "{refused:?}");
-        let approved = ws.approve(&id, by);
-        assert_eq!(approved.code, 0, "{approved:?}");
-        assert!(approved.stdout.contains("approved_by=zoe "), "{approved:?}");
-        assert_eq!(approved.stderr, "", "{approved:?}");
+    assert_eq!(count(&spec, "term ResetLink"), 1);
+    assert_eq!(count(&spec, "term Session owner rita"), 1);
+    let check = ws.run(&["check", "flow.reqspec", "--format", "json"], "");
+    assert_eq!(check.code, 0, "{check:?}");
+    assert!(check.stdout.contains("\"terms\":2"), "{check:?}");
+    for owned in [
+        "{\"name\":\"ResetLink\",\"owner\":\"sam\"",
+        "{\"name\":\"Session\",\"owner\":\"rita\"",
+    ] {
+        assert!(check.stdout.contains(owned), "{check:?}");
     }
 }
 
 #[test]
-fn approve_refuses_a_swapped_fragment_file_before_it_reads_the_owner() {
+fn a_person_only_the_claims_file_declares_is_an_undeclared_by() {
+    // The people of `approve` are those of the spec the proposal was checked
+    // against. `zoe` is declared by the claims file only, so her alias and
+    // her email are values that name nobody: a warning, exit 0, and the
+    // record holds the value as given, not an alias.
+    let fragment =
+        "person zoe {\n  email = \"zoe@example.com\"\n}\nterm Badge owner zoe \"A badge.\"\n";
+    for by in ["zoe", "zoe@example.com"] {
+        let ws = Workspace::new(FLOW);
+        let id = ws.record("f.txt", fragment, &[]);
+        let approved = ws.approve(&id, by);
+        assert_eq!(approved.code, 0, "{approved:?}");
+        assert_eq!(approved.stderr, undeclared_warning(by));
+        assert_eq!(ws.approved_by(), by);
+    }
+    // Once the spec declares her, both name her and the record has the alias.
+    let ws = Workspace::new(FLOW);
+    let id = ws.record("f.txt", fragment, &[]);
+    ws.approve_and_apply(&id, "sam");
+    let id = ws.record("g.txt", "term Pin owner zoe \"A pin.\"\n", &[]);
+    let approved = ws.approve(&id, "zoe@example.com");
+    assert_eq!(approved.code, 0, "{approved:?}");
+    assert_eq!(approved.stderr, "", "{approved:?}");
+    assert!(approved.stdout.contains("approved_by=zoe "), "{approved:?}");
+}
+
+#[test]
+fn approve_refuses_a_swapped_fragment_file_before_anything_else_is_decided() {
     let ws = Workspace::new(FLOW);
     let id = ws.record("f4.txt", &f4(), &[]);
     let fragment_file = ws.proposal_files(".fragment").remove(0);
     let original = std::fs::read(&fragment_file).expect("read fragment");
-    // A fragment with no `term` line would be approved by anyone.
+    // The stored file is no longer the one `propose` checked.
     std::fs::write(&fragment_file, "enum E = a\n").expect("swap fragment");
     let stored = ws.store();
     for format in [&[][..], &["--format", "json"][..]] {
@@ -624,13 +632,19 @@ fn approve_refuses_a_swapped_fragment_file_before_it_reads_the_owner() {
         }
         assert_eq!(ws.store(), stored);
     }
-    // The owner is refused as well: the file is not the one checked.
-    assert_eq!(ws.approve(&id, "sam").code, 2);
+    // Every --by is refused, the owner of the term and a value that names
+    // nobody too, and no warning is printed for the latter.
+    for by in ["sam", "stranger"] {
+        let refused = ws.approve(&id, by);
+        assert_eq!(refused.code, 2, "{refused:?}");
+        assert!(!refused.stderr.contains("warning:"), "{refused:?}");
+    }
     assert!(ws.proposal_files(".approval").is_empty());
-    // With the checked bytes back the owner rule holds again.
+    assert_eq!(ws.store(), stored);
+    // With the checked bytes back the proposal is approved and applied.
     std::fs::write(&fragment_file, original).expect("restore fragment");
-    assert_eq!(ws.approve(&id, "rita").code, 2);
-    ws.approve_and_apply(&id, "sam");
+    ws.approve_and_apply(&id, "rita");
+    assert_eq!(count(&ws.read("flow.reqspec"), "term ResetLink"), 1);
 }
 
 #[test]
@@ -640,12 +654,8 @@ fn a_fragment_without_a_term_line_is_approved_as_before() {
     let id = ws.record("f.txt", fragment, &[]);
     let approved = ws.approve(&id, "stranger");
     assert_eq!(approved.code, 0, "{approved:?}");
-    assert_eq!(
-        approved.stderr,
-        "warning: --by `stranger` is not a declared person of flow.reqspec; the approval record holds it as given and cannot be attested\n"
-    );
-    let approval = ws.read(&ws.proposal_files(".approval")[0]);
-    assert!(approval.contains("approved-by: stranger\n"), "{approval}");
+    assert_eq!(approved.stderr, undeclared_warning("stranger"));
+    assert_eq!(ws.approved_by(), "stranger");
 }
 
 #[test]
@@ -674,19 +684,8 @@ fn an_overlay_fragment_extends_a_public_term_and_the_public_file_keeps_its_bytes
     let ws = Workspace::new(FLOW);
     ws.write("overlay.reqspec", OVERLAY);
     let id = ws.record("f4.txt", &f4(), &LAYER);
-    let stored = ws.store();
-    for by in ["rita", "stranger"] {
-        let refused = ws.approve(&id, by);
-        assert_eq!(refused.code, 2, "{refused:?}");
-        assert!(
-            refused
-                .stderr
-                .contains("declares or extends term \"ResetLink\" of owner `sam`"),
-            "{refused:?}"
-        );
-        assert_eq!(ws.store(), stored);
-    }
-    ws.approve_and_apply(&id, "sam");
+    // `rita` does not own the term; the proposal is approved as every other.
+    ws.approve_and_apply(&id, "rita");
     assert_eq!(ws.read("flow.reqspec"), FLOW);
     // The overlay file has no block of the term: the fragment is appended
     // with its header.
