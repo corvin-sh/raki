@@ -1200,6 +1200,11 @@ const GUARD_DEPTH_LIMIT: usize = 32;
 /// is a group and is read the same way; the last word of a test may stand
 /// in parentheses of its own (`v.a == (x)`).
 ///
+/// A test is three words, `path == value`. Only the value may be quoted: it
+/// is the word without its `"` characters. A test whose path holds a `"` or
+/// whose `==` is quoted (`"=="`, `="="`) adds no test, like a test with
+/// another operator; the tests beside it are kept.
+///
 /// `None` when a parenthesis has no partner or stands anywhere else, when a
 /// group has an empty test, and when parentheses are nested deeper than
 /// [`GUARD_DEPTH_LIMIT`]: such a guard is never called disjoint.
@@ -1260,7 +1265,14 @@ fn guard_group_tests(
             };
             words.push((*raw, value));
         }
+        // Only the value may be quoted. The operator is matched on the word as
+        // written, so a quoted `"=="` is not the operator, and a path with a
+        // `"` anywhere is no path: such a test adds nothing to the guard
+        // (`claim_quote_in_guard_path_or_operator_adds_no_test`).
         if let [(path, _), ("==", _), (_, value)] = words[..] {
+            if path.contains('"') {
+                continue;
+            }
             let (variable, attribute) = path.split_once('.').unwrap_or(("", path));
             tests.push(GuardTest {
                 variable: variable.to_owned(),
@@ -4211,6 +4223,118 @@ mod tests {
         ] {
             assert_eq!(where_conflicts(left, right), conflicts, "{left} / {right}");
             assert_eq!(where_conflicts(right, left), conflicts, "{right} / {left}");
+        }
+    }
+
+    /// `claim_quote_in_guard_path_or_operator_adds_no_test`: a test whose
+    /// path holds a `"` anywhere is no `==` test, so it never makes two
+    /// guards disjoint and contradictory bodies under it conflict.
+    #[test]
+    fn claim_quote_in_guard_path_or_operator_adds_no_test_holds_for_a_quoted_path() {
+        for (left, right) in [
+            (r#""p1 x.k" == v1"#, r#""p2 x.k" == v2"#),
+            (r#""x.k" == v1"#, r#""x.k" == v2"#),
+            (r#"x."k" == v1"#, r#"x."k" == v2"#),
+            (r#"x.k"z" == v1"#, r#"x.k"z" == v2"#),
+            (r#""x".k == v1"#, r#""x".k == v2"#),
+            (r#"x".k" == v1"#, r#"x".k" == v2"#),
+            (r#"("x.k" == v1)"#, r#"("x.k" == v2)"#),
+            (r#""x.k" == v1"#, "x.k == v2"),
+        ] {
+            assert_eq!(guard_tests(left), tests_of(&[]), "{left}");
+            assert!(
+                !blocks_are_disjoint(
+                    &format!("forall x : m.Item && where {left}"),
+                    &format!("forall x : m.Item && where {right}"),
+                ),
+                "{left} / {right}"
+            );
+            assert_eq!(where_conflicts(left, right), 1, "{left} / {right}");
+            assert_eq!(where_conflicts(right, left), 1, "{right} / {left}");
+        }
+    }
+
+    /// `claim_quote_in_guard_path_or_operator_adds_no_test`: a quoted `==`
+    /// is not the operator, whole (`"=="`) or in part (`="="`).
+    #[test]
+    fn claim_quote_in_guard_path_or_operator_adds_no_test_holds_for_a_quoted_operator() {
+        for operator in [r#""==""#, r#"="=""#, r#""=""=""#, r#"=""="#] {
+            let left = format!("x.k {operator} v1");
+            let right = format!("x.k {operator} v2");
+            assert_eq!(guard_tests(&left), tests_of(&[]), "{left}");
+            assert!(
+                !blocks_are_disjoint(
+                    &format!("forall x : m.Item && where {left}"),
+                    &format!("forall x : m.Item && where {right}"),
+                ),
+                "{left} / {right}"
+            );
+            assert_eq!(where_conflicts(&left, &right), 1, "{left} / {right}");
+            assert_eq!(where_conflicts(&left, "x.k == v2"), 1, "{left}");
+            assert_eq!(where_conflicts("x.k == v2", &left), 1, "{left}");
+        }
+    }
+
+    /// `claim_quote_in_guard_path_or_operator_adds_no_test`: the plain tests
+    /// beside a test with a quoted path or operator are read as before.
+    #[test]
+    fn claim_quote_in_guard_path_or_operator_adds_no_test_holds_beside_a_plain_test() {
+        let left = r#""x.k" == a and x.m == b"#;
+        assert_eq!(guard_tests(left), tests_of(&[("m", "b")]));
+        assert_eq!(
+            guard_tests(r#"x.m == b and x.k "==" a and x.n == c"#),
+            tests_of(&[("m", "b"), ("n", "c")])
+        );
+        for (right, conflicts) in [
+            (r#""x.k" == c and x.m == d"#, 0),
+            (r#""x.k" == c and x.m == b"#, 1),
+            (r#"x.k "==" c and x.m == d"#, 0),
+            (r#"x.k "==" c and x.m == b"#, 1),
+        ] {
+            assert_eq!(where_conflicts(left, right), conflicts, "{left} / {right}");
+            assert_eq!(where_conflicts(right, left), conflicts, "{right} / {left}");
+            assert_eq!(
+                blocks_are_disjoint(
+                    &format!("forall x : m.Item && where {left}"),
+                    &format!("forall x : m.Item && where {right}"),
+                ),
+                conflicts == 0,
+                "{left} / {right}"
+            );
+        }
+    }
+
+    /// `claim_quoted_guard_value_is_one_value`: a `"` in the middle of a
+    /// value word is dropped like the quotes around it, so the value is the
+    /// word without its `"` characters.
+    #[test]
+    fn claim_quoted_guard_value_is_one_value_holds_for_a_quote_inside_a_word() {
+        for (guard, value) in [
+            (r#"x.k == v"1""#, "v1"),
+            (r#"x.k == "v"1"#, "v1"),
+            (r#"x.k == v""1"#, "v1"),
+            (r#"x.k == "a b"c"#, "a bc"),
+            (r#"x.k == a" and x.j == "b"#, "a and x.j == b"),
+        ] {
+            assert_eq!(guard_tests(guard), tests_of(&[("k", value)]), "{guard}");
+        }
+        for (left, right, conflicts) in [
+            (r#"x.k == v"1""#, "x.k == v1", 1),
+            (r#"x.k == v"1""#, "x.k == v2", 0),
+            (r#"x.k == v"1""#, r#"x.k == "v1""#, 1),
+            (r#"x.k == "a b"c"#, r#"x.k == "a bc""#, 1),
+            (r#"x.k == "a b"c"#, r#"x.k == "a b""#, 0),
+        ] {
+            assert_eq!(where_conflicts(left, right), conflicts, "{left} / {right}");
+            assert_eq!(where_conflicts(right, left), conflicts, "{right} / {left}");
+            assert_eq!(
+                blocks_are_disjoint(
+                    &format!("forall x : m.Item && where {left}"),
+                    &format!("forall x : m.Item && where {right}"),
+                ),
+                conflicts == 0,
+                "{left} / {right}"
+            );
         }
     }
 

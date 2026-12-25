@@ -116,6 +116,48 @@ fn guard_words_inside_quotes_do_not_hide_a_conflict() {
     );
 }
 
+/// `claim_quote_in_guard_path_or_operator_adds_no_test`: a path with a `"`
+/// is no path, so the two guards are not disjoint and the bodies conflict.
+#[test]
+fn quote_in_the_path_of_a_guard_test_does_not_hide_a_conflict() {
+    assert_conflict(r#"where "p1 x.k" == v1"#, r#"where "p2 x.k" == v2"#, true);
+    assert_conflict(r#"where "x.k" == v1"#, r#"where "x.k" == v2"#, true);
+    assert_conflict(r#"where x."k" == v1"#, r#"where x."k" == v2"#, true);
+    assert_conflict(r#"where x.k"z" == v1"#, r#"where x.k"z" == v2"#, true);
+
+    // The text output names the conflict and does not say `no conflicts`.
+    let dir = TempDir::new();
+    let path = dir.0.join("shop.reqspec");
+    let text = spec(r#"where "p1 x.k" == v1"#, r#"where "p2 x.k" == v2"#);
+    std::fs::write(&path, text).expect("write spec");
+    let out = raki_env::command()
+        .arg("conflicts")
+        .arg(&path)
+        .current_dir(&dir.0)
+        .output()
+        .expect("run raki");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{stdout}");
+    assert!(!stdout.contains("no conflicts"), "{stdout}");
+    assert!(stdout.contains("conflict_equality_"), "{stdout}");
+}
+
+/// `claim_quote_in_guard_path_or_operator_adds_no_test`: a quoted `==` is
+/// not the operator.
+#[test]
+fn quoted_operator_of_a_guard_test_does_not_hide_a_conflict() {
+    assert_conflict(r#"where x.k "==" v1"#, r#"where x.k "==" v2"#, true);
+    assert_conflict(r#"where x.k ="=" v1"#, r#"where x.k ="=" v2"#, true);
+}
+
+/// A plain test beside a test with a quoted path is read as before.
+#[test]
+fn plain_test_beside_a_quoted_path_still_makes_guards_disjoint() {
+    let left = r#"where "x.k" == a and x.m == b"#;
+    assert_conflict(left, r#"where "x.k" == c and x.m == d"#, false);
+    assert_conflict(left, r#"where "x.k" == c and x.m == b"#, true);
+}
+
 #[test]
 fn unterminated_guard_quote_is_a_parse_error_with_its_line() {
     let good = spec("where x.k == a", "where x.k == a");

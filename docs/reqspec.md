@@ -149,6 +149,10 @@ There are no escapes: a quoted value cannot contain `"`, and a backslash is an
 ordinary character. How the solver compares quoted values is in
 [solver.md](solver.md#guards).
 
+Only the value of a test may be quoted. A test with a `"` in its path
+(`"c.mode" == fast`) or a quoted `==` (`c.mode "==" fast`) is no `==` test: it
+adds nothing to the guard and never makes it disjoint from another.
+
 A quote ends on the line it starts on. A `where` or `forall` line with an odd
 number of `"` characters is a parse error on that line:
 

@@ -655,7 +655,7 @@ policy spec_duplicate_declaration_id_refused
   must d.closure_spec_exit_code == 2
   must_not d.later_binding == accepted
 }
-source url_source_reference = markdown("docs/reqspec.md") lines 229..262
+source url_source_reference = markdown("docs/reqspec.md") lines 233..266
 
 policy url_source_bad_selector_refused
   owner cli_crew
@@ -667,7 +667,7 @@ policy url_source_bad_selector_refused
   must u.url_parse_outcome == line_numbered_error
   must_not u.url_binding == accepted
 }
-source quote_hash_verdict_reference = markdown("docs/reqspec.md") lines 312..331
+source quote_hash_verdict_reference = markdown("docs/reqspec.md") lines 316..335
 
 policy quote_hash_absent_salt_never_tampered
   owner cli_crew
@@ -6244,7 +6244,7 @@ policy ingest_owner_directory_and_priority_rows
 # states only what the code does today (built code is the source of truth).
 # ----
 
-source b1_reqspec_l625_632 = markdown("docs/reqspec.md") lines 817..824 hash "95b848e4701ab987"
+source b1_reqspec_l625_632 = markdown("docs/reqspec.md") lines 821..828 hash "95b848e4701ab987"
 
 policy core_id_types_reject_invalid_identifiers
   owner cli_crew
@@ -6435,7 +6435,7 @@ policy core_contrib_force_and_objective_builders
   must o.core_objective_with_parent == sets_the_parent_last_call_wins
 }
 
-source b1_solver_l332_368 = markdown("docs/solver.md") lines 405..439 hash "2cc5160987d1ae79"
+source b1_solver_l332_368 = markdown("docs/solver.md") lines 413..447 hash "2cc5160987d1ae79"
 
 policy core_resolve_conflict_bases_and_escalation
   owner cli_crew
@@ -6466,7 +6466,7 @@ policy core_code_sha256_functions
   must h.core_sha256_parts == "SHA-256 of each part preceded by its length as 8 big-endian bytes"
 }
 
-source b1_reqspec_l224_278 = markdown("docs/reqspec.md") lines 281..335 hash "b632de72e3b59cbd"
+source b1_reqspec_l224_278 = markdown("docs/reqspec.md") lines 285..339 hash "b632de72e3b59cbd"
 
 policy core_intent_normalize_quote
   owner cli_crew
@@ -6560,7 +6560,7 @@ policy spec_parse_reqspec_returns_document_or_line_diagnostics
   must p.spec_diagnostic_display == "line <line>: <message>"
 }
 
-source s1_reqspec_l410_425 = markdown("docs/reqspec.md") lines 467..482 hash "9556e3eda90935d5"
+source s1_reqspec_l410_425 = markdown("docs/reqspec.md") lines 471..486 hash "9556e3eda90935d5"
 
 policy spec_attribute_types_and_term_enum_declarations
   owner cli_crew
@@ -6575,7 +6575,7 @@ policy spec_attribute_types_and_term_enum_declarations
   must a.spec_enum_declaration == name_and_values_in_written_order
 }
 
-source s1_reqspec_l159_223 = markdown("docs/reqspec.md") lines 216..280 hash "8923eaa82c5d0f0a"
+source s1_reqspec_l159_223 = markdown("docs/reqspec.md") lines 220..284 hash "8923eaa82c5d0f0a"
 
 policy spec_url_role_visibility_and_selector
   owner cli_crew
@@ -6712,7 +6712,7 @@ policy spec_store_lock_acquire_and_release
   must k.spec_lock_release == removes_the_file_only_when_it_holds_what_this_guard_wrote
 }
 
-source s2_solver_l369_376 = markdown("docs/solver.md") lines 440..448 hash "12ff06a1bd7c1ed7"
+source s2_solver_l369_376 = markdown("docs/solver.md") lines 448..456 hash "12ff06a1bd7c1ed7"
 
 policy solver_result_status_and_constructors
   owner cli_crew
@@ -6753,7 +6753,7 @@ policy solver_solve_claims_and_backend
   must s.solver_backend_solve == decodes_formulas_only_sat_else_unknown
 }
 
-source s2_solver_l193_219 = markdown("docs/solver.md") lines 241..321 hash "395caaf88965686c"
+source s2_solver_l193_219 = markdown("docs/solver.md") lines 249..329 hash "395caaf88965686c"
 
 policy solver_attribute_id_identity_alias_and_reach
   owner cli_crew
@@ -7016,7 +7016,7 @@ policy attach_unknown_invariant_names_invariant_add
 }
 
 source quoted_guard_value_reference = markdown("docs/reqspec.md") lines 140..142 hash "87edfc5b909cca83"
-source unterminated_guard_quote_reference = markdown("docs/reqspec.md") lines 152..161 hash "142c784f5b3672a2"
+source unterminated_guard_quote_reference = markdown("docs/reqspec.md") lines 156..165 hash "142c784f5b3672a2"
 
 policy quoted_guard_value_is_one_value
   owner cli_crew
@@ -7038,7 +7038,7 @@ policy unterminated_guard_quote_refused
   must l.guard_line_parse_outcome == line_numbered_error
 }
 
-source parenthesised_guard_reference = markdown("docs/solver.md") lines 223..230 hash "8696c80bef0cbd32"
+source parenthesised_guard_reference = markdown("docs/solver.md") lines 231..238 hash "8696c80bef0cbd32"
 
 policy parenthesised_guard_is_the_same_guard
   owner cli_crew
@@ -7051,7 +7051,7 @@ policy parenthesised_guard_is_the_same_guard
   must_not g.guard_with_unpaired_parenthesis_called == disjoint
 }
 
-source guard_or_after_bare_joint_reference = markdown("docs/solver.md") lines 226..230 hash "300693498fa00850"
+source guard_or_after_bare_joint_reference = markdown("docs/solver.md") lines 234..238 hash "300693498fa00850"
 
 policy guard_or_after_bare_joint_is_never_disjoint
   owner cli_crew
@@ -7078,7 +7078,21 @@ policy guard_tests_of_different_variables_are_not_disjoint
   must g.guard_test_is_a_test_of == forall_variable_its_path_starts_with
 }
 
-source rule_warnings_reference = markdown("docs/reqspec.md") lines 165..184 hash "209d02da490a9ea9"
+source quote_in_guard_path_or_operator_reference = markdown("docs/solver.md") lines 223..229 hash "9329d7631007a7d2"
+
+policy quote_in_guard_path_or_operator_adds_no_test
+  owner cli_crew
+  priority P1
+  source quote_in_guard_path_or_operator_reference
+{
+  forall t : raki.GuardTestWithQuoteInPathOrOperator
+  must t.guard_test_with_quote_in_path_or_operator_read_as == no_equality_test
+  must t.equality_tests_it_adds_to_its_guard_count == 0
+  must_not t.guard_called_disjoint_because_of_it == yes
+  must t.plain_tests_beside_it_in_the_guard == read_as_before
+}
+
+source rule_warnings_reference = markdown("docs/reqspec.md") lines 169..188 hash "209d02da490a9ea9"
 
 policy rule_line_traps_are_warned
   owner cli_crew
