@@ -6761,6 +6761,19 @@ adversarial-coverage: optional
 claim: claim_declaration_proposal_approved_by_term_owner_only
 
 type: invariant
+id: REQ-INV-BOUND-SUBJECT
+title: A subject bound to a term is checked and compared as a forall block of that type
+seam: model
+kind: validation
+detection: manual
+confidence: 3
+upstream-ref: claim:claim_bound_subject_is_checked_and_compared_as_its_term
+enforcement-mechanism: runtime-check
+status: implemented
+adversarial-coverage: optional
+claim: claim_bound_subject_is_checked_and_compared_as_its_term
+
+type: invariant
 id: REQ-INV-EXPORT-ALLOWLIST-EXCEPTIONS
 title: allow-list exceptions: one gate, one file, owner != approver, expiry <= 90 days, decision id; bad entry exits 1
 seam: model
@@ -8996,8 +9009,8 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-030
 file: crates/hueraki-cli/src/main.rs
-line-start: 6559
-line-end: 6579
+line-start: 6578
+line-end: 6598
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-25
 evidence-digest: 5ff2785d9f9a34b1
@@ -9618,19 +9631,6 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-040
 file: crates/hueraki-solver/src/lib.rs
-line-start: 928
-line-end: 961
-symbol: guard_equalities
-anchor: symbol
-attributed-by: maintainer@example.invalid
-date: 2026-12-10
-evidence-digest: b02a9444286786a1
-claim: claim_disjoint_guards_do_not_conflict
-span-kind: impl
-
-type: lineage
-invariant-id: REQ-INV-040
-file: crates/hueraki-solver/src/lib.rs
 line-start: 967
 line-end: 979
 symbol: guards_are_disjoint
@@ -9638,6 +9638,19 @@ anchor: symbol
 attributed-by: maintainer@example.invalid
 date: 2026-12-10
 evidence-digest: 703b7e1b5db400b1
+claim: claim_disjoint_guards_do_not_conflict
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-040
+file: crates/hueraki-solver/src/lib.rs
+line-start: 1062
+line-end: 1098
+symbol: guard_equalities
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: b25435e824b32845
 claim: claim_disjoint_guards_do_not_conflict
 span-kind: impl
 
@@ -10536,13 +10549,13 @@ claim: claim_check_flagged_source_fails
 type: lineage
 invariant-id: REQ-INV-053
 file: crates/hueraki-cli/src/main.rs
-line-start: 3713
-line-end: 3895
+line-start: 3726
+line-end: 3914
 symbol: check
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-25
-evidence-digest: 7502efcd625f2d98
+evidence-digest: 7743c529beb73e62
 claim: claim_check_flagged_source_fails
 span-kind: impl
 
@@ -11612,13 +11625,13 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-063
 file: crates/hueraki-cli/src/main.rs
-line-start: 3713
-line-end: 3895
+line-start: 3726
+line-end: 3914
 symbol: check
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-25
-evidence-digest: 7502efcd625f2d98
+evidence-digest: 7743c529beb73e62
 claim: claim_supersedes_needs_attested_successor
 span-kind: impl
 
@@ -11716,13 +11729,13 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-064
 file: crates/hueraki-cli/src/main.rs
-line-start: 3713
-line-end: 3895
+line-start: 3726
+line-end: 3914
 symbol: check
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-25
-evidence-digest: 7502efcd625f2d98
+evidence-digest: 7743c529beb73e62
 claim: claim_supersedes_unknown_or_cycle_fails
 span-kind: impl
 
@@ -11807,13 +11820,13 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-065
 file: crates/hueraki-cli/src/main.rs
-line-start: 3713
-line-end: 3895
+line-start: 3726
+line-end: 3914
 symbol: check
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-25
-evidence-digest: 7502efcd625f2d98
+evidence-digest: 7743c529beb73e62
 claim: claim_superseded_only_claim_reported
 span-kind: impl
 
@@ -11825,8 +11838,8 @@ line-end: 826
 symbol: claim_superseded_only_claim_reported
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
-date: 2026-12-16
-evidence-digest: d86ff6315068d9e5
+date: 2026-12-25
+evidence-digest: b0a2be58b0511a39
 claim: claim_superseded_only_claim_reported
 span-kind: test
 
@@ -12340,13 +12353,13 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-073
 file: crates/hueraki-spec/src/lib.rs
-line-start: 1707
-line-end: 1827
+line-start: 1710
+line-end: 1867
 symbol: Parser::parse_claim
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-25
-evidence-digest: 9244df4584d4ad66
+evidence-digest: 53aca82ac9decf48
 claim: claim_claim_header_repeated_field_refused
 span-kind: impl
 
@@ -12716,14 +12729,27 @@ span-kind: test
 
 type: lineage
 invariant-id: REQ-INV-076
+file: crates/hueraki-cli/tests/bound_subject.rs
+line-start: 591
+line-end: 633
+symbol: bound_subjects_of_other_terms_and_unbound_subjects_are_not_compared
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 68e16d00c7441ec8
+claim: claim_different_attributes_do_not_conflict
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-076
 file: crates/hueraki-solver/src/lib.rs
-line-start: 697
-line-end: 712
+line-start: 716
+line-end: 741
 symbol: domains_overlap
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
-date: 2026-12-13
-evidence-digest: 926e872c0dfdeee0
+date: 2026-12-25
+evidence-digest: 901f1876ac0dd7ef
 claim: claim_different_attributes_do_not_conflict
 span-kind: impl
 
@@ -12743,13 +12769,26 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-076
 file: crates/hueraki-solver/src/lib.rs
-line-start: 807
-line-end: 822
+line-start: 850
+line-end: 871
 symbol: full_attribute_id
 anchor: symbol
 attributed-by: maintainer@example.invalid
 date: 2026-12-25
-evidence-digest: 579832375775fd43
+evidence-digest: a4d1d3bcc61330e7
+claim: claim_different_attributes_do_not_conflict
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-076
+file: crates/hueraki-solver/src/lib.rs
+line-start: 1104
+line-end: 1109
+symbol: bound_subjects_overlap
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: a629d1d464313800
 claim: claim_different_attributes_do_not_conflict
 span-kind: impl
 
@@ -12767,17 +12806,17 @@ claim: claim_different_attributes_do_not_conflict
 span-kind: test
 
 type: lineage
-invariant-id: REQ-INV-077
-file: crates/hueraki-cli/src/main.rs
-line-start: 8146
-line-end: 8159
-symbol: SpecVocabulary
+invariant-id: REQ-INV-076
+file: crates/hueraki-solver/src/lib.rs
+line-start: 3832
+line-end: 3925
+symbol: bound_subject_is_compared_as_its_type
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-25
-evidence-digest: 3e9b779ca2a4aa73
-claim: claim_propose_warns_on_unreachable_fragment_name
-span-kind: impl
+evidence-digest: e8c1ae1e4a9d32d0
+claim: claim_different_attributes_do_not_conflict
+span-kind: test
 
 type: lineage
 invariant-id: REQ-INV-077
@@ -12808,13 +12847,26 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-077
 file: crates/hueraki-cli/src/main.rs
-line-start: 8342
-line-end: 8516
+line-start: 8586
+line-end: 8600
+symbol: SpecVocabulary
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 9de21fc0978a03e4
+claim: claim_propose_warns_on_unreachable_fragment_name
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-077
+file: crates/hueraki-cli/src/main.rs
+line-start: 8784
+line-end: 8989
 symbol: fragment_name_warnings
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-25
-evidence-digest: 60e04c782d06f283
+evidence-digest: d8d76a9d4551351e
 claim: claim_propose_warns_on_unreachable_fragment_name
 span-kind: impl
 
@@ -13132,6 +13184,58 @@ span-kind: test
 
 type: lineage
 invariant-id: REQ-INV-081
+file: crates/hueraki-cli/tests/bound_subject.rs
+line-start: 193
+line-end: 214
+symbol: a_typo_of_an_enum_value_under_a_bound_subject_is_refused
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 839b2bffc2e8dc28
+claim: claim_enum_value_outside_enum_refused
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-081
+file: crates/hueraki-cli/tests/bound_subject.rs
+line-start: 219
+line-end: 245
+symbol: a_value_outside_the_enum_under_a_bound_subject_is_no_conflict
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 148cfbf2ee01ff19
+claim: claim_enum_value_outside_enum_refused
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-081
+file: crates/hueraki-cli/tests/bound_subject.rs
+line-start: 249
+line-end: 263
+symbol: the_enum_check_under_a_bound_subject_reads_declarations_after_the_claim
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: c637dec07426e7da
+claim: claim_enum_value_outside_enum_refused
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-081
+file: crates/hueraki-cli/tests/bound_subject.rs
+line-start: 268
+line-end: 297
+symbol: the_enum_check_under_a_bound_subject_reads_the_overlay_spec
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 09ae1f93c6066245
+claim: claim_enum_value_outside_enum_refused
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-081
 file: crates/hueraki-cli/tests/term_enum.rs
 line-start: 242
 line-end: 297
@@ -13146,26 +13250,26 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-081
 file: crates/hueraki-spec/src/lib.rs
-line-start: 890
-line-end: 940
+line-start: 1022
+line-end: 1072
 symbol: Parser::check_enum_values
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
-date: 2026-12-13
-evidence-digest: 93d2e2bd8dca3135
+date: 2026-12-25
+evidence-digest: 1a61c5bdbbf60f73
 claim: claim_enum_value_outside_enum_refused
 span-kind: impl
 
 type: lineage
 invariant-id: REQ-INV-081
 file: crates/hueraki-spec/src/lib.rs
-line-start: 1833
-line-end: 1857
+line-start: 1868
+line-end: 1898
 symbol: Parser::note_enum_uses
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-25
-evidence-digest: 4a3a3a9fa31e313d
+evidence-digest: 00e715e272cbb04f
 claim: claim_enum_value_outside_enum_refused
 span-kind: impl
 
@@ -13231,6 +13335,32 @@ anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-13
 evidence-digest: f82153f46fd91519
+claim: claim_enum_value_outside_enum_refused
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-081
+file: crates/hueraki-spec/src/lib.rs
+line-start: 15021
+line-end: 15055
+symbol: enum_value_outside_enum_is_refused_under_a_bound_subject
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 20b927113469b7fa
+claim: claim_enum_value_outside_enum_refused
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-081
+file: crates/hueraki-spec/src/lib.rs
+line-start: 15058
+line-end: 15104
+symbol: enum_check_under_a_bound_subject_covers_what_it_covers_under_forall
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 87ed1b881e103b43
 claim: claim_enum_value_outside_enum_refused
 span-kind: test
 
@@ -15876,26 +16006,26 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-133
 file: crates/hueraki-cli/src/main.rs
-line-start: 3713
-line-end: 3895
+line-start: 3726
+line-end: 3914
 symbol: check
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-25
-evidence-digest: 7502efcd625f2d98
+evidence-digest: 7743c529beb73e62
 claim: claim_check_without_url_source_is_unchanged
 span-kind: impl
 
 type: lineage
 invariant-id: REQ-INV-133
 file: crates/hueraki-cli/tests/check_intent.rs
-line-start: 645
-line-end: 671
+line-start: 651
+line-end: 677
 symbol: spec_without_url_sources_prints_what_it_printed_before
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
-date: 2026-12-13
-evidence-digest: 2fc1fa13d9521d7b
+date: 2026-12-25
+evidence-digest: 758fc45218ede9ef
 claim: claim_check_without_url_source_is_unchanged
 span-kind: test
 
@@ -15928,13 +16058,13 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-134
 file: crates/hueraki-cli/src/main.rs
-line-start: 3713
-line-end: 3895
+line-start: 3726
+line-end: 3914
 symbol: check
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-25
-evidence-digest: 7502efcd625f2d98
+evidence-digest: 7743c529beb73e62
 claim: claim_check_prints_one_state_line_per_url_source
 span-kind: impl
 
@@ -16032,13 +16162,13 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-135
 file: crates/hueraki-cli/tests/check_intent.rs
-line-start: 645
-line-end: 671
+line-start: 651
+line-end: 677
 symbol: spec_without_url_sources_prints_what_it_printed_before
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
-date: 2026-12-13
-evidence-digest: 2fc1fa13d9521d7b
+date: 2026-12-25
+evidence-digest: 758fc45218ede9ef
 claim: claim_state_lines_are_for_url_sources_only
 span-kind: test
 
@@ -16063,8 +16193,8 @@ line-end: 826
 symbol: claim_superseded_only_claim_reported
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
-date: 2026-12-16
-evidence-digest: d86ff6315068d9e5
+date: 2026-12-25
+evidence-digest: b0a2be58b0511a39
 claim: claim_state_lines_are_for_url_sources_only
 span-kind: test
 
@@ -16669,13 +16799,13 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-146
 file: crates/hueraki-cli/src/main.rs
-line-start: 3713
-line-end: 3895
+line-start: 3726
+line-end: 3914
 symbol: check
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-25
-evidence-digest: 7502efcd625f2d98
+evidence-digest: 7743c529beb73e62
 claim: claim_check_intent_json
 span-kind: impl
 
@@ -16760,13 +16890,13 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-148
 file: crates/hueraki-cli/src/main.rs
-line-start: 3713
-line-end: 3895
+line-start: 3726
+line-end: 3914
 symbol: check
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-25
-evidence-digest: 7502efcd625f2d98
+evidence-digest: 7743c529beb73e62
 claim: claim_check_without_require_attested_is_unchanged
 span-kind: impl
 
@@ -17254,13 +17384,13 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-157
 file: crates/hueraki-cli/src/main.rs
-line-start: 3713
-line-end: 3895
+line-start: 3726
+line-end: 3914
 symbol: check
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-25
-evidence-digest: 7502efcd625f2d98
+evidence-digest: 7743c529beb73e62
 claim: claim_attestation_errors_exit_1_and_fields_need_the_flag
 span-kind: impl
 
@@ -18117,8 +18247,8 @@ line-end: 826
 symbol: claim_superseded_only_claim_reported
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
-date: 2026-12-16
-evidence-digest: d86ff6315068d9e5
+date: 2026-12-25
+evidence-digest: b0a2be58b0511a39
 claim: claim_superseded_only_reads_header_and_intent_citations
 span-kind: test
 
@@ -18151,13 +18281,13 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-174
 file: crates/hueraki-cli/src/main.rs
-line-start: 3713
-line-end: 3895
+line-start: 3726
+line-end: 3914
 symbol: check
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-25
-evidence-digest: 7502efcd625f2d98
+evidence-digest: 7743c529beb73e62
 claim: claim_superseded_only_json_key
 span-kind: impl
 
@@ -18169,8 +18299,8 @@ line-end: 826
 symbol: claim_superseded_only_claim_reported
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
-date: 2026-12-16
-evidence-digest: d86ff6315068d9e5
+date: 2026-12-25
+evidence-digest: b0a2be58b0511a39
 claim: claim_superseded_only_json_key
 span-kind: test
 
@@ -28809,13 +28939,13 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-423
 file: crates/hueraki-solver/src/lib.rs
-line-start: 351
-line-end: 380
+line-start: 359
+line-end: 398
 symbol: ConstraintAtom::from_claim_assertion
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
-date: 2026-12-14
-evidence-digest: 2e6c252c9b23080a
+date: 2026-12-25
+evidence-digest: 9beb111a0468f1f5
 claim: claim_conflict_id_does_not_depend_on_modality_rules
 span-kind: impl
 
@@ -28978,26 +29108,39 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-426
 file: crates/hueraki-solver/src/lib.rs
-line-start: 1130
-line-end: 1156
+line-start: 1299
+line-end: 1311
 symbol: semantic_profile
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
-date: 2026-12-14
-evidence-digest: 28a724754e82ce27
+date: 2026-12-25
+evidence-digest: 4cf648e4c5e1082f
 claim: claim_profile_is_chosen_by_property_and_condition
 span-kind: impl
 
 type: lineage
 invariant-id: REQ-INV-426
 file: crates/hueraki-solver/src/lib.rs
-line-start: 2179
-line-end: 2208
+line-start: 1328
+line-end: 1346
+symbol: profile_with
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 6d5a38e4e7a0210f
+claim: claim_profile_is_chosen_by_property_and_condition
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-426
+file: crates/hueraki-solver/src/lib.rs
+line-start: 2329
+line-end: 2363
 symbol: value_text_does_not_choose_the_profile
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
-date: 2026-12-14
-evidence-digest: b9019b5ee44392ff
+date: 2026-12-25
+evidence-digest: 736492c50cc56b61
 claim: claim_profile_is_chosen_by_property_and_condition
 span-kind: test
 
@@ -29017,13 +29160,13 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-427
 file: crates/hueraki-solver/src/lib.rs
-line-start: 697
-line-end: 712
+line-start: 716
+line-end: 741
 symbol: domains_overlap
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
-date: 2026-12-14
-evidence-digest: 926e872c0dfdeee0
+date: 2026-12-25
+evidence-digest: 901f1876ac0dd7ef
 claim: claim_requires_assertions_compared_across_profiles
 span-kind: impl
 
@@ -39120,8 +39263,36 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-565
 file: crates/hueraki-spec/src/lib.rs
-line-start: 3251
-line-end: 3258
+line-start: 3205
+line-end: 3212
+symbol: InvariantStatus::as_str
+anchor: symbol
+evidence: current behaviour
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 33a6dd83a7c93229
+claim: claim_spec_invariant_record_labels
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-565
+file: crates/hueraki-spec/src/lib.rs
+line-start: 3214
+line-end: 3222
+symbol: InvariantStatus::parse
+anchor: symbol
+evidence: current behaviour
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: e8f75036118005d2
+claim: claim_spec_invariant_record_labels
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-565
+file: crates/hueraki-spec/src/lib.rs
+line-start: 3352
+line-end: 3359
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-25
 evidence-digest: 5f9513829b9c9011
@@ -39138,6 +39309,30 @@ attributed-by: solve-crew@hueraki.dev
 date: 2026-12-25
 evidence-digest: a9f9d7c9f157cf3c
 span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-565
+file: crates/hueraki-spec/src/lib.rs
+line-start: 3471
+line-end: 3475
+symbol: AdversarialCoverage
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: d3465753bb4b036c
+claim: claim_spec_invariant_record_labels
+
+type: lineage
+invariant-id: REQ-INV-565
+file: crates/hueraki-spec/src/lib.rs
+line-start: 3486
+line-end: 3493
+symbol: AdversarialCoverage::parse
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: e724870086b5863b
+claim: claim_spec_invariant_record_labels
 
 type: lineage
 invariant-id: REQ-INV-565
@@ -40337,11 +40532,11 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-575
 file: crates/hueraki-solver/src/lib.rs
-line-start: 124
-line-end: 127
+line-start: 125
+line-end: 128
 evidence: current behaviour
 attributed-by: solve-crew@hueraki.dev
-date: 2026-12-16
+date: 2026-12-25
 evidence-digest: 619e5096810000d9
 claim: claim_solver_solve_claims_and_backend
 span-kind: impl
@@ -40383,19 +40578,6 @@ evidence: current behaviour
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-14
 evidence-digest: 301d51ccba591c0b
-span-kind: impl
-
-type: lineage
-invariant-id: REQ-INV-577
-file: crates/hueraki-solver/src/lib.rs
-line-start: 775
-line-end: 777
-symbol: AttributeId::of
-anchor: symbol
-evidence: current behaviour
-attributed-by: solve-crew@hueraki.dev
-date: 2026-12-14
-evidence-digest: 12d86686cd45bd46
 span-kind: impl
 
 type: lineage
@@ -40466,15 +40648,27 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-577
 file: crates/hueraki-solver/src/lib.rs
-line-start: 843
-line-end: 845
+line-start: 892
+line-end: 894
 symbol: AttributeId::new
 anchor: symbol
 evidence: constructor of the full id that of() returns
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-25
-evidence-digest: ce62a72db08ef0ef
+evidence-digest: 17b15c9c0fc12c12
 claim: claim_solver_attribute_id_identity_alias_and_reach
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-577
+file: crates/hueraki-solver/src/lib.rs
+line-start: 922
+line-end: 928
+symbol: AttributeId::of
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: e41bb1fd95d115b6
 span-kind: impl
 
 type: lineage
@@ -42272,13 +42466,13 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-597
 file: crates/hueraki-spec/src/lib.rs
-line-start: 1707
-line-end: 1827
+line-start: 1710
+line-end: 1867
 symbol: Parser::parse_claim
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-25
-evidence-digest: 9244df4584d4ad66
+evidence-digest: 53aca82ac9decf48
 claim: claim_show_json_lists_claim_fields
 span-kind: impl
 
@@ -42480,19 +42674,6 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-600
 file: crates/hueraki-cli/src/main.rs
-line-start: 8146
-line-end: 8159
-symbol: SpecVocabulary
-anchor: symbol
-attributed-by: solve-crew@hueraki.dev
-date: 2026-12-25
-evidence-digest: 3e9b779ca2a4aa73
-claim: claim_show_names_lists_spec_vocabulary
-span-kind: impl
-
-type: lineage
-invariant-id: REQ-INV-600
-file: crates/hueraki-cli/src/main.rs
 line-start: 8231
 line-end: 8276
 symbol: names
@@ -42500,6 +42681,19 @@ anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-25
 evidence-digest: c5e0283fdd6ac33f
+claim: claim_show_names_lists_spec_vocabulary
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-600
+file: crates/hueraki-cli/src/main.rs
+line-start: 8586
+line-end: 8600
+symbol: SpecVocabulary
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 9de21fc0978a03e4
 claim: claim_show_names_lists_spec_vocabulary
 span-kind: impl
 
@@ -42831,13 +43025,13 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-606
 file: crates/hueraki-solver/src/lib.rs
-line-start: 928
-line-end: 961
+line-start: 1062
+line-end: 1098
 symbol: guard_equalities
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
-date: 2026-12-23
-evidence-digest: b02a9444286786a1
+date: 2026-12-25
+evidence-digest: b25435e824b32845
 claim: claim_quoted_guard_value_is_one_value
 span-kind: impl
 
@@ -42896,13 +43090,13 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-607
 file: crates/hueraki-spec/src/lib.rs
-line-start: 1707
-line-end: 1827
+line-start: 1710
+line-end: 1867
 symbol: Parser::parse_claim
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-25
-evidence-digest: 9244df4584d4ad66
+evidence-digest: 53aca82ac9decf48
 claim: claim_unterminated_guard_quote_refused
 span-kind: impl
 
@@ -42918,19 +43112,6 @@ date: 2026-12-23
 evidence-digest: 548facd70dd7fee4
 claim: claim_unterminated_guard_quote_refused
 span-kind: test
-
-type: lineage
-invariant-id: REQ-INV-608
-file: crates/hueraki-cli/src/main.rs
-line-start: 8146
-line-end: 8159
-symbol: SpecVocabulary
-anchor: symbol
-attributed-by: solve-crew@hueraki.dev
-date: 2026-12-25
-evidence-digest: 3e9b779ca2a4aa73
-claim: claim_propose_name_check_reads_declarations
-span-kind: impl
 
 type: lineage
 invariant-id: REQ-INV-608
@@ -42974,13 +43155,26 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-608
 file: crates/hueraki-cli/src/main.rs
-line-start: 8342
-line-end: 8516
+line-start: 8586
+line-end: 8600
+symbol: SpecVocabulary
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 9de21fc0978a03e4
+claim: claim_propose_name_check_reads_declarations
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-608
+file: crates/hueraki-cli/src/main.rs
+line-start: 8784
+line-end: 8989
 symbol: fragment_name_warnings
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-25
-evidence-digest: 60e04c782d06f283
+evidence-digest: d8d76a9d4551351e
 claim: claim_propose_name_check_reads_declarations
 span-kind: impl
 
@@ -42994,6 +43188,45 @@ anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-24
 evidence-digest: dbb6d8e9a2dc821b
+claim: claim_propose_name_check_reads_declarations
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-608
+file: crates/hueraki-cli/tests/bound_subject.rs
+line-start: 398
+line-end: 448
+symbol: an_undeclared_attribute_under_a_bound_subject_names_the_term
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 4cd39a64bad6ddcb
+claim: claim_propose_name_check_reads_declarations
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-608
+file: crates/hueraki-cli/tests/bound_subject.rs
+line-start: 454
+line-end: 482
+symbol: a_declared_attribute_under_a_bound_subject_gives_no_warning
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 09ccd76e4c5af242
+claim: claim_propose_name_check_reads_declarations
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-608
+file: crates/hueraki-cli/tests/bound_subject.rs
+line-start: 489
+line-end: 515
+symbol: a_name_used_under_an_unbound_subject_only_is_known_when_declared
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 5840bc090c47eef1
 claim: claim_propose_name_check_reads_declarations
 span-kind: test
 
@@ -43117,13 +43350,13 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-608
 file: crates/hueraki-solver/src/lib.rs
-line-start: 921
-line-end: 953
+line-start: 970
+line-end: 1002
 symbol: guard_attributes
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-25
-evidence-digest: 48d912b3eb9cebc6
+evidence-digest: 1e009d7d736ad617
 claim: claim_propose_name_check_reads_declarations
 span-kind: impl
 
@@ -43182,13 +43415,13 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-609
 file: crates/hueraki-spec/src/lib.rs
-line-start: 1707
-line-end: 1827
+line-start: 1710
+line-end: 1867
 symbol: parse_claim
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-25
-evidence-digest: 9244df4584d4ad66
+evidence-digest: 53aca82ac9decf48
 claim: claim_rule_line_traps_are_warned
 span-kind: impl
 
@@ -44165,6 +44398,591 @@ attributed-by: solve-crew@hueraki.dev
 date: 2026-12-25
 evidence-digest: 3140f78a29bdc1c8
 claim: claim_declaration_proposal_approved_by_term_owner_only
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-BOUND-SUBJECT
+file: crates/hueraki-cli/src/main.rs
+line-start: 2109
+line-end: 2116
+symbol: unbound_subject_count
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 74021fcfda51d22c
+claim: claim_bound_subject_is_checked_and_compared_as_its_term
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-BOUND-SUBJECT
+file: crates/hueraki-cli/tests/bound_subject.rs
+line-start: 303
+line-end: 333
+symbol: a_subject_is_not_bound_by_its_name
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: dfb8158e8a1b1538
+claim: claim_bound_subject_is_checked_and_compared_as_its_term
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-BOUND-SUBJECT
+file: crates/hueraki-cli/tests/bound_subject.rs
+line-start: 339
+line-end: 369
+symbol: a_malformed_typed_subject_line_is_a_parse_error_with_its_line
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: f693d02d128e74c2
+claim: claim_bound_subject_is_checked_and_compared_as_its_term
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-BOUND-SUBJECT
+file: crates/hueraki-cli/tests/bound_subject.rs
+line-start: 488
+line-end: 504
+symbol: an_unknown_type_of_a_bound_subject_is_an_unknown_entity
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 04cb3d37d2e153cd
+claim: claim_bound_subject_is_checked_and_compared_as_its_term
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-BOUND-SUBJECT
+file: crates/hueraki-cli/tests/bound_subject.rs
+line-start: 515
+line-end: 546
+symbol: a_bound_subject_claim_and_a_forall_claim_of_its_type_conflict
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 0ccc4d55368e1291
+claim: claim_bound_subject_is_checked_and_compared_as_its_term
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-BOUND-SUBJECT
+file: crates/hueraki-cli/tests/bound_subject.rs
+line-start: 551
+line-end: 585
+symbol: two_spellings_of_a_subject_bound_to_one_term_conflict
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 4e5f36978d4ea504
+claim: claim_bound_subject_is_checked_and_compared_as_its_term
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-BOUND-SUBJECT
+file: crates/hueraki-cli/tests/bound_subject.rs
+line-start: 585
+line-end: 613
+symbol: a_guard_text_or_a_profile_word_does_not_hide_a_conflict
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 28d930e1f2681af1
+claim: claim_bound_subject_is_checked_and_compared_as_its_term
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-BOUND-SUBJECT
+file: crates/hueraki-cli/tests/bound_subject.rs
+line-start: 591
+line-end: 633
+symbol: bound_subjects_of_other_terms_and_unbound_subjects_are_not_compared
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 68e16d00c7441ec8
+claim: claim_bound_subject_is_checked_and_compared_as_its_term
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-BOUND-SUBJECT
+file: crates/hueraki-cli/tests/bound_subject.rs
+line-start: 619
+line-end: 651
+symbol: a_profile_prefix_in_a_guard_never_splits_a_pair_with_a_bound_subject
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 4333948c5219fe2d
+claim: claim_bound_subject_is_checked_and_compared_as_its_term
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-BOUND-SUBJECT
+file: crates/hueraki-cli/tests/bound_subject.rs
+line-start: 656
+line-end: 667
+symbol: a_profile_prefix_in_a_guard_splits_a_pair_with_no_bound_subject
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 5293ceffa324a321
+claim: claim_bound_subject_is_checked_and_compared_as_its_term
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-BOUND-SUBJECT
+file: crates/hueraki-cli/tests/bound_subject.rs
+line-start: 674
+line-end: 705
+symbol: a_bound_subject_keeps_the_profile_of_the_kind_of_its_claim
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: d33fcef6a6a08c48
+claim: claim_bound_subject_is_checked_and_compared_as_its_term
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-BOUND-SUBJECT
+file: crates/hueraki-cli/tests/bound_subject.rs
+line-start: 712
+line-end: 743
+symbol: a_bound_subject_meets_the_unbound_block_of_its_name_in_every_kind
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: f60b026c42550111
+claim: claim_bound_subject_is_checked_and_compared_as_its_term
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-BOUND-SUBJECT
+file: crates/hueraki-cli/tests/bound_subject.rs
+line-start: 713
+line-end: 790
+symbol: check_json_counts_the_unbound_subjects
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 61697ea3b301b4ef
+claim: claim_bound_subject_is_checked_and_compared_as_its_term
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-BOUND-SUBJECT
+file: crates/hueraki-cli/tests/bound_subject.rs
+line-start: 721
+line-end: 752
+symbol: the_unbound_subject_claims_of_the_self_spec_check_as_before
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 07e76212d7ffee5c
+claim: claim_bound_subject_is_checked_and_compared_as_its_term
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-BOUND-SUBJECT
+file: crates/hueraki-cli/tests/bound_subject.rs
+line-start: 757
+line-end: 773
+symbol: show_names_lists_the_type_and_the_attribute_of_a_bound_subject
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 66112f1eea668a64
+claim: claim_bound_subject_is_checked_and_compared_as_its_term
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-BOUND-SUBJECT
+file: crates/hueraki-solver/src/lib.rs
+line-start: 716
+line-end: 741
+symbol: domains_overlap
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 901f1876ac0dd7ef
+claim: claim_bound_subject_is_checked_and_compared_as_its_term
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-BOUND-SUBJECT
+file: crates/hueraki-solver/src/lib.rs
+line-start: 800
+line-end: 809
+symbol: forall_binding
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 386b6fcbdd229c55
+claim: claim_bound_subject_is_checked_and_compared_as_its_term
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-BOUND-SUBJECT
+file: crates/hueraki-solver/src/lib.rs
+line-start: 812
+line-end: 818
+symbol: subject_binding
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 8214a94c64810565
+claim: claim_bound_subject_is_checked_and_compared_as_its_term
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-BOUND-SUBJECT
+file: crates/hueraki-solver/src/lib.rs
+line-start: 823
+line-end: 828
+symbol: BlockBinding
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 320d9ddc579d87cc
+claim: claim_bound_subject_is_checked_and_compared_as_its_term
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-BOUND-SUBJECT
+file: crates/hueraki-solver/src/lib.rs
+line-start: 833
+line-end: 837
+symbol: BlockBinding::of
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 97a8ec961ad21c11
+claim: claim_bound_subject_is_checked_and_compared_as_its_term
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-BOUND-SUBJECT
+file: crates/hueraki-solver/src/lib.rs
+line-start: 850
+line-end: 871
+symbol: full_attribute_id
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: a4d1d3bcc61330e7
+claim: claim_bound_subject_is_checked_and_compared_as_its_term
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-BOUND-SUBJECT
+file: crates/hueraki-solver/src/lib.rs
+line-start: 904
+line-end: 913
+symbol: AttributeId::read
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: c96eb2e9127812a6
+claim: claim_bound_subject_is_checked_and_compared_as_its_term
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-BOUND-SUBJECT
+file: crates/hueraki-solver/src/lib.rs
+line-start: 1007
+line-end: 1009
+symbol: bound_subject_type
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: e7fae64c19330c7e
+claim: claim_bound_subject_is_checked_and_compared_as_its_term
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-BOUND-SUBJECT
+file: crates/hueraki-solver/src/lib.rs
+line-start: 1014
+line-end: 1016
+symbol: block_type
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 94ea98f750225c45
+claim: claim_bound_subject_is_checked_and_compared_as_its_term
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-BOUND-SUBJECT
+file: crates/hueraki-solver/src/lib.rs
+line-start: 1104
+line-end: 1109
+symbol: bound_subjects_overlap
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: a629d1d464313800
+claim: claim_bound_subject_is_checked_and_compared_as_its_term
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-BOUND-SUBJECT
+file: crates/hueraki-solver/src/lib.rs
+line-start: 1315
+line-end: 1324
+symbol: kind_profile
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 5a81f3cb0cd5e7df
+claim: claim_bound_subject_is_checked_and_compared_as_its_term
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-BOUND-SUBJECT
+file: crates/hueraki-solver/src/lib.rs
+line-start: 1331
+line-end: 1342
+symbol: prefix_profile
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: a139f44bc10ade50
+claim: claim_bound_subject_is_checked_and_compared_as_its_term
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-BOUND-SUBJECT
+file: crates/hueraki-solver/src/lib.rs
+line-start: 3684
+line-end: 3727
+symbol: bound_subject_attribute_id_is_the_forall_typed_id_of_its_type
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 354d9dc1aedc0abf
+claim: claim_bound_subject_is_checked_and_compared_as_its_term
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-BOUND-SUBJECT
+file: crates/hueraki-solver/src/lib.rs
+line-start: 3732
+line-end: 3761
+symbol: subject_binding_reads_only_the_first_part_of_the_block_text
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: bfedcf35f6c24ddb
+claim: claim_bound_subject_is_checked_and_compared_as_its_term
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-BOUND-SUBJECT
+file: crates/hueraki-solver/src/lib.rs
+line-start: 3764
+line-end: 3813
+symbol: bound_subjects_overlap_by_name_or_by_one_type
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 3f6ffe9873fbe223
+claim: claim_bound_subject_is_checked_and_compared_as_its_term
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-BOUND-SUBJECT
+file: crates/hueraki-solver/src/lib.rs
+line-start: 3793
+line-end: 3807
+symbol: a_forall_inside_the_guard_of_a_bound_subject_is_not_read
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 85b169c2fafb387f
+claim: claim_bound_subject_is_checked_and_compared_as_its_term
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-BOUND-SUBJECT
+file: crates/hueraki-solver/src/lib.rs
+line-start: 3812
+line-end: 3826
+symbol: pre_and_always_under_a_bound_subject_are_no_attributes
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: d34f1f9ddc3933ab
+claim: claim_bound_subject_is_checked_and_compared_as_its_term
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-BOUND-SUBJECT
+file: crates/hueraki-solver/src/lib.rs
+line-start: 3832
+line-end: 3925
+symbol: bound_subject_is_compared_as_its_type
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: e8c1ae1e4a9d32d0
+claim: claim_bound_subject_is_checked_and_compared_as_its_term
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-BOUND-SUBJECT
+file: crates/hueraki-solver/src/lib.rs
+line-start: 3930
+line-end: 3961
+symbol: formula_round_trip_keeps_the_type_of_a_bound_subject
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: e4a2ee5cc5d5d898
+claim: claim_bound_subject_is_checked_and_compared_as_its_term
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-BOUND-SUBJECT
+file: crates/hueraki-spec/src/lib.rs
+line-start: 1710
+line-end: 1867
+symbol: Parser::parse_claim
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 53aca82ac9decf48
+claim: claim_bound_subject_is_checked_and_compared_as_its_term
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-BOUND-SUBJECT
+file: crates/hueraki-spec/src/lib.rs
+line-start: 1868
+line-end: 1898
+symbol: Parser::note_enum_uses
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 00e715e272cbb04f
+claim: claim_bound_subject_is_checked_and_compared_as_its_term
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-BOUND-SUBJECT
+file: crates/hueraki-spec/src/lib.rs
+line-start: 2088
+line-end: 2088
+symbol: SUBJECT_SHAPE
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 0731a05ed9155c64
+claim: claim_bound_subject_is_checked_and_compared_as_its_term
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-BOUND-SUBJECT
+file: crates/hueraki-spec/src/lib.rs
+line-start: 2092
+line-end: 2092
+symbol: SUBJECT_TERM_SELECTOR
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 5088e83f2bc3c385
+claim: claim_bound_subject_is_checked_and_compared_as_its_term
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-BOUND-SUBJECT
+file: crates/hueraki-spec/src/lib.rs
+line-start: 2097
+line-end: 2097
+symbol: BOUND_SUBJECT_PART
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 086bdb1e0611b170
+claim: claim_bound_subject_is_checked_and_compared_as_its_term
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-BOUND-SUBJECT
+file: crates/hueraki-spec/src/lib.rs
+line-start: 2102
+line-end: 2109
+symbol: bound_subject_type
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: b377f74554830245
+claim: claim_bound_subject_is_checked_and_compared_as_its_term
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-BOUND-SUBJECT
+file: crates/hueraki-spec/src/lib.rs
+line-start: 2117
+line-end: 2131
+symbol: typed_subject
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 4b0d01c8046f55c4
+claim: claim_bound_subject_is_checked_and_compared_as_its_term
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-BOUND-SUBJECT
+file: crates/hueraki-spec/src/lib.rs
+line-start: 14831
+line-end: 14861
+symbol: typed_subject_line_is_read_by_its_own_colon
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 5e0497f421535a64
+claim: claim_bound_subject_is_checked_and_compared_as_its_term
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-BOUND-SUBJECT
+file: crates/hueraki-spec/src/lib.rs
+line-start: 14864
+line-end: 14924
+symbol: typed_subject_keeps_the_term_with_the_claim
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: bad6a41c5c5bb30b
+claim: claim_bound_subject_is_checked_and_compared_as_its_term
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-BOUND-SUBJECT
+file: crates/hueraki-spec/src/lib.rs
+line-start: 14929
+line-end: 14958
+symbol: untyped_subject_line_parses_as_before
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: ab6acf9a51196086
+claim: claim_bound_subject_is_checked_and_compared_as_its_term
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-BOUND-SUBJECT
+file: crates/hueraki-spec/src/lib.rs
+line-start: 14961
+line-end: 15015
+symbol: malformed_typed_subject_line_is_an_error_with_its_line
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: c06ae70b8d44258a
+claim: claim_bound_subject_is_checked_and_compared_as_its_term
 span-kind: test
 
 type: lineage

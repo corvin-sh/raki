@@ -18,8 +18,8 @@ policy claim_a
   priority P0
   source note
 {
-  subject accounts.reset_link
-  must auth.valid_minutes <= 60
+  subject accounts.reset_link : ResetLink
+  must valid_minutes <= 60
 }
 
 requirement claim_b
@@ -27,6 +27,9 @@ requirement claim_b
   priority P1
   source note
 {
-  subject accounts.reset-link
-  must auth.valid_minutes == 1440
+  subject accounts.reset-link : ResetLink
+  must valid_minutes == 1440
 }
+
+term ResetLink owner sam "A link that resets a password."
+  attr valid_minutes : Integer

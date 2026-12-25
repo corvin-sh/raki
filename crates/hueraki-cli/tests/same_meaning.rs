@@ -40,12 +40,12 @@ use std::process::{Command, Output};
 const MANIFEST: &str = "manifest.txt";
 
 /// Number of rows the test asserts.
-const EXPECTED_ASSERTED: usize = 11;
+const EXPECTED_ASSERTED: usize = 13;
 
 /// Number of gap rows per closing issue (`open`: no issue closes the row).
 /// `#510 with #506` counts for `#510`.
 const EXPECTED_GAPS: [(&str, usize); 5] = [
-    ("#508", 2),
+    ("#508", 0),
     ("#509", 5),
     ("#510", 2),
     ("#511", 4),
@@ -88,6 +88,8 @@ struct Row {
     subject_b: String,
     body_a: Vec<String>,
     body_b: Vec<String>,
+    /// The `term`, `attr` and `enum` lines at the end of the spec file.
+    declare: Vec<String>,
     person: String,
     /// What raki 425a3f8 returned. A record: printed in failure messages
     /// about the manifest itself, never compared with a result.
@@ -125,7 +127,7 @@ fn all(record: &[(String, String)], key: &str) -> Vec<String> {
 }
 
 fn parse_row(record: &[(String, String)]) -> Row {
-    const KEYS: [&str; 13] = [
+    const KEYS: [&str; 14] = [
         "id",
         "file",
         "layer",
@@ -133,6 +135,7 @@ fn parse_row(record: &[(String, String)]) -> Row {
         "subject_b",
         "a",
         "b",
+        "declare",
         "person",
         "at_425a3f8",
         "target",
@@ -173,6 +176,7 @@ fn parse_row(record: &[(String, String)]) -> Row {
         subject_b,
         body_a: all(record, "a"),
         body_b: all(record, "b"),
+        declare: all(record, "declare"),
         person: one(record, "person", &id),
         at_425a3f8: one(record, "at_425a3f8", &id),
         target: one(record, "target", &id),
@@ -240,7 +244,14 @@ fn read_manifest(dir: &Path) -> Vec<Row> {
         let (key, value) = line
             .split_once(": ")
             .unwrap_or_else(|| panic!("manifest line {}: expected `key: value`", number + 1));
-        record.push((key.to_owned(), value.trim().to_owned()));
+        // A `declare` value keeps its indentation: an `attr` line is written
+        // under its `term` line.
+        let value = if key == "declare" {
+            value.trim_end()
+        } else {
+            value.trim()
+        };
+        record.push((key.to_owned(), value.to_owned()));
     }
     rows
 }
@@ -256,8 +267,17 @@ fn body(subject: &str, assertions: &[String]) -> String {
     text
 }
 
-/// The base spec of the set, filled with the subjects and bodies of `row`.
+/// The base spec of the set, filled with the subjects and bodies of `row`,
+/// and after an empty line its `declare` lines when it has any.
 fn expected_spec(row: &Row) -> String {
+    let mut declarations = String::new();
+    for (index, line) in row.declare.iter().enumerate() {
+        if index == 0 {
+            declarations.push('\n');
+        }
+        declarations.push_str(line);
+        declarations.push('\n');
+    }
     format!(
         "module m\n\
          \n\
@@ -272,7 +292,8 @@ fn expected_spec(row: &Row) -> String {
          \n\
          policy claim_a\n  owner sam\n  priority P0\n  source note\n{{\n{a}}}\n\
          \n\
-         requirement claim_b\n  owner rita\n  priority P1\n  source note\n{{\n{b}}}\n",
+         requirement claim_b\n  owner rita\n  priority P1\n  source note\n{{\n{b}}}\n\
+         {declarations}",
         a = body(&row.subject_a, &row.body_a),
         b = body(&row.subject_b, &row.body_b),
     )

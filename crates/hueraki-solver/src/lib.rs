@@ -10,8 +10,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use hueraki_core::{
-    value_key, Assertion, AssertionId, AssertionOperator, Claim, ClaimId, Conflict, ConflictId,
-    ConflictKind, Hardness, Modality, OwnerRef, Profile, Resolution, SolverRunId, Value,
+    value_key, Assertion, AssertionId, AssertionOperator, Claim, ClaimId, ClaimKind, Conflict,
+    ConflictId, ConflictKind, Hardness, Modality, OwnerRef, Profile, Resolution, SolverRunId,
+    Value,
 };
 
 /// High-level solver status.
@@ -262,11 +263,18 @@ struct ConstraintAtom {
     claim_id: ClaimId,
     assertion_id: AssertionId,
     profile: String,
+    /// The profile read from the attribute and the kind of the claim only,
+    /// compared when one side of a pair is a bound subject (ADR-0037
+    /// section 4).
+    unguarded_profile: String,
     subject: Option<String>,
+    /// The type of a bound subject (`subject <name> : <Type>`, ADR-0037),
+    /// read from the condition text.
+    subject_type: Option<String>,
     property: String,
     property_tail: String,
     /// Full attribute id (ADR-0026) of the assertion, with the alias of a
-    /// `forall`-typed id.
+    /// typed id.
     attribute: AttributeId,
     operator: AssertionOperator,
     value_key: String,
@@ -357,14 +365,24 @@ impl ConstraintAtom {
             .map(|(_, tail)| tail)
             .unwrap_or(&property)
             .to_owned();
-        let attribute = AttributeId::new(&property, assertion.condition.as_deref());
+        let attribute = AttributeId::of(assertion);
+        // The first word of a typed property is the variable of the block or
+        // an attribute of its type, so it names no profile. A prefix of the
+        // alias does, before the kind, as it does for the unbound id.
+        let prefix_profile = attribute.alias().and_then(prefix_profile);
+        let unguarded_profile = prefix_profile.unwrap_or_else(|| match attribute.alias() {
+            Some(alias) => profile_with(kind_profile(claim.kind), alias),
+            None => profile_with(assertion.profile, attribute.as_str()),
+        });
         let label = format!("{}::{}", claim.id, assertion.id);
         Self {
             label,
             claim_id: claim.id.clone(),
             assertion_id: assertion.id.clone(),
             profile,
+            unguarded_profile,
             subject,
+            subject_type: bound_subject_type(assertion).map(str::to_owned),
             property,
             property_tail,
             attribute,
@@ -416,16 +434,19 @@ impl ConstraintAtom {
             "*" => None,
             condition => Some(condition),
         };
-        let attribute = AttributeId::new(fields.get("property")?, condition);
+        let attribute = AttributeId::read(fields.get("property")?, operator, condition);
         Some(Self {
             label: label.to_owned(),
             claim_id: ClaimId::new("decoded_claim").ok()?,
             assertion_id: AssertionId::new("decoded_assertion").ok()?,
             profile: fields.get("profile")?.to_string(),
+            // The formula has one profile; a decoded atom is not compared.
+            unguarded_profile: fields.get("profile")?.to_string(),
             subject: match *fields.get("subject")? {
                 "*" => None,
                 subject => Some(subject.to_owned()),
             },
+            subject_type: subject_binding(condition).map(str::to_owned),
             property: fields.get("property")?.to_string(),
             property_tail: fields.get("tail")?.to_string(),
             attribute,
@@ -704,10 +725,20 @@ fn domains_overlap(left: &ConstraintAtom, right: &ConstraintAtom) -> bool {
     // ADR-0026 section 4: such a pair is matched by the last segment, as
     // before; every other pair by the full attribute id.
     let both_requires = left.attribute.both_requires(&right.attribute);
-    let same_profile_and_attribute = both_requires
-        || (left.profile == right.profile && left.attribute.same_attribute(&right.attribute));
+    // ADR-0037 section 4: against a bound subject no text of the block names a
+    // profile.
+    let same_profile = if left.subject_type.is_some() || right.subject_type.is_some() {
+        left.unguarded_profile == right.unguarded_profile
+    } else {
+        left.profile == right.profile
+    };
+    let same_profile_and_attribute =
+        both_requires || (same_profile && left.attribute.same_attribute(&right.attribute));
     same_profile_and_attribute
-        && subjects_overlap(left.subject.as_deref(), right.subject.as_deref())
+        && bound_subjects_overlap(
+            (left.subject.as_deref(), left.subject_type.as_deref()),
+            (right.subject.as_deref(), right.subject_type.as_deref()),
+        )
         && !guards_are_disjoint(left.condition.as_deref(), right.condition.as_deref())
 }
 
@@ -786,8 +817,13 @@ fn condition_parts(condition: &str) -> Vec<ConditionPart<'_>> {
 
 /// The variable and the type of the `forall` line of a block, read from the
 /// condition text the ReqSpec parser writes
-/// (`[modality=M && ]forall v : T[ && where …]`).
+/// (`[modality=M && ]forall v : T[ && where …]`). The block of a bound
+/// subject has none: a ` && forall v : T` inside its `where` line is guard
+/// text.
 fn forall_binding(condition: Option<&str>) -> Option<(&str, &str)> {
+    if subject_binding(condition).is_some() {
+        return None;
+    }
     condition_parts(condition?).into_iter().find_map(|part| {
         let (variable, ty) = part.text.strip_prefix("forall ")?.split_once(':')?;
         let (variable, ty) = (variable.trim(), ty.trim());
@@ -795,19 +831,60 @@ fn forall_binding(condition: Option<&str>) -> Option<(&str, &str)> {
     })
 }
 
-/// ADR-0026 section 1: the full attribute id of an assertion, and the alias
-/// of a `forall`-typed id.
+/// The type of the bound subject of a block (`subject <name> : <Type>`,
+/// ADR-0037 section 3), read from the part `subject : <Type>` that the
+/// ReqSpec parser writes into the condition text. The parser writes it as
+/// the first part of the text of the block, after the `modality=` part when
+/// there is one, and it is read only there: a `where` line cannot stand in
+/// for it.
+fn subject_binding(condition: Option<&str>) -> Option<&str> {
+    let part = condition_parts(condition?)
+        .into_iter()
+        .find(|part| !part.text.starts_with("modality="))?;
+    let ty = part.text.strip_prefix("subject :")?.trim();
+    (!ty.is_empty()).then_some(ty)
+}
+
+/// What types the properties of a block: its `forall` line or the type of
+/// its bound subject.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BlockBinding<'a> {
+    /// `forall v : T`: a property that starts with `v.` is typed.
+    Forall { variable: &'a str, ty: &'a str },
+    /// `subject <name> : T`: every property is typed.
+    Subject { ty: &'a str },
+}
+
+impl<'a> BlockBinding<'a> {
+    /// The binding of a block, read from its condition text. The parser
+    /// refuses a block with both a `forall` line and a bound subject.
+    fn of(condition: Option<&'a str>) -> Option<Self> {
+        forall_binding(condition)
+            .map(|(variable, ty)| Self::Forall { variable, ty })
+            .or_else(|| subject_binding(condition).map(|ty| Self::Subject { ty }))
+    }
+}
+
+/// ADR-0026 section 1 and ADR-0037 section 3: the full attribute id of an
+/// assertion, and the alias of a typed id.
 ///
 /// When the block has `forall v : T` and the property starts with `v.`, the
 /// id is `T.<rest>` and the alias is that id without the last segment of `T`
 /// (`b.color` under `forall b : design_ui.Button` gives
-/// `design_ui.Button.color` and `design_ui.color`). In every other case the
-/// id is the property as written and there is no alias.
-/// `binding` is the variable and the type of the block's [`forall_binding`].
-fn full_attribute_id(property: &str, binding: Option<(&str, &str)>) -> (String, Option<String>) {
-    let typed = binding.and_then(|(variable, ty)| {
-        let rest = property.strip_prefix(variable)?.strip_prefix('.')?;
-        Some((ty, rest))
+/// `design_ui.Button.color` and `design_ui.color`). When the block has
+/// `subject <name> : T`, the whole property is `<rest>`: `color` there gives
+/// the same id and alias. In every other case the id is the property as
+/// written and there is no alias.
+fn full_attribute_id(
+    property: &str,
+    binding: Option<BlockBinding<'_>>,
+) -> (String, Option<String>) {
+    let typed = binding.and_then(|binding| match binding {
+        BlockBinding::Forall { variable, ty } => {
+            let rest = property.strip_prefix(variable)?.strip_prefix('.')?;
+            Some((ty, rest))
+        }
+        BlockBinding::Subject { ty } => Some((ty, property)),
     });
     match typed {
         Some((ty, rest)) => {
@@ -841,18 +918,36 @@ impl AttributeId {
     /// The id of a property as written, in a block whose condition text is
     /// `condition` (the text the ReqSpec parser writes).
     pub fn new(property: &str, condition: Option<&str>) -> Self {
-        Self::bound(property, forall_binding(condition))
+        Self::bound(property, BlockBinding::of(condition))
     }
 
-    /// [`Self::new`] with the `forall` of the condition already read.
-    fn bound(property: &str, binding: Option<(&str, &str)>) -> Self {
+    /// The id of the property of an assertion with this operator. A `pre` and
+    /// an `always` line has no property, only that word: it is no attribute
+    /// of a bound subject, as it is none of a `forall` variable.
+    fn read(property: &str, operator: AssertionOperator, condition: Option<&str>) -> Self {
+        if matches!(
+            operator,
+            AssertionOperator::Matches | AssertionOperator::Always
+        ) {
+            Self::bound(property, None)
+        } else {
+            Self::new(property, condition)
+        }
+    }
+
+    /// [`Self::new`] with the binding of the condition already read.
+    fn bound(property: &str, binding: Option<BlockBinding<'_>>) -> Self {
         let (id, alias) = full_attribute_id(property.trim(), binding);
         Self { id, alias }
     }
 
     /// The id of an assertion.
     pub fn of(assertion: &Assertion) -> Self {
-        Self::new(&assertion.property, assertion.condition.as_deref())
+        Self::read(
+            &assertion.property,
+            assertion.operator,
+            assertion.condition.as_deref(),
+        )
     }
 
     /// The full attribute id.
@@ -920,10 +1015,10 @@ pub fn forall_type(assertion: &Assertion) -> Option<&str> {
 /// is no attribute.
 pub fn guard_attributes(assertion: &Assertion) -> Vec<AttributeId> {
     let condition = assertion.condition.as_deref();
-    let binding = forall_binding(condition);
-    let Some((variable, _)) = binding else {
+    let Some((variable, ty)) = forall_binding(condition) else {
         return Vec::new();
     };
+    let binding = Some(BlockBinding::Forall { variable, ty });
     let mut attributes = Vec::new();
     let mut in_guard = false;
     for part in condition_parts(condition.unwrap_or_default()) {
@@ -952,6 +1047,20 @@ pub fn guard_attributes(assertion: &Assertion) -> Vec<AttributeId> {
     attributes
 }
 
+/// The type of the bound subject of the block of an assertion
+/// (`subject <name> : <Type>`, ADR-0037), as written; `None` for a block
+/// without a `subject` line and for one whose line has no type.
+pub fn bound_subject_type(assertion: &Assertion) -> Option<&str> {
+    subject_binding(assertion.condition.as_deref())
+}
+
+/// The type that types the properties of the block of an assertion: its
+/// [`forall_type`], else its [`bound_subject_type`]. A declared term is
+/// found from it by its last segment.
+pub fn block_type(assertion: &Assertion) -> Option<&str> {
+    forall_type(assertion).or_else(|| bound_subject_type(assertion))
+}
+
 /// The subject an assertion is compared under: its own, else the one of its
 /// claim; `None` when the block has no `subject`.
 pub fn assertion_subject<'a>(claim: &'a Claim, assertion: &'a Assertion) -> Option<&'a str> {
@@ -968,11 +1077,15 @@ pub fn assertion_subject<'a>(claim: &'a Claim, assertion: &'a Assertion) -> Opti
 ///
 /// `None` when the condition has no `forall`, no `where`, or a `where` that
 /// contains `or` outside quotes, or when a quoted text is not closed: such a
-/// guard is never called disjoint from another. Each test is
+/// guard is never called disjoint from another. The same holds for the block
+/// of a bound subject, whose `where` limits nothing (ADR-0037). Each test is
 /// `(attribute, value)`, the attribute without the variable prefix and the
 /// value without its double quotes. A test with another operator is left out;
 /// only the `==` tests are compared.
 fn guard_equalities(condition: Option<&str>) -> Option<(String, Vec<(String, String)>)> {
+    if subject_binding(condition).is_some() {
+        return None;
+    }
     let mut forall_type: Option<String> = None;
     let mut tests = Vec::new();
     let mut guarded = false;
@@ -1032,6 +1145,17 @@ pub fn subjects_overlap(left: Option<&str>, right: Option<&str>) -> bool {
         (None, _) | (_, None) => true,
         (Some(left), Some(right)) => left == right,
     }
+}
+
+/// ADR-0037 section 4: the subjects of two assertions overlap when
+/// [`subjects_overlap`] holds for their names, or when both are bound
+/// subjects of the same type as written, whatever their names. Each side is
+/// the name of the subject and the type of a bound subject.
+pub fn bound_subjects_overlap(
+    left: (Option<&str>, Option<&str>),
+    right: (Option<&str>, Option<&str>),
+) -> bool {
+    subjects_overlap(left.0, right.0) || (left.1.is_some() && left.1 == right.1)
 }
 
 fn numeric_pair_contradicts(left: &ConstraintAtom, right: &ConstraintAtom) -> bool {
@@ -1175,17 +1299,54 @@ fn conflict_from_atoms(
 }
 
 fn semantic_profile(assertion: &Assertion) -> String {
-    let explicit = format!("{:?}", assertion.profile);
-    if assertion.profile != Profile::TextIntent {
-        return explicit;
-    }
+    // Of the block of a bound subject only the type is read: its `where`
+    // limits nothing (ADR-0037 section 3).
     // Property and condition only. The value is not read: a value that
     // happens to contain `api.` must not move the assertion to another
     // profile and so hide a conflict with its twin.
     let mut haystack = assertion.property.clone();
-    if let Some(condition) = &assertion.condition {
+    if let Some(condition) = bound_subject_type(assertion).or(assertion.condition.as_deref()) {
         haystack.push(' ');
         haystack.push_str(condition);
+    }
+    profile_with(assertion.profile, &haystack)
+}
+
+/// The profile the ReqSpec parser gives an assertion of a claim of this kind
+/// when its property names none.
+fn kind_profile(kind: ClaimKind) -> Profile {
+    match kind {
+        ClaimKind::ApiContract => Profile::ApiContract,
+        ClaimKind::DataLineage => Profile::DataLineage,
+        ClaimKind::CodeContract => Profile::CodeContract,
+        ClaimKind::TemporalWorkflow => Profile::TemporalWorkflow,
+        ClaimKind::Regulatory => Profile::Regulatory,
+        _ => Profile::TextIntent,
+    }
+}
+
+/// The profile the ReqSpec parser gives an unbound property that starts with
+/// the prefix of a profile, whatever the kind of its claim. A bare word is an
+/// attribute of the type and no prefix.
+fn prefix_profile(alias: &str) -> Option<String> {
+    let end = alias.find(['.', '('])?;
+    let profile = match &alias[..end] {
+        "design_ui" => Profile::DesignUi,
+        "api" => Profile::ApiContract,
+        "lineage" => Profile::DataLineage,
+        "security" => Profile::SecurityPolicy,
+        "accessibility" => Profile::Accessibility,
+        _ => return None,
+    };
+    Some(format!("{profile:?}"))
+}
+
+/// `profile`, or the one whose prefix `haystack` holds when it is
+/// `TextIntent`.
+fn profile_with(profile: Profile, haystack: &str) -> String {
+    let explicit = format!("{profile:?}");
+    if profile != Profile::TextIntent {
+        return explicit;
     }
     if haystack.contains("design_ui.") {
         "DesignUi".to_owned()
@@ -2252,6 +2413,11 @@ mod tests {
         a.profile = Profile::TextIntent;
         a.condition = Some("forall b : security.Rule".to_owned());
         assert_eq!(semantic_profile(&a), "SecurityPolicy");
+        // Under a bound subject the type chooses it, and a `where` does not.
+        a.condition = Some("subject : security.Rule && where x.k == api.z".to_owned());
+        assert_eq!(semantic_profile(&a), "SecurityPolicy");
+        a.condition = Some("modality=May && subject : Rule && where x.k == api.z".to_owned());
+        assert_eq!(semantic_profile(&a), "TextIntent");
     }
 
     /// `must` against a non-`must` twin under the same `forall`: the scope
@@ -2713,13 +2879,19 @@ mod tests {
     fn full_attribute_id_replaces_the_forall_variable_by_its_type() {
         let typed = |id: &str, alias: &str| (id.to_owned(), Some(alias.to_owned()));
         assert_eq!(
-            full_attribute_id("b.color", Some(("b", "design_ui.Button"))),
+            full_attribute_id(
+                "b.color",
+                Some(BlockBinding::Forall {
+                    variable: "b",
+                    ty: "design_ui.Button"
+                })
+            ),
             typed("design_ui.Button.color", "design_ui.color")
         );
         assert_eq!(
             full_attribute_id(
                 "o.total.amount",
-                forall_binding(Some(
+                BlockBinding::of(Some(
                     "modality=MustNot && forall o : Order && where o.kind == x"
                 ))
             ),
@@ -2734,7 +2906,7 @@ mod tests {
             ("b.color", None),
         ] {
             assert_eq!(
-                full_attribute_id(property, forall_binding(condition)),
+                full_attribute_id(property, BlockBinding::of(condition)),
                 (property.to_owned(), None),
                 "{property} {condition:?}"
             );
@@ -3593,5 +3765,328 @@ mod tests {
     fn quoted_or_alone_is_a_value_and_not_the_guard_word() {
         assert_eq!(guard_tests(r#"x.k == "or""#), tests_of(&[("k", "or")]));
         assert_eq!(where_conflicts(r#"x.k == "or""#, "x.k == r"), 0);
+    }
+
+    // ---- A subject bound to a term (ADR-0037) -------------------------------
+
+    /// `claim_bound_subject_is_checked_and_compared_as_its_term`: the id and
+    /// the alias of a property under `subject <name> : T` are those of
+    /// `v.<property>` under `forall v : T`.
+    #[test]
+    fn bound_subject_attribute_id_is_the_forall_typed_id_of_its_type() {
+        for (ty, property, id, alias) in [
+            ("Button", "color", "Button.color", "color"),
+            (
+                "design_ui.Button",
+                "color",
+                "design_ui.Button.color",
+                "design_ui.color",
+            ),
+            (
+                "shop.Order",
+                "total.amount",
+                "shop.Order.total.amount",
+                "shop.total.amount",
+            ),
+            ("m.Step", "requires", "m.Step.requires", "m.requires"),
+        ] {
+            let bound = AttributeId::new(property, Some(&format!("subject : {ty}")));
+            let forall =
+                AttributeId::new(&format!("v.{property}"), Some(&format!("forall v : {ty}")));
+            assert_eq!(bound, forall, "{ty} {property}");
+            assert_eq!(bound.as_str(), id);
+            assert_eq!(bound.alias(), Some(alias));
+            assert!(bound.same_attribute(&forall));
+            // With a modality prefix and a `where` part the id is the same.
+            for condition in [
+                format!("modality=May && subject : {ty}"),
+                format!("subject : {ty} && where x.k == a"),
+            ] {
+                assert_eq!(
+                    AttributeId::new(property, Some(&condition)),
+                    bound,
+                    "{condition}"
+                );
+            }
+            // The alias meets the id written without a type.
+            assert!(bound.same_attribute(&AttributeId::new(alias, None)));
+        }
+        // Two types that differ as written are two attributes.
+        let plain = AttributeId::new("color", Some("subject : Button"));
+        let qualified = AttributeId::new("b.color", Some("forall b : shop.Button"));
+        assert!(!plain.same_attribute(&qualified));
+        assert!(!plain.same_attribute(&AttributeId::new("color", Some("subject : Link"))));
+    }
+
+    /// The type of a bound subject is read only from the part the parser
+    /// writes first; a `where` line cannot stand in for it.
+    #[test]
+    fn subject_binding_reads_only_the_first_part_of_the_block_text() {
+        assert_eq!(subject_binding(Some("subject : Button")), Some("Button"));
+        assert_eq!(
+            subject_binding(Some(
+                "modality=MustNot && subject : m.Button && where x.k == a"
+            )),
+            Some("m.Button")
+        );
+        for condition in [
+            None,
+            Some("modality=May"),
+            Some("forall b : Button"),
+            Some("where x.k == a && subject : Button"),
+            Some("modality=May && where x.k == a && subject : Button"),
+            Some("subject :"),
+            Some(r#"where x.k == "subject : Button""#),
+        ] {
+            assert_eq!(subject_binding(condition), None, "{condition:?}");
+        }
+        let mut a = assertion("a", "color", Op::Equals, text("red"));
+        assert_eq!(bound_subject_type(&a), None);
+        assert_eq!(block_type(&a), None);
+        a.condition = Some("subject : m.Button".to_owned());
+        assert_eq!(bound_subject_type(&a), Some("m.Button"));
+        assert_eq!(block_type(&a), Some("m.Button"));
+        assert_eq!(forall_type(&a), None);
+        a.condition = Some("forall b : m.Link".to_owned());
+        assert_eq!(bound_subject_type(&a), None);
+        assert_eq!(block_type(&a), Some("m.Link"));
+    }
+
+    /// A ` && forall v : T` inside the `where` line of a bound subject binds
+    /// nothing and makes no guard that could be disjoint from another.
+    #[test]
+    fn a_forall_inside_the_guard_of_a_bound_subject_is_not_read() {
+        let condition =
+            |k: &str| format!("subject : Button && where x.k == {k} && forall x : Link");
+        let (a, b) = (condition("a"), condition("b"));
+        assert_eq!(
+            AttributeId::new("color", Some(&a)),
+            AttributeId::new("color", Some("subject : Button"))
+        );
+        assert!(!guards_are_disjoint(Some(&a), Some(&b)));
+        let mut bound = assertion("a", "color", Op::Equals, text("red"));
+        bound.condition = Some(a);
+        assert_eq!(forall_type(&bound), None);
+        assert_eq!(block_type(&bound), Some("Button"));
+        assert!(guard_attributes(&bound).is_empty());
+    }
+
+    /// A `pre` and an `always` line is no attribute of the type, in the
+    /// assertion and in its formula; a property with that name is one.
+    #[test]
+    fn pre_and_always_under_a_bound_subject_are_no_attributes() {
+        for (word, operator, id) in [
+            ("pre", Op::Matches, "pre"),
+            ("always", Op::Always, "always"),
+            ("pre", Op::Equals, "Button.pre"),
+        ] {
+            let claim = subject_claim("a", "a.x", Some("Button"), word, operator, text("x"));
+            let read = AttributeId::of(&claim.assertions[0]);
+            assert_eq!(read.as_str(), id);
+            assert_eq!(read.alias().is_some(), operator == Op::Equals);
+            let atom = ConstraintAtom::from_claim_assertion(&claim, &claim.assertions[0]);
+            let decoded = ConstraintAtom::from_formula("a", &atom.to_formula()).unwrap();
+            assert_eq!((atom.attribute, decoded.attribute), (read.clone(), read));
+        }
+    }
+
+    #[test]
+    fn bound_subjects_overlap_by_name_or_by_one_type() {
+        let bound = |name: &'static str, ty: &'static str| (Some(name), Some(ty));
+        let unbound = |name: &'static str| (Some(name), None);
+        let none = (None, None);
+        for (left, right, expected, what) in [
+            (
+                bound("a.x", "Button"),
+                bound("a.y", "Button"),
+                true,
+                "one type",
+            ),
+            (
+                bound("a.x", "Button"),
+                bound("a.x", "Link"),
+                true,
+                "one name",
+            ),
+            (
+                bound("a.x", "Button"),
+                bound("a.y", "Link"),
+                false,
+                "two types",
+            ),
+            (
+                bound("a.x", "Button"),
+                bound("a.y", "m.Button"),
+                false,
+                "as written",
+            ),
+            (
+                bound("a.x", "Button"),
+                unbound("a.y"),
+                false,
+                "unbound, other name",
+            ),
+            (
+                bound("a.x", "Button"),
+                unbound("a.x"),
+                true,
+                "unbound, same name",
+            ),
+            (bound("a.x", "Button"), none, true, "no subject"),
+            (unbound("a.x"), unbound("a.y"), false, "two unbound names"),
+            (unbound("a.x"), unbound("a.x"), true, "one unbound name"),
+            (none, none, true, "no subject on either side"),
+        ] {
+            assert_eq!(bound_subjects_overlap(left, right), expected, "{what}");
+            assert_eq!(bound_subjects_overlap(right, left), expected, "{what}");
+        }
+    }
+
+    /// A claim whose block is `subject <name> : <ty>` (`ty` given) or
+    /// `subject <name>`, with one assertion.
+    fn subject_claim(
+        id: &str,
+        name: &str,
+        ty: Option<&str>,
+        property: &str,
+        operator: AssertionOperator,
+        value: Value,
+    ) -> Claim {
+        let scope = ty.map(|ty| format!("subject : {ty}"));
+        identity_claim(id, scope.as_deref(), Some(name), property, operator, value)
+    }
+
+    /// `claim_bound_subject_is_checked_and_compared_as_its_term`: which pairs
+    /// with a bound subject the solver compares (ADR-0037 section 4).
+    #[test]
+    fn bound_subject_is_compared_as_its_type() {
+        let red = || subject_claim("a", "a.x", Some("Button"), "color", Op::Equals, text("red"));
+        let blue = |claim: Claim| identity_report(&[red(), claim]).conflicts.len();
+        let other = |name: &str, ty: Option<&str>, property: &str| {
+            subject_claim("b", name, ty, property, Op::Equals, text("blue"))
+        };
+        let forall = |ty: &str| {
+            identity_claim(
+                "b",
+                Some(&format!("forall b : {ty}")),
+                None,
+                "b.color",
+                Op::Equals,
+                text("blue"),
+            )
+        };
+        for (claim, conflicts, what) in [
+            (
+                other("a.y", Some("Button"), "color"),
+                1,
+                "two names, one type",
+            ),
+            (
+                other("a.x", Some("Button"), "color"),
+                1,
+                "one name, one type",
+            ),
+            (forall("Button"), 1, "the forall block of the type"),
+            (
+                other("a.x", None, "color"),
+                1,
+                "unbound, same name, the alias",
+            ),
+            (
+                identity_claim("b", None, None, "color", Op::Equals, text("blue")),
+                1,
+                "no subject, the alias",
+            ),
+            (other("a.y", None, "color"), 0, "unbound, another name"),
+            (other("a.y", None, "ui.color"), 0, "unbound, another id"),
+            (other("a.y", Some("Link"), "color"), 0, "another type"),
+            (
+                other("a.x", Some("Link"), "color"),
+                0,
+                "one name, another type",
+            ),
+            (
+                other("a.y", Some("Button"), "border.color"),
+                0,
+                "another attribute",
+            ),
+            (forall("shop.Button"), 0, "a forall type written otherwise"),
+            (forall("Link"), 0, "the forall block of another type"),
+        ] {
+            assert_eq!(blue(claim), conflicts, "{what}");
+        }
+        // Equal values are no conflict, with a bound subject and with forall.
+        for claim in [
+            subject_claim("b", "a.y", Some("Button"), "color", Op::Equals, text("red")),
+            identity_claim(
+                "b",
+                Some("forall b : Button"),
+                None,
+                "b.color",
+                Op::Equals,
+                text("red"),
+            ),
+        ] {
+            let report = identity_report(&[red(), claim]);
+            assert_eq!(report.result.status, SolverStatus::Sat);
+            assert!(report.conflicts.is_empty());
+        }
+        // The numeric pass: two spellings of one subject, one type.
+        let report = identity_report(&[
+            subject_claim(
+                "a",
+                "accounts.reset_link",
+                Some("ResetLink"),
+                "valid_minutes",
+                Op::LessThanOrEqual,
+                Value::Integer(60),
+            ),
+            subject_claim(
+                "b",
+                "accounts.resetLink",
+                Some("ResetLink"),
+                "valid_minutes",
+                Op::Equals,
+                Value::Integer(1440),
+            ),
+        ]);
+        assert_eq!(report.result.status, SolverStatus::Unsat);
+        assert_eq!(report.conflicts.len(), 1);
+    }
+
+    /// The type of a bound subject is part of the formula (in `condition=`),
+    /// so a constraint read back from its formula is compared the same way.
+    #[test]
+    fn formula_round_trip_keeps_the_type_of_a_bound_subject() {
+        let claim = subject_claim(
+            "a",
+            "a.x",
+            Some("m.Button"),
+            "color",
+            Op::Equals,
+            text("red"),
+        );
+        let atom = ConstraintAtom::from_claim_assertion(&claim, &claim.assertions[0]);
+        assert_eq!(atom.subject.as_deref(), Some("a.x"));
+        assert_eq!(atom.subject_type.as_deref(), Some("m.Button"));
+        assert_eq!(atom.attribute.as_str(), "m.Button.color");
+        let formula = atom.to_formula();
+        assert!(
+            formula.contains(";subject=a.x;property=color;"),
+            "{formula}"
+        );
+        assert!(
+            formula.ends_with(";condition=subject : m.Button"),
+            "{formula}"
+        );
+        let decoded = ConstraintAtom::from_formula(&atom.label, &formula).unwrap();
+        assert_eq!(decoded.subject_type, atom.subject_type);
+        assert_eq!(decoded.attribute, atom.attribute);
+        // An unbound subject has the formula it had.
+        let unbound = subject_claim("b", "a.x", None, "ui.color", Op::Equals, text("red"));
+        let atom = ConstraintAtom::from_claim_assertion(&unbound, &unbound.assertions[0]);
+        assert_eq!(atom.subject_type, None);
+        assert_eq!(atom.attribute, AttributeId::new("ui.color", None));
+        assert!(atom.to_formula().ends_with(";condition=*"));
     }
 }

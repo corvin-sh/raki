@@ -669,7 +669,7 @@ fn spec_without_url_sources_prints_what_it_printed_before() {
     assert_eq!(json.code, 0, "{json:?}");
     assert!(
         json.stdout.starts_with(
-            "{\"schema\":\"raki.spec-report.v1\",\"command\":\"check\",\"status\":\"ok\",\"summary\":{\"module\":\"shop\",\"people\":1,\"sources\":1,\"segments\":1,\"claims\":1,\"spec_hash\":\""
+            "{\"schema\":\"raki.spec-report.v1\",\"command\":\"check\",\"status\":\"ok\",\"summary\":{\"module\":\"shop\",\"people\":1,\"sources\":1,\"segments\":1,\"claims\":1,\"subjects_unbound\":1,\"spec_hash\":\""
         ) && json.stdout.ends_with("\"},\"items\":[],\"diagnostics\":[]}\n"),
         "{}",
         json.stdout

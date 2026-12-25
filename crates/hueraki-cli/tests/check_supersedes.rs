@@ -791,7 +791,7 @@ fn claim_superseded_only_claim_reported() {
     // The existing summary keys and source items keep their shape.
     assert!(
         json.stdout.contains(
-            "\"claims\":3,\"url_sources\":2,\"current\":1,\"flagged\":0,\"lost\":0,\"superseded_only\":["
+            "\"claims\":3,\"subjects_unbound\":3,\"url_sources\":2,\"current\":1,\"flagged\":0,\"lost\":0,\"superseded_only\":["
         ),
         "{json:?}"
     );
