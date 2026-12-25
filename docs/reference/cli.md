@@ -2351,9 +2351,9 @@ refused, with nothing written, for an unknown, approved or applied
 proposal, when the spec no longer has the version recorded at `propose`,
 while an introduced conflict is open, and while a claim that the proposal
 retires is not confirmed with `--retire`. It is also refused when the stored
-candidate does not have the digest of the proposal record, and when the
-candidate declares or extends a `term` and `--by` is not the owner of that
-term; see
+candidate does not have the digest of the proposal record.
+
+A proposal with a `term` line is approved like any other; see
 [Adding attributes to a term](#adding-attributes-to-a-term-propose-approve-and-apply).
 
 An introduced conflict whose outcome at `propose` was `resolved` is
@@ -3658,9 +3658,9 @@ counts.
   mode the line is in `diagnostics`. This guards against a typo. It proves
   nothing about who ran the command, and no check of raki counts a record
   whose `approved-by` is an email address as approved.
-- The proposal declares or extends a `term`: only the owner of that term
-  approves it, and any other `--by` is refused with exit 2 and nothing
-  written
+- The proposal declares or extends a `term`: it is approved like any
+  other proposal, and the two cases above hold for it as they are. The owner
+  that the `term` line names is not asked
   ([Adding attributes to a term](#adding-attributes-to-a-term-propose-approve-and-apply)).
 
 **`verified:`.** A record that was just written is in no commit, so no
@@ -4127,7 +4127,7 @@ term ResetLink owner sam "A link sent by email that lets a user set a new passwo
   attr valid_hours : Integer
 EOF
 raki propose flow.reqspec --claims more.txt --record   # prints proposal=prop-<id>
-raki approve --proposal prop-<id> --by sam             # the owner of the term
+raki approve --proposal prop-<id> --by sam             # as for any other proposal
 raki apply --proposal prop-<id> --token-stdin
 ```
 
@@ -4157,32 +4157,32 @@ file that starts with an `attr` line: it is never read as part of the last
 `term` block of the spec. An `attr` line with an unknown type has the message
 of every `attr` line.
 
-A claims file whose `term` lines, for new terms and for extensions, name more
-than one owner is refused the same way, because one proposal has one
-approver:
+A claims file may hold `term` lines, for new terms and for extensions, that
+name different owners. It is stored as one proposal, one approval is enough
+for it, and `apply` writes all of it:
 
-```text
-line M: the claims file declares or extends terms of more than one owner (term "<A>" of `<alias>`, term "<B>" of `<alias>`): a proposal has one approver, propose them apart
+```sh
+raki propose flow.reqspec --claims terms-of-sam-and-of-rita.txt --record
 ```
 
 **`approve`.** A proposal whose claims file has a `term` line, for a new term
-or for an extension, is approved by the owner of that term only: `--by` is
-the alias that the `term` line names, or the declared email of that person.
-The people are those of the spec and those that the claims file itself
-declares. Any other `--by`, the alias or email of another declared person or
-a value that names nobody, is refused with exit 2 and status `not_permitted`;
-no token is printed and no file of the store changes:
+or for an extension, is approved like any other proposal
+([ADR-0038](../adr/0038-a-proposal-with-a-term-line-is-approved-like-any-other.md)).
+`--by` is the alias or the declared email of a person of the spec the
+proposal was checked against, and the record holds the alias. That person
+need not be the one the `term` line names. A person that only the claims
+file declares is not yet a person of the spec.
 
-```text
-raki approve: proposal prop-<id> declares or extends term "<Name>" of owner `<alias>`: only that person approves it, and --by `<WHO>` does not name that person; nothing was written
-raki approve: next: approve
+```sh
+raki approve --proposal prop-<id> --by rita   # declared; `sam` owns the term
+raki approve --proposal prop-<id> --by stranger   # not declared: a warning
 ```
 
-A proposal whose claims file has no `term` line is approved as before; for it
-an undeclared `--by` stays a warning
+A `--by` that names nobody the spec declares is recorded as given, with exit
+0 and the warning on stderr
 ([Approver identity](#approver-identity---by-the-alias-and-verified)).
-`--by` does not prove who runs the command; the rule stops a call that names
-another person than the owner.
+raki has no rule for who may approve a change of a term that has an owner,
+and `--by` does not prove who runs the command.
 
 `approve` first compares the stored claims file with the digest
 `fragment-sha256` of the proposal record, for every proposal. A file that
@@ -4203,10 +4203,10 @@ as before: its block is appended with the rest of the claims file.
 `summary.term_declarations`.
 
 **With an overlay spec.** A claims file routed to the overlay spec
-(`--into overlay`) may extend a term that the public file declares. The owner
-of the term approves. `apply` writes the overlay file only: it gets the
-repeated `term` line and the `attr` lines, or, when it holds a block of that
-term already, the `attr` lines in that block. The public file keeps its
+(`--into overlay`) may extend a term that the public file declares. The
+proposal is approved like any other. `apply` writes the overlay file only: it
+gets the repeated `term` line and the `attr` lines, or, when it holds a block of
+that term already, the `attr` lines in that block. The public file keeps its
 bytes, and `raki check SPEC --overlay-spec FILE` lists the attributes under
 the one term. An overlay file may hold such a block when it is written by
 hand, too. The diagnostics name the line in each file:

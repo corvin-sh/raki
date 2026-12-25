@@ -12,20 +12,17 @@ All notable changes to this project are recorded here.
   line of both declarations, a `term` line that differs
   (`duplicate term "<Name>" (first at line N of SPEC, repeated at line M of
   CLAIMS): the owner differs`, `: the definition differs`), an attribute the
-  term has (`duplicate attribute "<attr>" of term "<Name>"`), a repeated
-  `term` line with no `attr` line, and a claims file whose `term` lines name
-  more than one owner. A claims file that starts with an `attr` line is
-  `` `attr` line outside a term `` and is no longer read into a `term` block
-  that ends the spec. Inside one file a second `term` line of one name is
-  refused as before. See ADR-0036.
-- `raki approve` on a proposal that declares or extends a term succeeds only
-  when `--by` is the owner that the `term` line names, by alias or by declared
-  email. Another person and a value that names nobody are refused (exit 2,
-  `not_permitted`: ``proposal prop-<id> declares or extends term "<Name>" of
-  owner `<alias>`: only that person approves it, and --by `<WHO>` does not
-  name that person; nothing was written``). A proposal without a `term` line
-  is approved as before. `approve` now also refuses, with `malformed_input`,
-  a stored claims file that does not have the digest of the proposal record.
+  term has (`duplicate attribute "<attr>" of term "<Name>"`), and a repeated
+  `term` line with no `attr` line. A claims file that starts with an `attr`
+  line is `` `attr` line outside a term `` and is no longer read into a `term`
+  block that ends the spec. Inside one file a second `term` line of one name
+  is refused as before. One claims file may declare or extend terms of
+  different owners. See ADR-0036 and ADR-0038.
+- `raki approve` treats a proposal that declares or extends a term like any
+  other proposal: `--by` is the alias or the declared email of a person of
+  the spec, and a value that names nobody is recorded as given with a warning
+  and exit 0. `approve` now refuses, with `malformed_input`, a stored claims
+  file that does not have the digest of the proposal record.
 - `raki propose --supersede CLAIM-ID` (repeatable) retires claims of the spec
   in the same proposal that adds the new ones. The candidate is judged against
   the spec as it would be after the change; when that gives another winner to a

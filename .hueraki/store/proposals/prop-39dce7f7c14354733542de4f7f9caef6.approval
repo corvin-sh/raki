@@ -1,0 +1,8 @@
+schema: raki.proposal.v1
+proposal: prop-39dce7f7c14354733542de4f7f9caef6
+approved-by: cli_crew
+approved-on: 2026-12-25
+via: pipe
+spec-version: babe6e2a319a9f0b
+token-sha256: 0210e92c00daa2cc222e5458808c14eb584b946140860a5fe56f3c4ed90c5fb5
+retire-confirmed: claim_declaration_proposal_approved_by_term_owner_only cli_crew
