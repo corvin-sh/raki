@@ -735,6 +735,78 @@ fn an_overlay_fragment_extends_a_public_term_and_the_public_file_keeps_its_bytes
     );
 }
 
+/// `approve --by sam <flags>` and `apply`; both steps must succeed.
+fn approve_with_flags_and_apply(ws: &Workspace, id: &str, flags: &[&str]) {
+    let approve = ["approve", "--proposal", id, "--by", "sam"];
+    let approved = ws.run(&[&approve[..], flags].concat(), "");
+    assert_eq!(approved.code, 0, "{approved:?}");
+    let token = approved.stdout.lines().next().expect("token");
+    let applied = ws.run(&["apply", "--proposal", id, "--token-stdin"], token);
+    assert_eq!(applied.code, 0, "{applied:?}");
+}
+
+#[test]
+fn an_extension_with_supersede_writes_the_attribute_and_the_retired_status() {
+    let ws = Workspace::new(FLOW);
+    let run = ws.propose(
+        "f4.txt",
+        &f4(),
+        &["--record", "--supersede", "claim_reset_link_expires"],
+    );
+    assert_eq!(run.code, 0, "{run:?}");
+    assert!(
+        run.stdout
+            .contains("superseded_claim: claim=claim_reset_link_expires owner=sam\n"),
+        "{run:?}"
+    );
+    let id = proposal_id(&run);
+    approve_with_flags_and_apply(&ws, &id, &["--retire", "claim_reset_link_expires"]);
+    // The written file has the new line in the one block of the term and
+    // the retired status in the claim: neither change drops the other.
+    let expected = FLOW
+        .replace(
+            "  attr valid_minutes : Integer\n",
+            "  attr valid_minutes : Integer\n  attr valid_hours : Integer\n",
+        )
+        .replace(
+            "  source memo\n{\n",
+            "  source memo\n  status superseded\n{\n",
+        );
+    let spec = ws.read("flow.reqspec");
+    assert_eq!(spec, expected);
+    assert_eq!(count(&spec, "term ResetLink"), 1);
+    assert_eq!(count(&spec, "  status superseded\n"), 1);
+}
+
+#[test]
+fn an_extension_of_a_block_the_overlay_has_is_judged_on_the_text_apply_writes() {
+    let ws = Workspace::new(FLOW);
+    // The overlay file has a block of the public term, with the same header.
+    let overlay = format!("{OVERLAY}{}", f4());
+    ws.write("overlay.reqspec", &overlay);
+    let claim = "requirement reset_link_lasts\n  owner sam\n  priority P1\n  source memo\n{\n  \
+                 forall l : accounts.ResetLink\n  must l.valid_minutes >= 60\n}\n";
+    let fragment = format!("{HEADER}  attr valid_days : Integer\n\n{claim}");
+    let run = ws.propose("f.txt", &fragment, &[&["--record"], &LAYER[..]].concat());
+    assert_eq!(run.code, 1, "{run:?}");
+    let proposed = conflict_id(&run);
+    let id = proposal_id(&run);
+    let resolve = format!("{proposed}=claim_reset_link_lasts");
+    approve_with_flags_and_apply(&ws, &id, &["--resolve", &resolve]);
+    assert_eq!(ws.read("flow.reqspec"), FLOW);
+    // The `attr` line goes into the block the overlay file had; the header
+    // of the fragment is not written.
+    let written = ws.read("overlay.reqspec");
+    assert_eq!(
+        written,
+        format!("{overlay}  attr valid_days : Integer\n\n{claim}")
+    );
+    assert_eq!(count(&written, "term ResetLink"), 1);
+    // The written files have the conflict under the id `propose` printed.
+    let conflicts = ws.run(&[&["conflicts", "flow.reqspec"], &LAYER[..2]].concat(), "");
+    assert_eq!(conflict_id(&conflicts), proposed);
+}
+
 #[test]
 fn overlay_collisions_stay_and_name_the_line_in_each_file() {
     let ws = Workspace::new(FLOW);
