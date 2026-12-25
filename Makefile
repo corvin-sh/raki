@@ -30,6 +30,17 @@ GH_REPO      ?= corvin-sh/raki
 RELEASE      ?= latest
 PREFIX       ?= $(HOME)/.cargo
 BIN_DIR      := $(PREFIX)/bin
+# $(call sq,TEXT): TEXT as one single-quoted shell word. Each single quote in
+# it is written '\'' , so a double quote, a single quote, a backquote, $(...)
+# or a space in PREFIX stays literal text of that one word and runs nothing.
+# make splits a recipe at a newline, where no quoting helps, so a TEXT that
+# holds one is refused. make itself expands a $(...) given on its command
+# line before this sees it; a literal one is written $$(...).
+define nl
+
+
+endef
+sq = $(if $(findstring $(nl),$(1)),$(error a newline in PREFIX is not supported),'$(subst ','\'',$(1))')
 UNAME_S      := $(shell uname -s)
 UNAME_M      := $(shell uname -m)
 DETECTED_TARGET := unsupported
@@ -92,7 +103,7 @@ help:
 	@echo "  install          Build and install raki from the checkout into PREFIX/bin (default ~/.cargo/bin)"
 	@echo "  install-source   Alias of install"
 	@echo "  install-bin      Download a raki release binary into PREFIX/bin instead (needs gh and a published release)"
-	@echo "  uninstall        Remove the user-installed raki"
+	@echo "  uninstall        cargo uninstall raki from the root PREFIX (default ~/.cargo)"
 	@echo "  update           git pull --ff-only + reinstall raki"
 	@echo "  clean            cargo clean"
 	@echo "  ci               fmt-check + clippy + test + plugin-test"
@@ -225,7 +236,7 @@ export-public:
 # Build the code of this checkout, on whatever branch, and install it under
 # PREFIX (the binary is $(PREFIX)/bin/raki). Nothing is downloaded.
 install:
-	$(CARGO) install --path crates/$(CLI_CRATE) --locked --force --root "$(PREFIX)"
+	$(CARGO) install --path crates/$(CLI_CRATE) --locked --force --root $(call sq,$(PREFIX))
 
 # Alias of `install`, kept for callers of the old name (`make update`).
 install-source: install
@@ -237,19 +248,21 @@ install-bin:
 	  exit 1; \
 	fi
 	@rm -rf "$(DOWNLOAD_DIR)"
-	@mkdir -p "$(DOWNLOAD_DIR)" "$(BIN_DIR)"
+	@mkdir -p "$(DOWNLOAD_DIR)" $(call sq,$(BIN_DIR))
 	@if [ "$(RELEASE)" = "latest" ]; then \
 	  $(GH) release download --repo "$(GH_REPO)" --pattern "$(ARCHIVE)" --dir "$(DOWNLOAD_DIR)" || exit 1; \
 	else \
 	  $(GH) release download "$(RELEASE)" --repo "$(GH_REPO)" --pattern "$(ARCHIVE)" --dir "$(DOWNLOAD_DIR)" || exit 1; \
 	fi
 	tar -xzf "$(DOWNLOAD_DIR)/$(ARCHIVE)" -C "$(DOWNLOAD_DIR)"
-	install -m 0755 "$(DOWNLOAD_DIR)/$(BIN_NAME)" "$(BIN_DIR)/$(BIN_NAME)"
-	@echo "Installed $(BIN_NAME) to $(BIN_DIR)"
+	install -m 0755 "$(DOWNLOAD_DIR)/$(BIN_NAME)" $(call sq,$(BIN_DIR)/$(BIN_NAME))
+	@printf 'Installed %s to %s\n' $(BIN_NAME) $(call sq,$(BIN_DIR))
 
+# Uninstall from the root `make install` installs into: PREFIX, not the root
+# cargo would pick from CARGO_INSTALL_ROOT or CARGO_HOME.
 uninstall:
-	-$(CARGO) uninstall $(CLI_CRATE)
-	-rm -f "$(BIN_DIR)/$(BIN_NAME)"
+	-$(CARGO) uninstall $(CLI_CRATE) --root $(call sq,$(PREFIX))
+	-rm -f $(call sq,$(BIN_DIR)/$(BIN_NAME))
 
 update:
 	@if [ -n "$$($(GIT) status --porcelain)" ]; then \
