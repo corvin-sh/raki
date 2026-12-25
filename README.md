@@ -60,10 +60,15 @@ For CLI-only formatting changes, use `cargo fmt -p hueraki-cli`, then
 the workspace-wide `make lint` and `make test` gates.
 
 Install the `raki` binary for the current user (drops it into `~/.cargo/bin`
-via `cargo install`; make sure that directory is on your `$PATH`):
+via `cargo install`; make sure that directory is on your `$PATH`).
+`make install` builds the code of the checkout it runs in, on whatever
+branch, and installs it under `PREFIX` (default `~/.cargo`), so the binary
+is `$(PREFIX)/bin/raki`. It downloads nothing:
 
 ```sh
-make install-source  # cargo install --path crates/hueraki-cli --locked --force
+make install         # build this checkout: cargo install --path crates/hueraki-cli --locked --force --root "$(PREFIX)"
+make install-source  # alias of make install
+make install-bin     # download a release binary instead (needs gh and a published release)
 make update          # git pull --ff-only && reinstall
 make uninstall       # cargo uninstall hueraki-cli
 ```

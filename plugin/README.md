@@ -87,7 +87,7 @@ gate of its own.
 ## Load the plugin
 
 ```sh
-make install          # puts raki on PATH for the MCP server
+make install          # builds raki from this checkout and puts it on PATH for the MCP server
 claude --plugin-dir /absolute/path/to/hueraki/plugin
 ```
 

@@ -4,6 +4,15 @@ All notable changes to this project are recorded here.
 
 ## Unreleased
 
+- `make install` builds and installs the code of the checkout it runs in.
+  It was an alias of `make install-bin`, which downloads a release binary,
+  so it did not install the code in front of you and failed where no
+  release is published. It now runs `cargo install --path crates/hueraki-cli
+  --locked --force --root "$(PREFIX)"`: the binary goes to `$(PREFIX)/bin`,
+  and `PREFIX` is still `~/.cargo` by default. `make install-source` is an
+  alias of `make install`. `make install-bin` stays as the way to download a
+  release binary; no other target calls it. `make update` and
+  `make uninstall` are unchanged.
 - `raki propose` warns when a rule uses a declared term under a new module
   prefix. A `forall` type names a term by its last segment, so
   `forall o : billing.Order` next to rules under `shop.Order` was a known
