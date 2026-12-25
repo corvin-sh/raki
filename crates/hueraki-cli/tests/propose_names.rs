@@ -591,7 +591,8 @@ fn claim_undeclared_attribute_of_a_term_is_reported() {
 
 /// `claim_term_stands_for_the_types_in_use`: when claims in force use the
 /// term under a full type, only that type is known through the term, and the
-/// warning names it. A claim that is not in force does not count.
+/// warning names it. A claim that is not in force does not count; one that
+/// the same proposal retires still does.
 #[test]
 fn claim_term_stands_for_the_types_in_use() {
     let used = order_claim("order_total", "must o.total_cents >= 1");

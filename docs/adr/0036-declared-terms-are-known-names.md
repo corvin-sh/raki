@@ -1,7 +1,7 @@
 ---
 id: "0036"
 title: "A declared term is a known name for `propose` and `show --names`"
-status: proposed
+status: accepted
 created: 2026-12-25
 updated: 2026-12-25
 deciders: ["HueRaki core team"]

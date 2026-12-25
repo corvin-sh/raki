@@ -1,7 +1,7 @@
 ---
 id: "0035"
 title: "`propose --supersede`: a proposal retires claims together with its new ones"
-status: proposed
+status: accepted
 created: 2026-12-25
 updated: 2026-12-25
 deciders: ["HueRaki core team"]
@@ -61,8 +61,8 @@ that stay: a contribution with the guard `when CLAIM=accepted` counts only
 while that claim is accepted. A contribution in the fragment can do the same.
 When a proposal retires a claim, `propose` compares the winner of each such
 conflict before and after the whole change and reports a difference, without
-naming a cause, as an `outcome changed` line on stderr and in `diagnostics`, and in JSON as
-`summary.changed_outcomes`. The status does not change.
+naming a cause, as an `outcome changed` line on stderr and in `diagnostics`,
+and in JSON as `summary.changed_outcomes`. The status does not change.
 
 `--claims` stays required. An empty fragment retires claims and adds nothing.
 

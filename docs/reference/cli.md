@@ -2372,9 +2372,10 @@ identity](#approver-identity---by-the-alias-and-verified)). What this stage give
 ### `apply`
 
 `apply` writes the spec only for a proposal that is approved and not
-applied, with the token of its approval, when the approval confirms exactly the
-claims that the proposal retires (else `malformed_input`), and while the spec bytes hash to the
+applied, with the token of its approval, while the spec bytes hash to the
 version recorded at `propose` (and to `--expect-hash`, if given). The
+claims that the approval confirms as retired must be exactly the ones that
+the proposal retires; otherwise `apply` is refused with `malformed_input`. The
 spec is written by temp file and rename, so a failed write leaves the old
 spec. The temp file is created with `create_new` (never following a
 symlink at the temp name, retrying with a fresh suffix on collision),
@@ -2465,7 +2466,7 @@ nothing on stdout and ends stderr with a `next:` line.
 | 2 | `usage_error` | `propose --record`: a usage error. `approve`, `apply`: a missing or unknown flag, a flag without its value or given twice, a malformed proposal id, a `--resolve` that does not name an open conflict of the proposal and a claim of it, a `--retire` of a claim that the proposal does not retire. `apply`: neither `--token` nor `--token-stdin`, both, or a stdin for `--token-stdin` that is empty, too long, not UTF-8 or more than one line. |
 | 2 | `not_permitted` | The call was understood and the state of the proposal does not permit it. `approve`: an introduced conflict is open; a retired claim is not confirmed; a claim is above the priority cap; the proposal is approved or applied. `apply`: the proposal is pending or applied; the token is not the token of its approval. Any of the three: the idempotency key is recorded for another call. The message says which. |
 | 2 | `missing_input` | The store holds no proposal with that id. The spec or the candidate cannot be read or is not a regular file, or the candidate is over 8 MiB; see [Input files](#input-files-of-propose-approve-and-apply). |
-| 2 | `malformed_input` | A proposal file is malformed or does not have its recorded digest. |
+| 2 | `malformed_input` | A proposal file is malformed or does not have its recorded digest. `apply`: the approval confirms other claims than the proposal retires. |
 | 2 | `hash_mismatch` | `approve`, `apply`: the spec changed since `propose`. `apply`: `--expect-hash` names another version. The proposal is not consumed. |
 | 2 | `busy` | `store.lock` is held by a running command. |
 | 2 | `io_error` | Proposal file, spec write, unresolvable or escaping spec symlink, or random source IO error. |
@@ -2600,8 +2601,8 @@ the repository whose `.hueraki/store` and spec paths the calls name.
 | `lineage_attach` | `lineage attach --invariant ID --file PATH [--lines A-B] [--symbol NAME] [--span-kind KIND] --by EMAIL [--store DIR] [--expect-hash V]` | `invariant`*, `file`*, `by`*, `lines`, `symbol`, `kind` (`impl` or `test`), `store`, `expect_hash`, `idempotency_key`* | yes |
 
 Every `inputSchema` is an object schema with `additionalProperties: false`;
-every argument is a string, except `resolve`, `retire` and `supersede` (arrays of strings), `names`,
-`strict_names`, `coverage`, `strict` and `require_test` (booleans, `false` is
+every argument is a string, except `resolve`, `retire` and `supersede`
+(arrays of strings), `names`, `strict_names`, `coverage`, `strict` and `require_test` (booleans, `false` is
 the same as no argument) and `limit` and `after` (integers in plain digits).
 `kind` of `lineage_attach` is one of the strings `impl` and `test`. A value of
 another type or out of range is a -32602.
@@ -3898,7 +3899,8 @@ enums of .
 id the base does not have). The base is the spec, and with an overlay spec
 the spec joined with the overlay spec; its claims count whatever their
 status. A name that only another claim of the same candidate uses is not a
-known name; a word that the candidate declares with `term` is. A base with no claim gives no name warning.
+known name; a word that the candidate declares with `term` is. A base with no
+claim gives no name warning.
 
 | Kind | When | `name` |
 |---|---|---|

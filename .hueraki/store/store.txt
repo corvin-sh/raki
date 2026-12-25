@@ -43317,6 +43317,19 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-620
 file: crates/hueraki-cli/src/main.rs
+line-start: 8036
+line-end: 8535
+symbol: propose_check
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: e7387146d56d02d6
+claim: claim_term_stands_for_the_types_in_use
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-620
+file: crates/hueraki-cli/src/main.rs
 line-start: 8625
 line-end: 8635
 symbol: types_in_use_instead
