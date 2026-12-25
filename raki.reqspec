@@ -3141,6 +3141,7 @@ policy mcp_propose_inherits_overlay_spec_variable
   owner cli_crew
   priority P1
   source adr0020_l237_238
+  status superseded
 {
   forall t : raki.McpProposeOverlay
   must t.mcp_propose_new_arguments == 0
@@ -6881,6 +6882,7 @@ policy show_names_lists_spec_vocabulary
   owner cli_crew
   priority P1
   source show_names_adr
+  status superseded
 {
   forall s : raki.ShowNamesRun
   must s.show_names_content == subjects_then_forall_types_then_full_attribute_ids
@@ -7129,4 +7131,25 @@ policy show_names_lists_declared_terms
 {
   forall s : raki.ShowNamesRun
   must s.show_names_declared_terms == listed_last_with_their_attributes
+}
+
+policy show_names_lists_names_then_declared_terms
+  owner cli_crew
+  priority P1
+  source show_names_terms_adr
+{
+  forall s : raki.ShowNamesRun
+  must s.show_names_content == subjects_then_forall_types_then_full_attribute_ids_then_declared_terms
+  must s.show_names_vocabulary == same_as_the_name_check_of_propose
+  must s.show_names_status == ok
+}
+
+policy mcp_propose_overlay_comes_from_the_server_variable
+  owner cli_crew
+  priority P1
+  source adr0020_l237_238
+{
+  forall t : raki.McpProposeOverlay
+  must t.mcp_propose_overlay_arguments == 0
+  must t.mcp_child_overlay_spec_variable == inherited_from_the_server
 }
