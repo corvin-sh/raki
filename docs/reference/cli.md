@@ -185,7 +185,7 @@ JSON arrays, never comma-joined strings.
 | `hash_mismatch` | 2 | all | `--expect-hash` named another version than the current one, or the spec changed since the proposal was checked. Nothing was written; read again. |
 | `not_permitted` | 2 | `approve`, `apply` | The call was understood and the state of the proposal does not permit it. |
 | `refused` | 2 | all | The arguments parsed and the command declined. For `drift --from A --to B`: `--require-pinned` and the current spec has a markdown source without a `hash` clause. |
-| `priority_above_cap` | 1 | `propose` | The candidate introduces no conflict and at least one of its claims has a priority above the cap; see `propose` below. |
+| `priority_above_cap` | 1 | `propose` | The candidate introduces no conflict and at least one of its claims, or a claim that `--supersede` retires, has a priority above the cap; see `propose` below. |
 | `source_error` | 1 | `check` | No source is flagged and `--strict-sources`, `--public`, `--require-intent` or `--require-approved` reports an error, or a `supersedes` attribute is `supersedes-unknown` or `supersedes-cycle` ([Supersession](#supersession-supersedes)); `summary` and `items` are filled; see [Intent states](#intent-states-raki-check). |
 | `name_warnings` | 1 | `propose` | Read-only form with `--strict-names`: the candidate introduces no conflict and no claim above the cap, and at least one name of a candidate claim reaches no claim of the spec; `summary` and `items` are filled; see [Name check](#name-check-of-propose). |
 
@@ -288,7 +288,8 @@ spec and reports what writing it would do. `propose` uses the statuses `ok`,
 - **Priority cap.** The precedence rules
   are priority-first, so a candidate claim at the highest priority would win
   every conflict it introduces. `propose` therefore lists every candidate
-  claim whose priority ranks above the cap. The cap is the second-highest
+  claim whose priority ranks above the cap, and every such claim that
+  `--supersede` retires. The cap is the second-highest
   priority the spec declares (`P1` for a spec that declares `P0`..`P3`), and
   the highest one when the spec declares only one. `--max-priority LABEL`
   names another cap for the call; a label the spec does not declare is a
@@ -296,7 +297,8 @@ spec and reports what writing it would do. `propose` uses the statuses `ok`,
   cap. In text each listed claim is one stdout line,
   `priority_above_cap: claim=ID priority=LABEL cap=LABEL`. In JSON `summary`
   gains `priority_cap` (the label) and `priority_above_cap`, an array of
-  `{"claim":ID,"priority":LABEL}` objects in document order; both keys are
+  `{"claim":ID,"priority":LABEL}` objects: the candidate claims in document order,
+  then the retired claims in the order of the spec; both keys are
   **absent** when no claim is above the cap. A listed claim makes the exit
   code 1: the status is `conflicts` when the candidate also introduces a
   conflict, else `priority_above_cap`.
@@ -2320,8 +2322,10 @@ raki propose spec.reqspec --claims new.frag --supersede claim_old_limit --record
   of `{"conflict","claims","winner_before","winner_after"}`. This happens
   when a `contribution` has a guard that names the retired claim, or when the
   candidate itself has a `contribution`; the line does not say which. It is
-  looked for only with `--supersede`. The status and the exit code do not
-  change.
+  looked for only with `--supersede`. The conflict id is the one that
+  `raki conflicts` gives for the spec before the change; a retired claim that
+  gets a new `status` line moves the lines below it, and an id depends on
+  them. The status and the exit code do not change.
 - A superseded claim above the priority cap is listed as `priority_above_cap`
   like a new one: `approve` then needs `--allow-priority`.
 - To retire a claim and put nothing in its place, give an empty candidate:
@@ -2405,8 +2409,8 @@ JSON object on one stdout line with no `exit_code` key and snake_case
 names. A response of exit 0 or 1 has the schema `raki.proposal.v1`. A
 response of exit 2 is the error envelope of [Diagnostics](#diagnostics)
 (`raki.spec-report.v1`, `summary` `{}`, `items` `[]`) with the keys
-`proposal`, the keys of the refusal (`open_conflicts`, `priority_above_cap`)
-and `next` after its six:
+`proposal`, the keys of the refusal (`open_conflicts`,
+`unconfirmed_claims`, `priority_above_cap`) and `next` after its six:
 
 ```
 {"schema":"raki.proposal.v1","command":"propose","status":"ok","proposal":"PROPOSAL-ID","verdict":"ok","spec":"PATH","spec_hash":"V","summary":{...},"items":[...],"next":["approve"],"diagnostics":[]}

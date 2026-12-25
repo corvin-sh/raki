@@ -343,6 +343,84 @@ fn claim_propose_supersede_reports_changed_outcomes() {
     assert!(!run.stdout.contains("changed_outcomes"), "{}", run.stdout);
 }
 
+/// The report does not depend on where the retired claim stands: a new
+/// `status` line moves the claims below it, and the conflicts stay the same
+/// ones. A conflict that only moved is an existing one, not a new one.
+#[test]
+fn changed_outcomes_are_found_wherever_the_retired_claim_stands() {
+    let intro =
+        "objective speed maximize\ncontribution fast make speed when gate=accepted\n".to_owned();
+    let sides = [
+        claim("fast", "alice", "", 10),
+        claim("slow", "omar", "", 20),
+        // A conflict between two claims that keeps its outcome.
+        claim("low", "alice", "", 1).replace("cart.limit", "cart.size"),
+        claim("high", "omar", "", 2).replace("cart.limit", "cart.size"),
+    ];
+    let wanted = r#""claims":["claim_fast","claim_slow"],"winner_before":"claim_fast","winner_after":null}]"#;
+    let check = |ws: &Workspace, flags: &[&str], case: &str| {
+        let retire = ["--supersede", "claim_gate", "--format", "json"];
+        let run = ws.propose("", &[&retire, flags].concat());
+        assert_eq!(run.code, 0, "{case}: {}{}", run.stdout, run.stderr);
+        assert!(run.stdout.contains(wanted), "{case}: {}", run.stdout);
+        assert_eq!(run.stderr.matches("outcome changed:").count(), 1, "{case}");
+        for count in [
+            r#""conflicts":0,"resolved":0,"escalated":0"#,
+            r#""existing_conflicts":2"#,
+        ] {
+            assert!(run.stdout.contains(count), "{case}: {}", run.stdout);
+        }
+        // The id is the one `raki conflicts` gives for the spec as it is.
+        let (_, rest) = run.stdout.split_once(r#"[{"conflict":""#).expect("id");
+        let id = rest.split('"').next().expect("id").to_owned();
+        let mut args = vec!["conflicts", "spec.reqspec"];
+        args.extend(flags);
+        let now = ws.run(&args, "");
+        assert!(now.stdout.contains(&id), "{case}: {id}: {}", now.stdout);
+    };
+    for status in ["", "  status accepted\n"] {
+        let gate = claim("gate", "omar", status, 1).replace("cart.limit", "cart.gate");
+        for place in 0..=sides.len() {
+            let mut claims = sides.to_vec();
+            claims.insert(place, gate.clone());
+            let case = format!("gate at {place}, status {status:?}");
+            let ws = Workspace::new(&format!("{HEAD}{intro}{}", claims.concat()));
+            check(&ws, &[], &case);
+        }
+        // The retired claim is in the public file, the conflicts are in the
+        // overlay spec.
+        let ws = Workspace::new(&format!("{HEAD}{gate}"));
+        ws.write(
+            "overlay.reqspec",
+            &format!("extends \"shop\"\n{intro}{}", sides.concat()),
+        );
+        let layer = ["--overlay-spec", "overlay.reqspec"];
+        check(&ws, &layer, &format!("overlay, status {status:?}"));
+    }
+}
+
+/// A new claim that conflicts is counted as introduced, and a conflict of
+/// the spec that only moved as existing.
+#[test]
+fn a_moved_conflict_is_not_counted_as_introduced() {
+    let spec = format!(
+        "{HEAD}{}{}{}",
+        claim("gate", "omar", "", 1).replace("cart.limit", "cart.gate"),
+        claim("fast", "alice", "", 10),
+        claim("slow", "omar", "", 10).replace("== 10", "== 20"),
+    );
+    let ws = Workspace::new(&spec);
+    let new = claim("new_gate", "alice", "", 2).replace("cart.limit", "cart.gate");
+    let run = ws.propose(&new, &["--supersede", "claim_gate"]);
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    let line = "ok: introduced=0 resolved=0 escalated=0 existing=1\n";
+    assert!(run.stdout.contains(line), "{}", run.stdout);
+    let run = ws.propose(&new, &["--supersede", "claim_fast"]);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    assert!(run.stdout.contains("introduced=1"), "{}", run.stdout);
+    assert!(run.stdout.contains("existing=0"), "{}", run.stdout);
+}
+
 /// The names of a retired claim stay known: its replacement passes
 /// `--strict-names` when no other claim used the attribute.
 #[test]

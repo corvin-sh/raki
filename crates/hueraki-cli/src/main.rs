@@ -7330,6 +7330,8 @@ impl ChangedOutcome {
     }
 }
 
+/// The conflicts of both documents whose winner differs. `before` and `after`
+/// must come from texts with the same line numbers: the ids depend on them.
 fn changed_outcomes(before: &ConflictOutcomes, after: &ConflictOutcomes) -> Vec<ChangedOutcome> {
     after
         .iter()
@@ -8375,10 +8377,21 @@ fn propose_check(
 
     // ADR-0035 section 1: retiring a claim can switch a guarded contribution
     // on or off, and so change who wins between two claims that stay. A
-    // contribution of the fragment can do the same.
-    let changed_outcomes = judged.as_ref().map_or_else(Vec::new, |(_, after)| {
-        changed_outcomes(&conflict_outcomes(&base), &conflict_outcomes(after))
-    });
+    // contribution of the fragment can do the same. A conflict id depends on
+    // the lines of its assertions, and a new `status` line moves them. So the
+    // claims are retired in the document parsed before that edit: there every
+    // conflict of the spec has the id it has now.
+    let changed_outcomes = if superseded.is_empty() {
+        Vec::new()
+    } else {
+        let mut after = candidate.clone();
+        for claim in &mut after.claims {
+            if superseded.iter().any(|s| s.claim == claim.id.as_str()) {
+                claim.status = hueraki_core::ClaimStatus::Superseded;
+            }
+        }
+        changed_outcomes(&conflict_outcomes(&base), &conflict_outcomes(&after))
+    };
     let (base, candidate) = judged.unwrap_or((base, candidate));
     let base_ids: BTreeSet<&hueraki_core::ClaimId> =
         base.claims.iter().map(|claim| &claim.id).collect();
@@ -10679,13 +10692,13 @@ fn approver_alias(spec: &[u8], overlay: Option<&[u8]>, by: &str) -> Option<Strin
 }
 
 /// `raki approve --proposal P --by WHO [--resolve CONFLICT=CLAIM]...
-/// [--retire CLAIM]... [--store D]` (ADR-0015 §5, ADR-0022): the human step. Records who approved a
-/// pending proposal, when and through which channel, and prints the
-/// approval token that `apply` needs. Refused, with nothing written, for an
-/// unknown, approved or applied proposal, for a spec that changed since
-/// `propose`, while an introduced conflict is open and the call does
-/// not resolve it, and while the call does not confirm each claim that the
-/// proposal retires.
+/// [--retire CLAIM]... [--store D]` (ADR-0015 §5, ADR-0022): the human step.
+/// Records who approved a pending proposal, when and through which channel,
+/// and prints the approval token that `apply` needs. Refused, with nothing
+/// written, for an unknown, approved or applied proposal, for a spec that
+/// changed since `propose`, while an introduced conflict is open and the call
+/// does not resolve it, and while the call does not confirm each claim that
+/// the proposal retires.
 fn approve(args: &[String]) -> ! {
     const RETRY: &[&str] = &[NEXT_APPROVE];
     let mut call = ProposalCall::new("approve", args);
@@ -13321,19 +13334,21 @@ fn mcp_command_line(
             }
             push(&["lineage", &text("spec"), &text("node")]);
         }
-        "propose" if arguments.flag("strict_names") => {
-            // ADR-0033 §5: the read-only form. It records nothing, so it
-            // takes neither the store nor the key.
-            push(&["propose", &text("spec"), "--claims", "-", STRICT_NAMES_FLAG]);
+        "propose" => {
+            let strict = arguments.flag("strict_names");
+            let form = if strict {
+                STRICT_NAMES_FLAG
+            } else {
+                "--record"
+            };
+            push(&["propose", &text("spec"), "--claims", "-", form]);
             for claim in arguments.list("supersede") {
                 push(&[SUPERSEDE_FLAG, claim]);
             }
-            return Ok((argv, Some(text("fragment"))));
-        }
-        "propose" => {
-            push(&["propose", &text("spec"), "--claims", "-", "--record"]);
-            for claim in arguments.list("supersede") {
-                push(&[SUPERSEDE_FLAG, claim]);
+            if strict {
+                // ADR-0033 §5: the read-only form. It records nothing, so it
+                // takes neither the store nor the key.
+                return Ok((argv, Some(text("fragment"))));
             }
             stdin = Some(text("fragment"));
         }

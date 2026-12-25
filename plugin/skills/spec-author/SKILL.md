@@ -20,9 +20,13 @@ that take its place (an empty fragment when none does). Before you call
 `approve`, tell the person which claims the proposal retires and who owns
 each one (`superseded_claims` in the `propose` result), and any
 `changed_outcomes`. Pass in `retire` only the ids the person agreed to;
-`approve` is refused while one is missing. `supersede` sets the status
+`approve` is refused while one is missing. When a retired claim is listed in
+`priority_above_cap`, the `approve` tool cannot lift the cap: the person runs
+`raki approve` with `--retire` and `--allow-priority` on the command line.
+`supersede` sets the status
 `superseded` and no other: when the person wants to waive a claim, say that
-this is an edit of the spec that they make themselves. Use `check` and `conflicts` to show the result.
+this is an edit of the spec that they make themselves. Use `check` and
+`conflicts` to show the result.
 Never edit a `.reqspec` file or `.hueraki/` directly: the plugin's hook
 refuses it. Without the MCP server, run `raki propose --record`,
 `raki approve` and `raki apply` with `--format json`.
