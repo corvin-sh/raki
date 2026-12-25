@@ -6722,6 +6722,19 @@ adversarial-coverage: optional
 claim: claim_mcp_approve_takes_retire
 
 type: invariant
+id: REQ-INV-618
+title: The MCP propose tool has no overlay argument; the child inherits the variable of the server
+seam: model
+kind: validation
+detection: manual
+confidence: 3
+upstream-ref: claim:claim_mcp_propose_overlay_comes_from_the_server_variable
+enforcement-mechanism: runtime-check
+status: implemented
+adversarial-coverage: optional
+claim: claim_mcp_propose_overlay_comes_from_the_server_variable
+
+type: invariant
 id: REQ-INV-EXPORT-ALLOWLIST-EXCEPTIONS
 title: allow-list exceptions: one gate, one file, owner != approver, expiry <= 90 days, decision id; bad entry exits 1
 seam: model
@@ -43403,6 +43416,58 @@ attributed-by: solve-crew@hueraki.dev
 date: 2026-12-25
 evidence-digest: 8914ae3ff4f18441
 claim: claim_mcp_approve_takes_retire
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-618
+file: crates/hueraki-cli/src/main.rs
+line-start: 3137
+line-end: 3144
+symbol: overlay_spec_path
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 165386ab88c4e1f0
+claim: claim_mcp_propose_overlay_comes_from_the_server_variable
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-618
+file: crates/hueraki-cli/src/main.rs
+line-start: 13449
+line-end: 13503
+symbol: mcp_run
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 793043ae44ad6b8a
+claim: claim_mcp_propose_overlay_comes_from_the_server_variable
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-618
+file: crates/hueraki-cli/tests/mcp_declared.rs
+line-start: 895
+line-end: 1005
+symbol: the_proposal_tools_have_no_argument_for_the_priority_cap
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 890114ad4cb15a9b
+claim: claim_mcp_propose_overlay_comes_from_the_server_variable
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-618
+file: crates/hueraki-cli/tests/mcp_declared.rs
+line-start: 1289
+line-end: 1356
+symbol: the_propose_tool_reads_the_overlay_spec_variable_of_the_server
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 7a64e0046c9d1ff1
+claim: claim_mcp_propose_overlay_comes_from_the_server_variable
 span-kind: test
 
 type: lineage

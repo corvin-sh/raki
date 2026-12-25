@@ -1,0 +1,9 @@
+policy mcp_propose_overlay_comes_from_the_server_variable
+  owner cli_crew
+  priority P1
+  source adr0020_l237_238
+{
+  forall t : raki.McpProposeOverlay
+  must t.mcp_propose_overlay_arguments == 0
+  must t.mcp_child_overlay_spec_variable == inherited_from_the_server
+}

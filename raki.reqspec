@@ -3156,6 +3156,7 @@ policy mcp_propose_inherits_overlay_spec_variable
   owner cli_crew
   priority P1
   source adr0020_l237_238
+  status superseded
 {
   forall t : raki.McpProposeOverlay
   must t.mcp_propose_new_arguments == 0
@@ -7099,4 +7100,13 @@ policy mcp_approve_takes_retire
   forall t : raki.McpApproveTool
   must t.mcp_approve_retire_argument == optional_array_of_claim_ids
   must t.mcp_approve_without_retire_of_a_retired_claim == refused_naming_the_claims
+}
+policy mcp_propose_overlay_comes_from_the_server_variable
+  owner cli_crew
+  priority P1
+  source adr0020_l237_238
+{
+  forall t : raki.McpProposeOverlay
+  must t.mcp_propose_overlay_arguments == 0
+  must t.mcp_child_overlay_spec_variable == inherited_from_the_server
 }
