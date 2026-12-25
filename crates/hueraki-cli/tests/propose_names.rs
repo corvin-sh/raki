@@ -2,7 +2,8 @@
 //! (issue #150, ADR-0027, `docs/reference/cli.md`, "Name check of
 //! `propose`"; `claim_propose_warns_on_unreachable_fragment_name`,
 //! `claim_strict_names_fails_on_name_warning`,
-//! `claim_propose_name_check_reads_declarations`).
+//! `claim_propose_name_check_reads_declarations`,
+//! `claim_propose_warns_on_term_under_new_full_type`).
 //!
 //! The solver compares two assertions only when they are the same attribute
 //! under overlapping subjects. A fragment written in names the spec does not
@@ -1330,6 +1331,369 @@ fn declared_term_rule_holds_for_a_base_with_no_claim() {
         ]
     );
     assert_eq!(fx.propose(&["--strict-names"]).code, Some(1));
+}
+
+// ---------------------------------------------------------------------------
+// A declared term under a new full type
+// (`claim_propose_warns_on_term_under_new_full_type`)
+// ---------------------------------------------------------------------------
+
+/// The header and the term `Order` with one attribute, and no claim.
+fn order_header() -> String {
+    format!("{HEADER}term Order owner al \"One purchase.\"\n  attr max_items : Integer\n")
+}
+
+/// One claim on `max_items` of an `Order`: `block` is the `forall` or the
+/// `subject` line, `path` the attribute as the rule reads it.
+fn order_claim(name: &str, status: &str, block: &str, path: &str, value: u32) -> String {
+    format!(
+        "policy {name}\n  owner al\n  priority P1\n  source pol\n  status {status}\n{{\n  \
+         {block}\n  must {path} == {value}\n}}\n"
+    )
+}
+
+/// The base of the issue: the term and one claim in force under
+/// `shop.Order`.
+fn order_base() -> String {
+    format!(
+        "{}{}",
+        order_header(),
+        order_claim(
+            "claim_a",
+            "proposed",
+            "forall o : shop.Order",
+            "o.max_items",
+            5
+        )
+    )
+}
+
+/// The contradicting rule under `forall o : <ty>`.
+fn order_fragment(ty: &str) -> String {
+    order_claim(
+        "claim_b",
+        "proposed",
+        &format!("forall o : {ty}"),
+        "o.max_items",
+        9,
+    )
+}
+
+const NEW_TYPE_WARNING: &str = "raki propose: name warning: claim=claim_claim_b \
+     kind=unknown_entity name=billing.Order: forall type `billing.Order` is the forall type \
+     of no claim in force of the spec; the spec uses term `Order` as `shop.Order`";
+
+/// The evidence of the issue. `billing.Order` next to a claim in force
+/// under `shop.Order` is compared with nothing: it now gives
+/// `unknown_entity` with the type in use, on stderr and in the JSON
+/// report, and stdout stays what it was. The same rule under `shop.Order`
+/// has no name warning and is the conflict.
+#[test]
+fn term_under_a_new_full_type_warns_and_names_the_type_in_use() {
+    let fx = fixture(&order_base(), &order_fragment("billing.Order"));
+    let run = fx.propose(&[]);
+    assert_eq!(run.code, Some(0), "stderr: {}", run.stderr);
+    assert_eq!(
+        run.stdout,
+        format!("proposed: module=shop claims=claim_claim_b\n{OK_LINE}")
+    );
+    assert_eq!(warning_lines(&run.stderr), [NEW_TYPE_WARNING]);
+
+    let json = fx.propose(&["--format", "json"]);
+    assert_eq!(json.code, Some(0), "stderr: {}", json.stderr);
+    assert!(json.stdout.starts_with(
+        "{\"schema\":\"raki.spec-report.v1\",\"command\":\"propose\",\"status\":\"ok\","
+    ));
+    let message = NEW_TYPE_WARNING
+        .split_once("name=billing.Order: ")
+        .expect("message")
+        .1;
+    assert!(
+        json.stdout.contains(&format!(
+            "\"name_warnings\":[{{\"claim\":\"claim_claim_b\",\"kind\":\"unknown_entity\",\
+             \"name\":\"billing.Order\",\"message\":\"{message}\"}}]"
+        )),
+        "stdout: {}",
+        json.stdout
+    );
+    let line = NEW_TYPE_WARNING
+        .strip_prefix("raki propose: ")
+        .expect("prefix");
+    assert!(json
+        .stdout
+        .split("\"diagnostics\":")
+        .nth(1)
+        .is_some_and(|diagnostics| diagnostics.contains(line)));
+
+    // The same rule under the type in use: no name warning, the conflict.
+    let fx = fixture(&order_base(), &order_fragment("shop.Order"));
+    for extra in [&[][..], &["--strict-names"][..]] {
+        let run = fx.propose(extra);
+        assert_eq!(run.code, Some(1), "{extra:?}: {}", run.stderr);
+        assert!(warning_lines(&run.stderr).is_empty(), "{}", run.stderr);
+        assert!(
+            run.stdout.contains("[hard_contradiction]"),
+            "{}",
+            run.stdout
+        );
+        assert!(run.stdout.contains("conflicts: introduced=1 "));
+    }
+}
+
+/// With `--strict-names` the warning is the status `name_warnings`, exit 1,
+/// in text and in JSON; the envelope and the kinds are the ones there were.
+#[test]
+fn term_under_a_new_full_type_fails_with_strict_names() {
+    let fx = fixture(&order_base(), &order_fragment("billing.Order"));
+    let run = fx.propose(&["--strict-names"]);
+    assert_eq!(run.code, Some(1), "stderr: {}", run.stderr);
+    assert_eq!(
+        run.stdout,
+        "proposed: module=shop claims=claim_claim_b\n\
+         name_warnings: introduced=0 resolved=0 escalated=0 existing=0\n"
+    );
+    assert_eq!(warning_lines(&run.stderr), [NEW_TYPE_WARNING]);
+
+    let json = fx.propose(&["--strict-names", "--format", "json"]);
+    assert_eq!(json.code, Some(1));
+    assert!(
+        json.stdout.starts_with(
+            "{\"schema\":\"raki.spec-report.v1\",\"command\":\"propose\",\
+             \"status\":\"name_warnings\","
+        ),
+        "stdout: {}",
+        json.stdout
+    );
+    assert!(json
+        .stdout
+        .contains("\"kind\":\"unknown_entity\",\"name\":\"billing.Order\","));
+}
+
+/// Several full types in use: the warning names every one, sorted and
+/// without repeats. A type that a claim in force already uses is a known
+/// name.
+#[test]
+fn term_under_a_new_full_type_names_every_type_in_use_once_and_sorted() {
+    let spec = format!(
+        "{}{}{}{}",
+        order_base(),
+        order_claim(
+            "claim_c",
+            "proposed",
+            "forall o : warehouse.Order",
+            "o.max_items",
+            5
+        ),
+        order_claim(
+            "claim_d",
+            "accepted",
+            "forall o : shop.Order",
+            "o.max_items",
+            5
+        ),
+        order_claim(
+            "claim_e",
+            "proposed",
+            "forall o : archive.Order",
+            "o.max_items",
+            5
+        ),
+    );
+    let run = fixture(&spec, &order_fragment("billing.Order")).propose(&["--strict-names"]);
+    assert_eq!(run.code, Some(1), "stderr: {}", run.stderr);
+    assert_eq!(
+        warning_lines(&run.stderr),
+        [
+            "raki propose: name warning: claim=claim_claim_b kind=unknown_entity \
+             name=billing.Order: forall type `billing.Order` is the forall type of no claim \
+             in force of the spec; the spec uses term `Order` as `archive.Order`, \
+             `shop.Order`, `warehouse.Order`"
+        ]
+    );
+
+    // `warehouse.Order` is in use: no warning for the type, and the rule is
+    // compared with the claim under it.
+    let run = fixture(&spec, &order_fragment("warehouse.Order")).propose(&["--strict-names"]);
+    assert_eq!(run.code, Some(1), "stderr: {}", run.stderr);
+    assert!(warning_lines(&run.stderr).is_empty(), "{}", run.stderr);
+    assert!(
+        run.stdout.contains("[hard_contradiction]"),
+        "{}",
+        run.stdout
+    );
+}
+
+/// A term that no claim uses yet is a known `forall` type under any full
+/// type, also next to claims on other names.
+#[test]
+fn term_under_a_new_full_type_is_silent_for_a_term_no_claim_uses() {
+    let spec = format!(
+        "{}term Order owner al \"One purchase.\"\n  attr max_items : Integer\n",
+        base()
+    );
+    for ty in ["billing.Order", "shop.Order", "Order"] {
+        let run = fixture(&spec, &order_fragment(ty)).propose(&["--strict-names"]);
+        assert_eq!(run.code, Some(0), "{ty}: {}", run.stderr);
+        assert!(run.stderr.is_empty(), "{ty}: {}", run.stderr);
+    }
+}
+
+/// A claim that is `rejected`, `superseded` or `waived` is not in force:
+/// when it is the only claim on the term, the term is used under no type.
+#[test]
+fn term_under_a_new_full_type_is_silent_when_the_only_claim_is_inactive() {
+    for status in ["rejected", "superseded", "waived"] {
+        let spec = format!(
+            "{}{}",
+            order_header(),
+            order_claim("claim_a", status, "forall o : shop.Order", "o.max_items", 5)
+        );
+        let run = fixture(&spec, &order_fragment("billing.Order")).propose(&["--strict-names"]);
+        assert_eq!(run.code, Some(0), "{status}: {}", run.stderr);
+        assert!(
+            warning_lines(&run.stderr).is_empty(),
+            "{status}: {}",
+            run.stderr
+        );
+    }
+}
+
+/// A claim that the same proposal retires with `--supersede` still counts
+/// as in use: its replacement cannot move to another full type unseen. The
+/// replacement under the type in use has no name warning.
+#[test]
+fn term_under_a_new_full_type_counts_the_claim_retired_by_supersede() {
+    let fx = fixture(&order_base(), &order_fragment("billing.Order"));
+    let run = fx.propose(&["--supersede", "claim_claim_a"]);
+    assert_eq!(run.code, Some(0), "stderr: {}", run.stderr);
+    assert_eq!(warning_lines(&run.stderr), [NEW_TYPE_WARNING]);
+    let run = fx.propose(&["--supersede", "claim_claim_a", "--strict-names"]);
+    assert_eq!(run.code, Some(1), "stderr: {}", run.stderr);
+    assert!(run.stdout.contains("name_warnings: "), "{}", run.stdout);
+    assert_eq!(warning_lines(&run.stderr), [NEW_TYPE_WARNING]);
+
+    let fx = fixture(&order_base(), &order_fragment("shop.Order"));
+    let run = fx.propose(&["--supersede", "claim_claim_a", "--strict-names"]);
+    assert_eq!(run.code, Some(0), "stderr: {}", run.stderr);
+    assert!(warning_lines(&run.stderr).is_empty(), "{}", run.stderr);
+}
+
+/// Without `--strict-names` the warning changes neither the status nor the
+/// exit code, and `propose --record` stores the proposal: a second module
+/// that has its own `Order` is warned about, not refused.
+#[test]
+fn term_under_a_new_full_type_keeps_exit_0_and_record_stores_the_proposal() {
+    let fx = fixture(&order_base(), &order_fragment("billing.Order"));
+    let run = fx.propose(&["--format", "json"]);
+    assert_eq!(run.code, Some(0), "stderr: {}", run.stderr);
+    assert!(run.stdout.contains("\"status\":\"ok\""));
+
+    let run = fx.propose(&["--record", "--store", &fx.store, "--format", "json"]);
+    assert_eq!(run.code, Some(0), "stderr: {}", run.stderr);
+    assert!(run.stdout.contains("\"status\":\"ok\""));
+    assert!(run.stdout.contains("\"verdict\":\"ok\""));
+    assert!(run.stdout.contains("\"next\":[\"approve\"]"));
+    assert!(
+        run.stdout
+            .contains("kind=unknown_entity name=billing.Order: "),
+        "stdout: {}",
+        run.stdout
+    );
+    assert_eq!(warning_lines(&run.stderr), [NEW_TYPE_WARNING]);
+    assert!(proposal_files(&fx.store)
+        .iter()
+        .any(|name| name.ends_with(".proposal")));
+}
+
+/// The rule reads the type of the block: a subject bound to the term under
+/// a new full type warns as a `forall` line does, and a bound subject in
+/// the base makes its type a type in use. A type whose last segment is only
+/// a declared enum, and a type that names no declared term, are as before.
+#[test]
+fn term_under_a_new_full_type_reads_a_bound_subject_and_leaves_other_types() {
+    let bound = order_claim(
+        "claim_b",
+        "proposed",
+        "subject x : billing.Order",
+        "max_items",
+        9,
+    );
+    let run = fixture(&order_base(), &bound).propose(&["--strict-names"]);
+    assert_eq!(run.code, Some(1), "stderr: {}", run.stderr);
+    assert_eq!(
+        warning_lines(&run.stderr),
+        [
+            "raki propose: name warning: claim=claim_claim_b kind=unknown_entity \
+             name=billing.Order: type `billing.Order` of subject `x` is the type of no claim \
+             in force of the spec; the spec uses term `Order` as `shop.Order`"
+        ]
+    );
+
+    // The base uses the term under a bound subject only.
+    let spec = format!(
+        "{}{}",
+        order_header(),
+        order_claim(
+            "claim_a",
+            "proposed",
+            "subject cart : shop.Order",
+            "max_items",
+            5
+        )
+    );
+    let run = fixture(&spec, &order_fragment("billing.Order")).propose(&[]);
+    assert_eq!(run.code, Some(0), "stderr: {}", run.stderr);
+    assert_eq!(warning_lines(&run.stderr), [NEW_TYPE_WARNING]);
+
+    // An enum name under a new prefix stays a known type; a type that names
+    // no declaration keeps the text it had.
+    let spec = format!(
+        "{}enum Color = red, blue\n{}{}",
+        order_base(),
+        claim(
+            "policy",
+            "tint",
+            "P1",
+            &["forall c : shop.Color", "must c.contrast >= 3"]
+        ),
+        claim(
+            "policy",
+            "crate_size",
+            "P1",
+            &["forall c : shop.Crate", "must c.contrast >= 3"]
+        ),
+    );
+    let fragment = format!(
+        "{}{}",
+        claim(
+            "policy",
+            "tint_b",
+            "P1",
+            &["forall c : billing.Color", "must c.contrast >= 4"]
+        ),
+        claim(
+            "policy",
+            "crate_b",
+            "P1",
+            &["forall c : billing.Crate", "must c.contrast >= 4"]
+        ),
+    );
+    let run = fixture(&spec, &fragment).propose(&[]);
+    assert_eq!(run.code, Some(0), "stderr: {}", run.stderr);
+    assert_eq!(
+        warning_lines(&run.stderr),
+        [
+            "raki propose: name warning: claim=claim_tint_b kind=unknown_attribute \
+             name=billing.Color.contrast: attribute `billing.Color.contrast` is used by no \
+             claim of the spec",
+            "raki propose: name warning: claim=claim_crate_b kind=unknown_entity \
+             name=billing.Crate: forall type `billing.Crate` is the forall type of no claim \
+             of the spec",
+            "raki propose: name warning: claim=claim_crate_b kind=unknown_attribute \
+             name=billing.Crate.contrast: attribute `billing.Crate.contrast` is used by no \
+             claim of the spec",
+        ]
+    );
 }
 
 /// `raki help propose` lists `--strict-names`.

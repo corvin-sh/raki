@@ -664,6 +664,32 @@ fn declared_term_and_its_attributes_are_on_the_names_list() {
          attribute m.Zone.width alias=m.width\n"
     );
 
+    // A term that claims in force use only under another full type is not
+    // listed as `<module>.<Term>`: `propose` warns about that type.
+    let dir = Dir::with_spec(&format!(
+        "{head}{glossary}{}",
+        claim("a", "  forall b : other.Button\n  must b.color == red\n")
+    ));
+    let text = dir.raki(&["show", "s.reqspec", "--names"]);
+    assert_eq!(
+        text.stdout,
+        "forall other.Button\n\
+         attribute m.Button.color alias=m.color\n\
+         attribute m.Button.label alias=m.label\n\
+         attribute other.Button.color alias=other.color\n"
+    );
+    // Nor when a claim that is not in force uses it under that type.
+    let dir = Dir::with_spec(&format!(
+        "{head}{glossary}{}{}",
+        claim("a", "  forall b : other.Button\n  must b.color == red\n"),
+        claim("z", "  forall b : m.Button\n  must b.color == red\n")
+            .replace("  source pol\n", "  source pol\n  status rejected\n")
+    ));
+    assert_eq!(
+        dir.raki(&["show", "s.reqspec", "--names"]).stdout,
+        text.stdout
+    );
+
     // Without a declaration the list is the names of the claims alone.
     let dir = Dir::with_spec(&format!(
         "{head}{}",

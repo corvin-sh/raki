@@ -3902,7 +3902,9 @@ whether a claim uses them or not:
 
 - a declared **term** is a known `forall` type: a `forall` type names the
   term whose name is its last segment (`accounts.ResetLink` and `ResetLink`
-  both name the term `ResetLink`);
+  both name the term `ResetLink`). This holds only while no claim in force
+  uses the term under another full type, see
+  [A term under a new full type](#a-term-under-a-new-full-type);
 - an `attr` of a declared term is a known attribute of every `forall` block
   whose type names that term;
 - a declared **enum** name is a known `forall` type by the same rule.
@@ -3931,7 +3933,7 @@ a base too.
 
 | Kind | When | `name` |
 |---|---|---|
-| `unknown_entity` | The `subject` of the candidate claim is the subject of no base claim, or its `forall` type is the `forall` type of no base claim and names no declared term or enum. | The subject or the type. |
+| `unknown_entity` | The `subject` of the candidate claim is the subject of no base claim, or its `forall` type is the `forall` type of no base claim and names no declared term or enum, or the type of its block names a declared term that claims in force use only under other full types. | The subject or the type. |
 | `unknown_attribute` | The full attribute id of a candidate assertion is the same attribute as no base assertion, and the declared term of its `forall` type, if there is one, does not declare it. | The full attribute id. |
 | `not_under_subject` | The attribute is the same attribute as base assertions, and none of them has a subject that overlaps the subject of the candidate assertion. The warning names the candidate subject and the subjects the spec uses the attribute under. | The full attribute id. |
 | `no_subject` | The candidate assertion has neither a subject nor a `forall`, and every base assertion of the same attribute has a subject. The claim is then compared with claims under every subject, and the warning says so and names those subjects. | The full attribute id. |
@@ -3984,6 +3986,42 @@ attribute of the type:
   through its type;
 - for `not_under_subject`, two bound subjects of the same type overlap
   whatever their names, as in the solver (`bound_subjects_overlap`); an attribute the term declares, and a `pre` or `always` line, never gives it.
+
+#### A term under a new full type
+
+A declared term is a known `forall` type by its last segment only while no
+claim in force uses it under another full type. A claim in force is a claim
+whose status is not `rejected`, `superseded` or `waived`. The full type is
+the type of the block: of its `forall` line or of its bound subject.
+
+When claims in force use the term only under other full types, a block under
+a new full type is compared with none of them, so a mistyped or assumed
+module prefix would pass as `ok`. The type then gives `unknown_entity`, and
+the text names the term and the full types in use, sorted and without
+repeats:
+
+```console
+$ raki propose shop.reqspec --claims order.frag
+raki propose: name warning: claim=claim_order_limit_9 kind=unknown_entity name=billing.Order: forall type `billing.Order` is the forall type of no claim in force of the spec; the spec uses term `Order` as `shop.Order`
+proposed: module=shop claims=claim_order_limit_9
+ok: introduced=0 resolved=0 escalated=0 existing=0
+```
+
+Under a bound subject the text starts with ``type `billing.Order` of subject
+`<name>` is the type of no claim in force of the spec``.
+
+- A full type that a claim in force already uses gives no such warning, and
+  the block is compared with the claims under it.
+- A term that no claim in force uses gives no such warning under any full
+  type.
+- A claim that the same proposal retires with `--supersede` still counts as
+  in use: the name check reads the claims as they are before the change, so
+  a replacement cannot move to another full type unseen.
+- A type whose last segment is only a declared enum is a known type, as
+  before.
+- Two modules that each have a term of the same name stay possible. This is
+  a warning like the others: it changes the status only with
+  `--strict-names`, and `propose --record` stores the proposal.
 
 A name warning does not change the status or the exit code, and stdout is
 what it is without the check:
@@ -4521,6 +4559,10 @@ attribute `<module>.<Term>.<attr>`. For a spec with `module m` and a term
 `forall m.Button` and `attribute m.Button.color alias=m.color`. An attribute
 that only a `where` guard under a declared term reads is listed too. Each name
 is listed once. A spec without declarations prints what it printed before.
+
+While claims in force use a term only under other full types, for example
+`billing.Order` in a spec with `module shop`, the type `<module>.<Term>` is
+not on the list: the name check of `propose` warns about it.
 
 | Field | Type | Meaning |
 |---|---|---|

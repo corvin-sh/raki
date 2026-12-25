@@ -8630,6 +8630,10 @@ fn propose_check(
         }
         changed_outcomes(&conflict_outcomes(&base), &conflict_outcomes(&after))
     };
+    // ADR-0027 section 2: the name check reads the claims as they are before
+    // the proposal retires any, so a retired claim still counts as in force
+    // there and its replacement cannot move to another full type unseen.
+    let claims_before = (!superseded.is_empty()).then(|| base.claims.clone());
     let (base, candidate) = judged.unwrap_or((base, candidate));
     let base_ids: BTreeSet<&hueraki_core::ClaimId> =
         base.claims.iter().map(|claim| &claim.id).collect();
@@ -8660,7 +8664,7 @@ fn propose_check(
     // nothing about it. One stderr line per warning; the same strings join
     // the advisories, which both forms of the command report.
     let name_warnings = fragment_name_warnings(
-        &base.claims,
+        claims_before.as_deref().unwrap_or(&base.claims),
         &candidate.terms,
         &candidate.enums,
         candidate
@@ -8808,6 +8812,10 @@ struct SpecVocabulary<'d> {
     /// Every `forall` type of a claim that has an assertion, and every type
     /// of a bound subject of such a claim (ADR-0037 section 5).
     forall_types: std::collections::BTreeSet<String>,
+    /// The block types (of a `forall` line or of a bound subject) of the
+    /// claims in force: those whose status is not `rejected`, `superseded`
+    /// or `waived`.
+    types_in_force: std::collections::BTreeSet<String>,
     assertions: Vec<VocabAssertion>,
     /// Every attribute a `where` guard reads through its `forall` variable
     /// under a declared term.
@@ -8828,6 +8836,7 @@ impl<'d> SpecVocabulary<'d> {
         let mut vocabulary = SpecVocabulary {
             subjects: BTreeSet::new(),
             forall_types: BTreeSet::new(),
+            types_in_force: BTreeSet::new(),
             assertions: Vec::new(),
             guard_attributes: BTreeSet::new(),
             terms,
@@ -8851,6 +8860,9 @@ impl<'d> SpecVocabulary<'d> {
                     hueraki_solver::assertion_subject(claim, assertion).map(str::to_owned);
                 let block_type = hueraki_solver::block_type(assertion).map(str::to_owned);
                 vocabulary.subjects.extend(subject.clone());
+                if !claim_status_is_inactive(claim.status) {
+                    vocabulary.types_in_force.extend(block_type.clone());
+                }
                 vocabulary.forall_types.extend(block_type);
                 vocabulary.assertions.push(VocabAssertion {
                     attribute: hueraki_solver::AttributeId::of(assertion),
@@ -8882,13 +8894,34 @@ impl<'d> SpecVocabulary<'d> {
             || self.enums.iter().any(|declared| declared.name == name)
     }
 
+    /// The full types that claims in force use for the declared term of
+    /// `block_type`, sorted, when `block_type` is not one of them (ADR-0027
+    /// section 1): a block under `block_type` is then compared with none of
+    /// those claims. Empty when the type names no declared term, when a
+    /// claim in force uses the type itself, and when no claim in force uses
+    /// the term.
+    fn types_in_use_instead(&self, block_type: &str) -> Vec<&str> {
+        let last = |ty: &'_ str| ty.rsplit_once('.').map_or(ty, |(_, tail)| tail).to_owned();
+        if self.declared_term(block_type).is_none() || self.types_in_force.contains(block_type) {
+            return Vec::new();
+        }
+        let name = last(block_type);
+        self.types_in_force
+            .iter()
+            .filter(|known| last(known) == name)
+            .map(String::as_str)
+            .collect()
+    }
+
     /// The names as a list (ADR-0033 section 4): the subjects, the `forall`
     /// types and the full attribute ids, each group sorted and without
     /// repeats. A declared term is the `forall` type `<module>.<Term>` and
     /// each of its attributes the id `<module>.<Term>.<attr>`, also when no
-    /// claim uses them. An attribute that only a guard under a declared term
-    /// reads is on the list too. The subjects of an attribute are those of the
-    /// assertions that use it, which the name check compares with.
+    /// claim uses them. A type of a declared term is left out while claims in
+    /// force use the term only under other full types (ADR-0027 section 1). An attribute
+    /// that only a guard under a declared term reads is on the list too. The
+    /// subjects of an attribute are those of the assertions that use it,
+    /// which the name check compares with.
     fn names(&self, module: &str) -> Vec<SpecName> {
         use std::collections::{BTreeMap, BTreeSet};
         let mut forall_types = self.forall_types.clone();
@@ -8923,6 +8956,7 @@ impl<'d> SpecVocabulary<'d> {
             }
             forall_types.insert(forall);
         }
+        forall_types.retain(|ty| self.types_in_use_instead(ty).is_empty());
         let subjects = self.subjects.iter().cloned().map(SpecName::Subject);
         let forall_types = forall_types.into_iter().map(SpecName::Forall);
         let attributes =
@@ -8999,7 +9033,9 @@ impl NameWarning {
 /// use and the declarations `terms` and `enums` of the spec, the overlay
 /// spec and the fragment. The names only claims of the fragment use are
 /// never known names. A base with no claim gives no warning for a name that
-/// is not under a declared term.
+/// is not under a declared term. A declared term that claims in force of
+/// the base use only under other full types is no known name under a new
+/// full type: the warning names the types in use.
 fn fragment_name_warnings<'a>(
     base: &[hueraki_core::Claim],
     terms: &[hueraki_spec::TermDeclaration],
@@ -9128,6 +9164,34 @@ fn fragment_name_warnings<'a>(
                     ),
                 };
                 found.push(warning(NAME_UNKNOWN_ENTITY, unknown, message));
+            }
+            // ADR-0027 section 1: a declared term that claims in force use
+            // only under other full types is no known name under a new one.
+            // The block would be compared with none of those claims.
+            let in_use = block_type.map_or_else(Vec::new, |ty| vocabulary.types_in_use_instead(ty));
+            if let (Some(ty), Some(term), false) = (
+                block_type,
+                block_type.and_then(|ty| vocabulary.declared_term(ty)),
+                in_use.is_empty(),
+            ) {
+                let what = match (forall, subject) {
+                    (None, Some(subject)) => format!(
+                        "type `{ty}` of subject `{subject}` is the type of no claim in force \
+                         of the spec"
+                    ),
+                    _ => format!(
+                        "forall type `{ty}` is the forall type of no claim in force of the spec"
+                    ),
+                };
+                found.push(warning(
+                    NAME_UNKNOWN_ENTITY,
+                    ty,
+                    format!(
+                        "{what}; the spec uses term `{}` as `{}`",
+                        term.name,
+                        in_use.join("`, `")
+                    ),
+                ));
             }
             let attribute = hueraki_solver::AttributeId::of(assertion);
             let name = attribute.as_str();
@@ -34842,8 +34906,13 @@ mod spec_format_tests {
         assert_eq!(
             lines(&base_text),
             [
-                // `shop.Button` names the term `Button` and is the forall
-                // type of no claim: its undeclared attribute names the term.
+                // `shop.Button` names the term `Button`, which a claim in
+                // force uses as `m.Button` only: the type is reported with
+                // the type in use, and its undeclared attribute names the
+                // term.
+                "name warning: claim=claim_known kind=unknown_entity name=shop.Button: \
+                 forall type `shop.Button` is the forall type of no claim in force of the \
+                 spec; the spec uses term `Button` as `m.Button`",
                 "name warning: claim=claim_known kind=unknown_attribute \
                  name=shop.Button.size: attribute \"size\" is not declared on term \
                  \"Button\"; declared: color, label",
@@ -34895,6 +34964,139 @@ mod spec_format_tests {
                 "attribute m.Button.color alias=m.color",
                 "attribute m.Button.label alias=m.label",
                 "attribute m.Button.size alias=m.size",
+            ]
+        );
+    }
+
+    /// `claim_propose_warns_on_term_under_new_full_type` (ADR-0027 sections
+    /// 1 and 2): a declared term that claims in force use only under other
+    /// full types is no known name under a new full type. The warning names
+    /// the types in use, sorted and once each. A type in use, a term no
+    /// claim in force uses, and an enum name give no such warning.
+    #[test]
+    fn fragment_name_warnings_name_the_full_types_a_term_is_in_use_under() {
+        let header = "module shop\nperson al {\n  email = \"al@example.com\"\n}\n\
+                      priority P1 = 1\nsource pol = markdown(\"p.md\") lines 1..2\n\
+                      term Order owner al \"One purchase.\"\n  attr max_items : Integer\n\
+                      enum Color = red, blue\n";
+        let claim = |name: &str, status: &str, body: &str| {
+            format!(
+                "policy {name}\n  owner al\n  priority P1\n  source pol\n  status {status}\n\
+                 {{\n{body}}}\n"
+            )
+        };
+        let order = |name: &str, status: &str, ty: &str| {
+            claim(
+                name,
+                status,
+                &format!("  forall o : {ty}\n  must o.max_items == 5\n"),
+            )
+        };
+        // The warnings of `fragment` against the claims of `base`.
+        let lines = |base: &str, fragment: &str| -> Vec<String> {
+            let base = format!("{header}{base}");
+            let parsed = hueraki_spec::parse_reqspec(&base).expect("base parses");
+            let candidate =
+                hueraki_spec::parse_reqspec(&format!("{base}{fragment}")).expect("both parse");
+            let ids: Vec<&hueraki_core::ClaimId> =
+                parsed.claims.iter().map(|claim| &claim.id).collect();
+            let fragment = candidate
+                .claims
+                .iter()
+                .filter(|claim| !ids.contains(&&claim.id));
+            fragment_name_warnings(&parsed.claims, &candidate.terms, &candidate.enums, fragment)
+                .iter()
+                .map(NameWarning::line)
+                .collect()
+        };
+        let new = order("new", "proposed", "billing.Order");
+        let in_shop = order("a", "proposed", "shop.Order");
+
+        assert_eq!(
+            lines(&in_shop, &new),
+            [
+                "name warning: claim=claim_new kind=unknown_entity name=billing.Order: forall \
+                 type `billing.Order` is the forall type of no claim in force of the spec; the \
+                 spec uses term `Order` as `shop.Order`"
+            ]
+        );
+        // The type in use is a known name, and so is a second type in use.
+        assert!(lines(&in_shop, &order("new", "proposed", "shop.Order")).is_empty());
+        let both = format!("{in_shop}{}", order("c", "accepted", "billing.Order"));
+        assert!(lines(&both, &new).is_empty());
+
+        // Every type in use, sorted and once; a bare `Order` is a full type
+        // of its own, and the type of a bound subject is one too.
+        let several = format!(
+            "{in_shop}{}{}{}",
+            order("c", "accepted", "warehouse.Order"),
+            order("d", "proposed", "shop.Order"),
+            claim(
+                "e",
+                "proposed",
+                "  subject cart : archive.Order\n  must max_items == 5\n"
+            ),
+        );
+        assert_eq!(
+            lines(&several, &new),
+            [
+                "name warning: claim=claim_new kind=unknown_entity name=billing.Order: forall \
+                 type `billing.Order` is the forall type of no claim in force of the spec; the \
+                 spec uses term `Order` as `archive.Order`, `shop.Order`, `warehouse.Order`"
+            ]
+        );
+        assert_eq!(
+            lines(&in_shop, &order("new", "proposed", "Order")),
+            [
+                "name warning: claim=claim_new kind=unknown_entity name=Order: forall type \
+                 `Order` is the forall type of no claim in force of the spec; the spec uses \
+                 term `Order` as `shop.Order`"
+            ]
+        );
+        assert_eq!(
+            lines(
+                &in_shop,
+                &claim(
+                    "new",
+                    "proposed",
+                    "  subject x : billing.Order\n  must max_items == 9\n"
+                )
+            ),
+            [
+                "name warning: claim=claim_new kind=unknown_entity name=billing.Order: type \
+                 `billing.Order` of subject `x` is the type of no claim in force of the spec; \
+                 the spec uses term `Order` as `shop.Order`"
+            ]
+        );
+
+        // A term no claim in force uses: no claim on it, or only inactive
+        // ones, next to a claim on another name.
+        let other = claim(
+            "tint",
+            "proposed",
+            "  forall c : shop.Color\n  must c.size == 1\n",
+        );
+        assert!(lines(&other, &new).is_empty());
+        for status in ["rejected", "superseded", "waived"] {
+            let inactive = format!("{other}{}", order("a", status, "shop.Order"));
+            assert!(lines(&inactive, &new).is_empty(), "{status}");
+        }
+        // An inactive claim under the new type does not make it a type in
+        // use.
+        let stale = format!("{in_shop}{}", order("c", "rejected", "billing.Order"));
+        assert_eq!(lines(&stale, &new).len(), 1);
+
+        // An enum name under a new prefix stays a known type.
+        let tint = claim(
+            "new",
+            "proposed",
+            "  forall c : billing.Color\n  must c.size == 2\n",
+        );
+        assert_eq!(
+            lines(&format!("{in_shop}{other}"), &tint),
+            [
+                "name warning: claim=claim_new kind=unknown_attribute name=billing.Color.size: \
+                 attribute `billing.Color.size` is used by no claim of the spec"
             ]
         );
     }

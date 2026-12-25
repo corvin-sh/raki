@@ -57,6 +57,17 @@ claim already uses under the same `forall` type stays a known name. An
 attribute that neither has, under a `forall` type that names a declared
 term, is reported with the term and the attributes it declares (section 2).
 
+A declared term is a known `forall` type by its last segment only while no
+claim in force uses the term under another full type. A claim in force is a
+claim whose status is not `rejected`, `superseded` or `waived`; it uses a
+term under the full type of its block, which is the type of its `forall`
+line or of its bound subject (ADR-0037). When claims in force use the term
+only under other full types (`shop.Order`), a new full type
+(`billing.Order`) is not a known name: a block under it is compared with
+none of those claims, so a mistyped or assumed module prefix would pass
+unseen. A full type that a claim in force already uses stays a known name,
+and so does every full type of a term that no claim in force uses yet.
+
 Values are not part of the vocabulary and the name check does not read
 them. A value outside the enum of an enum-typed attribute of a declared term
 is a parse error of the fragment with its did-you-mean (ADR-0029 section 4),
@@ -82,7 +93,7 @@ There are four kinds of name warning:
 
 | Kind | When | `name` |
 |---|---|---|
-| `unknown_entity` | the `subject` of the fragment claim is the subject of no base claim, or its `forall` type is the `forall` type of no base claim and names no declared term or enum | the subject or the type |
+| `unknown_entity` | the `subject` of the fragment claim is the subject of no base claim, or its `forall` type is the `forall` type of no base claim and names no declared term or enum, or its block type names a declared term that claims in force use only under other full types | the subject or the type |
 | `unknown_attribute` | the full attribute id of a fragment assertion is the same attribute as no base assertion, and the declared term of its `forall` type, if there is one, does not declare it | the full attribute id |
 | `not_under_subject` | the attribute is the same attribute as base assertions, and none of them has a subject that overlaps the subject of the fragment assertion | the full attribute id |
 | `no_subject` | the fragment assertion has neither a subject nor a `forall`, and every base assertion of the same attribute has a subject | the full attribute id |
@@ -125,6 +136,27 @@ compares with.
 
 A `subject` is not bound to a term: the name after `subject` is checked
 against the subjects of the base claims only.
+
+**A term under a new full type.** When the type of the block, of its
+`forall` line or of its bound subject, names a declared term, and claims in
+force of the base use that term only under other full types, the type gives
+`unknown_entity` with a text that names the term and those full types,
+sorted and without repeats:
+
+```text
+forall type `billing.Order` is the forall type of no claim in force of the spec; the spec uses term `Order` as `shop.Order`
+```
+
+Under a bound subject the text starts with ``type `billing.Order` of subject
+`<name>` is the type of no claim in force of the spec``. The base is read
+before the proposal retires anything: a claim that the same proposal retires
+with `--supersede` still counts as in use, so its replacement cannot move to
+another full type unseen. A term that no claim in force uses gives no such
+warning, whatever the full type, and neither does a type whose last segment
+is only a declared enum. Two modules that each have a term of the same name
+stay possible: this is a warning like the others, and it changes the status
+only with `--strict-names` (section 4). No warning kind and no status is
+added.
 
 One warning is given per fragment claim, kind and name.
 
