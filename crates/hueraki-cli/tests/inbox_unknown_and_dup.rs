@@ -26,6 +26,9 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "support/raki_env.rs"]
+mod raki_env;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -66,7 +69,7 @@ fn write_file(root: &Path, rel: &str, content: &str) {
 }
 
 fn raki() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_raki"))
+    raki_env::command()
 }
 
 struct Run {

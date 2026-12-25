@@ -13,8 +13,11 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "support/raki_env.rs"]
+mod raki_env;
+
 use std::path::PathBuf;
-use std::process::{Command, Output};
+use std::process::Output;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const INACTIVE: [&str; 3] = ["rejected", "superseded", "waived"];
@@ -65,10 +68,7 @@ fn two(line_a: &str, line_b: &str, status_b: &str) -> String {
 }
 
 fn raki(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_raki"))
-        .args(args)
-        .output()
-        .expect("run raki")
+    raki_env::command().args(args).output().expect("run raki")
 }
 
 fn code(output: &Output) -> i32 {
@@ -927,7 +927,7 @@ fn inactive_claims_come_before_spec_hash() {
         vec!["inbox", "al@example.com", "--format", "json"],
         vec!["lineage", "owner:al@example.com", "--format", "json"],
     ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_raki"))
+        let output = raki_env::command()
             .arg(args[0])
             .arg(&spec)
             .args(&args[1..])

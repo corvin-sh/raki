@@ -15,6 +15,9 @@
 #![forbid(unsafe_code)]
 #![cfg(unix)]
 
+#[path = "support/raki_env.rs"]
+mod raki_env;
+
 #[path = "support/overlay.rs"]
 mod overlay;
 
@@ -73,11 +76,10 @@ impl Workspace {
 
     /// Run `raki <args>` in the workspace with the given environment.
     fn run_env(&self, args: &[&str], env: &[(&str, &Path)]) -> Run {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_raki"));
+        let mut command = raki_env::command();
         command
             .current_dir(&self.0)
             .args(args)
-            .env_remove("RAKI_OVERLAY")
             .env_remove("GIT_DIR")
             .env_remove("GIT_WORK_TREE")
             .env_remove("GIT_INDEX_FILE")

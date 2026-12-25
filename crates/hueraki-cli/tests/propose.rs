@@ -9,9 +9,12 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "support/raki_env.rs"]
+mod raki_env;
+
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 // ---------------------------------------------------------------------------
@@ -333,7 +336,7 @@ struct Run {
 
 /// Run `raki <args>`, optionally in `cwd` and with `stdin` piped in.
 fn run_in(cwd: Option<&Path>, args: &[&str], stdin: Option<&str>) -> Run {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_raki"));
+    let mut command = raki_env::command();
     command
         .args(args)
         .stdout(Stdio::piped())

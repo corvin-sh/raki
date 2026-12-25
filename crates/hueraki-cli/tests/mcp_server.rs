@@ -27,6 +27,9 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "support/raki_env.rs"]
+mod raki_env;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -409,7 +412,7 @@ impl Workspace {
 
     /// Run the `raki` command line itself, not the server.
     fn raki(&self, args: &[&str]) -> Run {
-        let output = Command::new(env!("CARGO_BIN_EXE_raki"))
+        let output = raki_env::command()
             .args(args)
             .current_dir(&self.root)
             .stdin(Stdio::null())
@@ -425,7 +428,7 @@ impl Workspace {
     /// Run `raki <args>` with the environment variables `env` and with
     /// `stdin` on its standard input (nothing when `None`).
     fn raki_with(&self, args: &[&str], env: &[(&str, &str)], stdin: Option<&str>) -> Run {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_raki"))
+        let mut child = raki_env::command()
             .args(args)
             .envs(env.iter().copied())
             .current_dir(&self.root)
@@ -535,7 +538,7 @@ impl Workspace {
     /// Send `input` to a new `raki mcp`, close its stdin and collect what
     /// it wrote.
     fn session(&self, input: &[u8]) -> Run {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_raki"))
+        let mut child = raki_env::command()
             .arg("mcp")
             .current_dir(&self.root)
             .stdin(Stdio::piped())
@@ -636,7 +639,7 @@ impl Server {
     /// [`Server::spawn`] with the environment variables `env`, which the
     /// children of the server inherit.
     fn spawn_with(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_raki"))
+        let mut child = raki_env::command()
             .arg("mcp")
             .args(args)
             .envs(env.iter().copied())
@@ -986,7 +989,7 @@ fn claim_mcp_stdout_is_jsonrpc_only() {
     // `raki mcp` takes no argument: a usage error, nothing on stdout, and
     // nothing read.
     {
-        let output = Command::new(env!("CARGO_BIN_EXE_raki"))
+        let output = raki_env::command()
             .args(["mcp", "--stdio"])
             .current_dir(&ws.root)
             .stdin(Stdio::null())

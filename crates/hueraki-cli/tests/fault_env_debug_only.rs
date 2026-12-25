@@ -12,8 +12,10 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "support/raki_env.rs"]
+mod raki_env;
+
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -138,7 +140,7 @@ fn fault_variable_is_not_documented_as_public_surface() {
     let prefix = prefix();
     // The help of the binary does not name it, for any topic.
     for args in [&["--help"][..], &["help"][..], &["help", "apply"][..]] {
-        let out = Command::new(env!("CARGO_BIN_EXE_raki"))
+        let out = raki_env::command()
             .args(args)
             .current_dir(std::env::temp_dir())
             .output()

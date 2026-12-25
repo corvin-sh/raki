@@ -18,9 +18,12 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "support/raki_env.rs"]
+mod raki_env;
+
 use std::io::Write;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -67,9 +70,8 @@ struct Run {
 }
 
 fn raki(args: &[&str], stdin: Option<&str>) -> Run {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_raki"))
+    let mut child = raki_env::command()
         .args(args)
-        .env_remove("RAKI_OVERLAY_SPEC")
         .stdin(if stdin.is_some() {
             Stdio::piped()
         } else {

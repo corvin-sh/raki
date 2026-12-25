@@ -10,8 +10,10 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "support/raki_env.rs"]
+mod raki_env;
+
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 #[path = "support/envelope.rs"]
 mod envelope;
@@ -119,10 +121,9 @@ struct Run {
 }
 
 fn run_in(cwd: &Path, args: &[&str]) -> Run {
-    let out = Command::new(env!("CARGO_BIN_EXE_raki"))
+    let out = raki_env::command()
         .args(args)
         .current_dir(cwd)
-        .env_remove("RAKI_OVERLAY_SPEC")
         .output()
         .expect("spawn raki");
     Run {

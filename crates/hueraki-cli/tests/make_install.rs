@@ -15,6 +15,9 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "support/raki_env.rs"]
+mod raki_env;
+
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -159,7 +162,7 @@ fn the_crate_make_install_builds_has_the_raki_binary() {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).ends_with("crates/hueraki-cli"),
         "the install path is this crate"
     );
-    let output = Command::new(env!("CARGO_BIN_EXE_raki"))
+    let output = raki_env::command()
         .arg("--version")
         .output()
         .expect("spawn raki");

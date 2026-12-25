@@ -11,9 +11,12 @@
 #![forbid(unsafe_code)]
 #![cfg(target_os = "linux")]
 
+#[path = "support/raki_env.rs"]
+mod raki_env;
+
 use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -74,7 +77,7 @@ fn open_dev_full() -> std::fs::File {
 }
 
 fn run_piped(cwd: &Path, args: &[&str]) -> Run {
-    let output = Command::new(env!("CARGO_BIN_EXE_raki"))
+    let output = raki_env::command()
         .current_dir(cwd)
         .args(args)
         .stdin(Stdio::null())
@@ -90,7 +93,7 @@ fn run_piped(cwd: &Path, args: &[&str]) -> Run {
 }
 
 fn run_stderr_full(cwd: &Path, args: &[&str]) -> Run {
-    let output = Command::new(env!("CARGO_BIN_EXE_raki"))
+    let output = raki_env::command()
         .current_dir(cwd)
         .args(args)
         .stdin(Stdio::null())
@@ -261,7 +264,7 @@ fn unknown_command_exits_64_on_full_stderr() {
 
 #[test]
 fn both_stdout_and_stderr_full_exits_74_without_panic() {
-    let output = Command::new(env!("CARGO_BIN_EXE_raki"))
+    let output = raki_env::command()
         .arg("--version")
         .stdin(Stdio::null())
         .stdout(open_dev_full())

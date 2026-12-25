@@ -7,14 +7,15 @@
 
 #![forbid(unsafe_code)]
 
-use std::process::Command;
+#[path = "support/raki_env.rs"]
+mod raki_env;
 
 fn old_flag() -> String {
     format!("--{}", "closure")
 }
 
 fn run(args: &[String]) -> (i32, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_raki"))
+    let out = raki_env::command()
         .arg("check")
         .args(args)
         .current_dir(std::env::temp_dir())

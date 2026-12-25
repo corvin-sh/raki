@@ -23,9 +23,11 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "support/raki_env.rs"]
+mod raki_env;
+
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 // ---------------------------------------------------------------------------
@@ -76,7 +78,7 @@ struct Run {
 /// Run `raki <args>` with `cwd` as the working directory, so the default
 /// `./.hueraki/store` applies and relative paths resolve there.
 fn run_in(cwd: &Path, args: &[&str]) -> Run {
-    let output = Command::new(env!("CARGO_BIN_EXE_raki"))
+    let output = raki_env::command()
         .current_dir(cwd)
         .args(args)
         .output()

@@ -18,8 +18,11 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "support/raki_env.rs"]
+mod raki_env;
+
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -116,12 +119,10 @@ impl TempDir {
     /// Run `raki <args>` in the directory with `$RAKI_OVERLAY_SPEC` set to
     /// `overlay_spec`, or unset for `None`.
     fn raki_env(&self, args: &[&str], overlay_spec: Option<&str>) -> Run {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_raki"));
+        let mut command = raki_env::command();
         command
             .args(args)
             .current_dir(&self.0)
-            .env_remove("RAKI_OVERLAY_SPEC")
-            .env_remove("RAKI_OVERLAY")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());

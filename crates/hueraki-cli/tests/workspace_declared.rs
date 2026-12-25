@@ -11,6 +11,9 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "support/raki_env.rs"]
+mod raki_env;
+
 use std::path::{Path, PathBuf};
 
 /// The one binary crate of the workspace.
@@ -95,7 +98,7 @@ fn library_crates_keep_their_tests_in_an_inline_cfg_test_module() {
 /// The integration tests of `hueraki-cli` are in its `tests/` directory,
 /// and each `.rs` file there spawns the compiled `raki` binary
 /// (with `std::process::Command`, the path from the `CARGO_BIN_EXE_raki`
-/// variable).
+/// variable, named in the file or in the shared `support/raki_env.rs`).
 #[test]
 fn cli_crate_tests_dir_holds_process_spawn_tests() {
     let root = repo_root();
@@ -114,21 +117,31 @@ fn cli_crate_tests_dir_holds_process_spawn_tests() {
             .any(|file| file.ends_with("workspace_declared.rs")),
         "this file is one of them"
     );
+    // The shared helper holds the path of the binary; a test file names the
+    // path itself or builds its command with the helper.
+    let helper = std::fs::read_to_string(tests.join("support").join("raki_env.rs"))
+        .expect("read support/raki_env.rs");
+    assert!(
+        helper.contains("Command::new(env!(\"CARGO_BIN_EXE_raki\"))"),
+        "support/raki_env.rs spawns no raki binary"
+    );
     // This file spawns the binary too.
-    let help = std::process::Command::new(env!("CARGO_BIN_EXE_raki"))
+    let help = raki_env::command()
         .arg("--help")
         .output()
         .expect("spawn raki");
     assert_eq!(help.status.code(), Some(0));
     for file in &files {
         let text = std::fs::read_to_string(file).expect("read test file");
+        // The helper call is both: it starts a `Command` for the binary.
+        let through_helper = text.contains("raki_env::command()");
         assert!(
-            text.contains("env!(\"CARGO_BIN_EXE_raki\")"),
+            through_helper || text.contains("env!(\"CARGO_BIN_EXE_raki\")"),
             "{} spawns no raki binary",
             file.display()
         );
         assert!(
-            text.contains("Command"),
+            through_helper || text.contains("Command"),
             "{} starts no process",
             file.display()
         );

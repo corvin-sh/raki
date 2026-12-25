@@ -11,9 +11,11 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "support/raki_env.rs"]
+mod raki_env;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
@@ -50,7 +52,7 @@ struct Run {
 }
 
 fn raki(cwd: &Path, args: &[&str]) -> Run {
-    let out = Command::new(env!("CARGO_BIN_EXE_raki"))
+    let out = raki_env::command()
         .args(args)
         .current_dir(cwd)
         .stdin(std::process::Stdio::null())
@@ -484,7 +486,7 @@ fn mcp_propose_applies_the_default_cap() {
         spec.display(),
         case.dir.path().join("store").display()
     );
-    let mut child = Command::new(env!("CARGO_BIN_EXE_raki"))
+    let mut child = raki_env::command()
         .arg("mcp")
         .current_dir(case.dir.path())
         .stdin(std::process::Stdio::piped())

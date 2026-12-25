@@ -4,13 +4,11 @@
 
 #![forbid(unsafe_code)]
 
-use std::process::Command;
+#[path = "support/raki_env.rs"]
+mod raki_env;
 
 fn out(args: &[&str]) -> (i32, String) {
-    let o = Command::new(env!("CARGO_BIN_EXE_raki"))
-        .args(args)
-        .output()
-        .expect("spawn raki");
+    let o = raki_env::command().args(args).output().expect("spawn raki");
     (
         o.status.code().unwrap_or(-1),
         String::from_utf8(o.stdout).expect("utf8"),

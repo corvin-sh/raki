@@ -9,11 +9,14 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "support/raki_env.rs"]
+mod raki_env;
+
 use std::path::PathBuf;
 use std::process::Command;
 
 fn raki() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_raki"))
+    raki_env::command()
 }
 
 fn fixture(name: &str) -> PathBuf {

@@ -11,13 +11,16 @@
 #![forbid(unsafe_code)]
 #![cfg(unix)]
 
+#[path = "support/raki_env.rs"]
+mod raki_env;
+
 #[path = "support/overlay.rs"]
 mod overlay;
 
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -58,11 +61,10 @@ struct Run {
 /// Run `raki <args>` in `cwd`. `RAKI_OVERLAY` is set to `env_overlay` or
 /// removed; `stdin` is written to the standard input when given.
 fn run_with(cwd: &Path, args: &[&str], env_overlay: Option<&Path>, stdin: Option<&str>) -> Run {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_raki"));
+    let mut command = raki_env::command();
     command
         .current_dir(cwd)
         .args(args)
-        .env_remove("RAKI_OVERLAY")
         .stdin(if stdin.is_some() {
             Stdio::piped()
         } else {
