@@ -1790,6 +1790,351 @@ fn term_under_a_new_full_type_reads_a_bound_subject_and_leaves_other_types() {
     );
 }
 
+// ---------------------------------------------------------------------------
+// Declared-term cases pinned after the review of the name check
+// ---------------------------------------------------------------------------
+
+/// A declared term without an `attr` line: an attribute under it gives the
+/// warning that ends in `declared: (none)`, and the JSON object has
+/// `declared_attributes` as an empty array.
+#[test]
+fn term_without_an_attr_line_gives_declared_none() {
+    let spec = format!("{FLOW}\nterm Token owner sam \"A secret sent once.\"\n");
+    let fragment = accounts_claim(
+        "token_ttl",
+        &["forall t : accounts.Token", "must t.ttl_minutes <= 5"],
+    );
+    let fx = fixture(&spec, &fragment);
+    let run = fx.propose(&[]);
+    assert_eq!(run.code, Some(0), "stderr: {}", run.stderr);
+    assert_eq!(
+        warning_lines(&run.stderr),
+        [
+            "raki propose: name warning: claim=claim_token_ttl kind=unknown_attribute \
+             name=accounts.Token.ttl_minutes: attribute \"ttl_minutes\" is not declared on \
+             term \"Token\"; declared: (none)"
+        ]
+    );
+    let json = fx.propose(&["--format", "json"]);
+    assert_eq!(json.code, Some(0), "stderr: {}", json.stderr);
+    assert!(
+        json.stdout.contains(
+            "\"name_warnings\":[{\"claim\":\"claim_token_ttl\",\"kind\":\"unknown_attribute\",\
+             \"name\":\"accounts.Token.ttl_minutes\",\"message\":\"attribute \
+             \\\"ttl_minutes\\\" is not declared on term \\\"Token\\\"; declared: (none)\",\
+             \"term\":\"Token\",\"declared_attributes\":[]}]"
+        ),
+        "stdout: {}",
+        json.stdout
+    );
+    assert_eq!(fx.propose(&["--strict-names"]).code, Some(1));
+}
+
+/// A `forall` type without a module names the declared term or enum of that
+/// name: a declared attribute gives no warning, an undeclared one gives the
+/// warning of the term, and the bare name of a declared enum is a known
+/// type.
+#[test]
+fn bare_forall_type_names_the_declared_term_or_enum() {
+    let spec = format!(
+        "{}term Button owner al \"A thing to press.\"\n  attr color : Color\n\
+         enum Color = red, blue\n",
+        base()
+    );
+    let declared = claim(
+        "policy",
+        "wish",
+        "P1",
+        &["forall b : Button", "must b.color == red"],
+    );
+    let fx = fixture(&spec, &declared);
+    for extra in [&[][..], &["--strict-names"][..]] {
+        let run = fx.propose(extra);
+        assert_eq!(run.code, Some(0), "{extra:?}: {}", run.stderr);
+        assert!(run.stderr.is_empty(), "stderr: {}", run.stderr);
+    }
+
+    let undeclared = claim(
+        "policy",
+        "wish_b",
+        "P1",
+        &["forall b : Button", "must b.colour == red"],
+    );
+    let fx = fixture(&spec, &undeclared);
+    let run = fx.propose(&[]);
+    assert_eq!(run.code, Some(0), "stderr: {}", run.stderr);
+    assert_eq!(
+        warning_lines(&run.stderr),
+        [
+            "raki propose: name warning: claim=claim_wish_b kind=unknown_attribute \
+             name=Button.colour: attribute \"colour\" is not declared on term \"Button\"; \
+             declared: color"
+        ]
+    );
+    let json = fx.propose(&["--format", "json"]);
+    assert!(
+        json.stdout
+            .contains("\"term\":\"Button\",\"declared_attributes\":[\"color\"]}]"),
+        "stdout: {}",
+        json.stdout
+    );
+
+    // The bare name of a declared enum is a known type; the attribute under
+    // it is under no declared term.
+    let tint = claim(
+        "policy",
+        "tint",
+        "P1",
+        &["forall c : Color", "must c.contrast >= 3"],
+    );
+    let run = fixture(&spec, &tint).propose(&[]);
+    assert_eq!(run.code, Some(0), "stderr: {}", run.stderr);
+    assert!(!run.stderr.contains("unknown_entity"), "{}", run.stderr);
+    assert_eq!(
+        warning_lines(&run.stderr),
+        [
+            "raki propose: name warning: claim=claim_tint kind=unknown_attribute \
+             name=Color.contrast: attribute `Color.contrast` is used by no claim of the spec"
+        ]
+    );
+}
+
+/// One warning is given per claim, kind and name: two claims of one
+/// candidate that use the same undeclared attribute of one term give two
+/// warnings, one per claim, each with the term and what it declares.
+#[test]
+fn two_claims_with_one_undeclared_attribute_give_one_warning_each() {
+    let fragment = format!(
+        "{}{}",
+        link_hours_fragment(),
+        accounts_claim(
+            "link_lives_an_hour",
+            &[
+                "forall l : accounts.ResetLink",
+                "must l.valid_hours >= 1",
+                "must l.valid_hours <= 24"
+            ],
+        )
+    );
+    let fx = fixture(FLOW, &fragment);
+    let run = fx.propose(&[]);
+    assert_eq!(run.code, Some(0), "stderr: {}", run.stderr);
+    assert_eq!(
+        warning_lines(&run.stderr),
+        [
+            format!("raki propose: {LINK_HOURS_WARNING}"),
+            format!(
+                "raki propose: {}",
+                LINK_HOURS_WARNING.replace("link_lives_a_day", "link_lives_an_hour")
+            ),
+        ]
+    );
+    let json = fx.propose(&["--format", "json"]);
+    assert_eq!(json.code, Some(0), "stderr: {}", json.stderr);
+    assert_eq!(
+        json.stdout
+            .matches("\"kind\":\"unknown_attribute\"")
+            .count(),
+        2,
+        "stdout: {}",
+        json.stdout
+    );
+    let message = "attribute \\\"valid_hours\\\" is not declared on term \\\"ResetLink\\\"; \
+                   declared: valid_minutes";
+    for id in ["claim_link_lives_a_day", "claim_link_lives_an_hour"] {
+        assert!(
+            json.stdout.contains(&format!(
+                "{{\"claim\":\"{id}\",\"kind\":\"unknown_attribute\",\
+                 \"name\":\"accounts.ResetLink.valid_hours\",\"message\":\"{message}\",\
+                 \"term\":\"ResetLink\",\"declared_attributes\":[\"valid_minutes\"]}}"
+            )),
+            "{id}: {}",
+            json.stdout
+        );
+    }
+}
+
+/// The term of a full type is its last segment, also for a type with more
+/// than one dot: a base that uses `Order` as `shop.api.Order` is named in
+/// the warning of a candidate under `billing.Order`.
+#[test]
+fn term_under_a_new_full_type_names_a_type_in_use_with_several_dots() {
+    let spec = format!(
+        "{}{}",
+        order_header(),
+        order_claim(
+            "claim_a",
+            "proposed",
+            "forall o : shop.api.Order",
+            "o.max_items",
+            5
+        )
+    );
+    let run = fixture(&spec, &order_fragment("billing.Order")).propose(&["--strict-names"]);
+    assert_eq!(run.code, Some(1), "stderr: {}", run.stderr);
+    assert_eq!(
+        warning_lines(&run.stderr),
+        [NEW_TYPE_WARNING.replace("`shop.Order`", "`shop.api.Order`")]
+    );
+    assert!(run
+        .stderr
+        .contains("the spec uses term `Order` as `shop.api.Order`\n"));
+
+    // The type with several dots is itself a type in use.
+    let run = fixture(&spec, &order_fragment("shop.api.Order")).propose(&[]);
+    assert!(warning_lines(&run.stderr).is_empty(), "{}", run.stderr);
+    assert_eq!(run.code, Some(1), "the conflict: {}", run.stdout);
+}
+
+/// The claims in force are read from the overlay spec too: a term that only
+/// a claim of the overlay spec uses is in use under that claim's full type.
+#[test]
+fn term_under_a_new_full_type_reads_the_claims_of_the_overlay_spec() {
+    let overlay = format!(
+        "extends \"shop\"\n\n{}",
+        order_claim(
+            "claim_a",
+            "proposed",
+            "forall o : shop.Order",
+            "o.max_items",
+            5
+        )
+    );
+    // The spec declares the term and has no claim on it.
+    let spec = format!(
+        "{}{}",
+        order_header(),
+        claim(
+            "requirement",
+            "cart_limit",
+            "P1",
+            &["subject shop.cart", "must shop.max_items <= 50"]
+        )
+    );
+    let fx = fixture(&spec, &order_fragment("billing.Order"));
+    let overlay = fx._dir.write("overlay.reqspec", &overlay);
+    let alone = fx.propose(&["--strict-names"]);
+    assert_eq!(alone.code, Some(0), "stderr: {}", alone.stderr);
+    assert!(warning_lines(&alone.stderr).is_empty(), "{}", alone.stderr);
+
+    let layered = fx.propose(&["--overlay-spec", &overlay]);
+    assert_eq!(layered.code, Some(0), "stderr: {}", layered.stderr);
+    assert_eq!(warning_lines(&layered.stderr), [NEW_TYPE_WARNING]);
+    let strict = fx.propose(&["--strict-names", "--overlay-spec", &overlay]);
+    assert_eq!(strict.code, Some(1), "stderr: {}", strict.stderr);
+    assert!(strict.stdout.contains("name_warnings: introduced=0 "));
+}
+
+/// A candidate that brings its own `term` is still told when claims in
+/// force of the base use that name under another full type: the term and
+/// its attribute are declared names, and the block under a new full type
+/// gets the `no claim in force` warning. Under the type in use it has none.
+#[test]
+fn own_term_of_the_candidate_under_a_new_full_type_still_warns() {
+    // The base has no `term`; one claim in force is under `shop.Order`.
+    let spec = format!(
+        "{HEADER}{}",
+        order_claim(
+            "claim_a",
+            "proposed",
+            "forall o : shop.Order",
+            "o.max_items",
+            5
+        )
+    );
+    let term = "term Order owner al \"One purchase.\"\n  attr max_items : Integer\n";
+    let fragment = format!("{term}{}", order_fragment("billing.Order"));
+    let fx = fixture(&spec, &fragment);
+    let run = fx.propose(&[]);
+    assert_eq!(run.code, Some(0), "stderr: {}", run.stderr);
+    assert_eq!(warning_lines(&run.stderr), [NEW_TYPE_WARNING]);
+    assert_eq!(fx.propose(&["--strict-names"]).code, Some(1));
+
+    // The same candidate under the type in use: no name warning.
+    let fragment = format!("{term}{}", order_fragment("shop.Order"));
+    let run = fixture(&spec, &fragment).propose(&[]);
+    assert!(warning_lines(&run.stderr).is_empty(), "{}", run.stderr);
+    assert!(
+        run.stdout.contains("conflicts: introduced=1 "),
+        "{}",
+        run.stdout
+    );
+}
+
+/// The term of a candidate's full type is its last segment too: a
+/// candidate under `billing.api.Order`, a new full type with more than one
+/// dot, names the term `Order` and gets the `no claim in force` warning.
+#[test]
+fn term_under_a_new_full_type_with_several_dots_names_the_term() {
+    let run = fixture(&order_base(), &order_fragment("billing.api.Order")).propose(&[]);
+    assert_eq!(run.code, Some(0), "stderr: {}", run.stderr);
+    assert_eq!(
+        warning_lines(&run.stderr),
+        [NEW_TYPE_WARNING.replace("billing.Order", "billing.api.Order")]
+    );
+}
+
+/// Declared names alone do not pass `--strict-names`. The base declares a
+/// term with an `attr` and asserts that attribute by its full id under a
+/// subject only. A candidate that uses only the declared attribute gets
+/// `no_subject` in a block with no `subject` and no `forall`, and
+/// `not_under_subject` under another subject of the base; with the flag
+/// each run has the status `name_warnings` and exits 1.
+#[test]
+fn declared_attribute_still_gets_the_subject_warnings_and_fails_strict_names() {
+    let spec = format!(
+        "{HEADER}term Order owner al \"One purchase.\"\n  attr max_items : Integer\n{}{}",
+        claim(
+            "requirement",
+            "cart_limit",
+            "P1",
+            &["subject shop.cart", "must shop.Order.max_items <= 50"]
+        ),
+        claim(
+            "requirement",
+            "badge_color",
+            "P1",
+            &["subject shop.badge", "must shop.badge_color == green"]
+        ),
+    );
+    let cases = [
+        (
+            &["must shop.Order.max_items >= 1"][..],
+            "raki propose: name warning: claim=claim_floor kind=no_subject \
+             name=shop.Order.max_items: the claim has neither `subject` nor `forall`: \
+             attribute `shop.Order.max_items` is compared with claims under every subject \
+             (the spec uses it under: shop.cart)",
+        ),
+        (
+            &["subject shop.badge", "must shop.Order.max_items >= 1"][..],
+            "raki propose: name warning: claim=claim_floor kind=not_under_subject \
+             name=shop.Order.max_items: attribute `shop.Order.max_items` is not used under \
+             subject `shop.badge`; the spec uses it under: shop.cart",
+        ),
+    ];
+    for (body, expected) in cases {
+        let fx = fixture(&spec, &claim("requirement", "floor", "P1", body));
+        let run = fx.propose(&[]);
+        assert_eq!(run.code, Some(0), "stderr: {}", run.stderr);
+        assert_eq!(warning_lines(&run.stderr), [expected]);
+        let strict = fx.propose(&["--strict-names"]);
+        assert_eq!(strict.code, Some(1), "stderr: {}", strict.stderr);
+        assert_eq!(warning_lines(&strict.stderr), [expected]);
+        assert!(
+            strict.stdout.contains("name_warnings: introduced=0 "),
+            "{}",
+            strict.stdout
+        );
+        let json = fx.propose(&["--strict-names", "--format", "json"]);
+        assert_eq!(json.code, Some(1), "stderr: {}", json.stderr);
+        assert!(
+            json.stdout.contains("\"status\":\"name_warnings\""),
+            "{}",
+            json.stdout
+        );
+    }
+}
+
 /// `raki help propose` lists `--strict-names`.
 #[test]
 fn help_lists_strict_names() {

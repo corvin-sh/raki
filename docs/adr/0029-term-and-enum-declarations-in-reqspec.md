@@ -3,7 +3,7 @@ id: "0029"
 title: "Term and enum declarations in ReqSpec: `term`, `attr` and `enum`"
 status: proposed
 created: 2026-12-13
-updated: 2026-12-13
+updated: 2026-12-25
 deciders: ["HueRaki core team"]
 supersedes: null
 ---
@@ -14,9 +14,9 @@ supersedes: null
 
 The words of a spec are attribute names and `forall` types, and nothing
 else is written down about them: not what a word means, not who owns it,
-not its type, not its allowed values. `raki vocab` (ADR-0027) lists the
-names a spec uses, and the name check of `propose` warns on a name the spec
-does not use. Neither can see a wrong value: `must o.state == shiped` is
+not its type, not its allowed values. `raki show --names` (ADR-0033) lists
+the names a spec uses, and the name check of `propose` warns on a name the
+spec does not use. Neither can see a wrong value: `must o.state == shiped` is
 accepted, and the solver then compares `shiped` with `shipped` as two
 different values of one attribute, or with nothing at all.
 
@@ -140,7 +140,7 @@ or quoted. Any other value, also a number or a boolean, is a parse error on
 the line of the assertion, whatever the modality of the line (`must`,
 `should`, `may`, `must_not`) and whatever the status of the claim. A spec
 with such a line does not parse: `raki check` exits 1 with the status
-`parse_error`, and `solve`, `conflicts` and `propose` report the same parse
+`parse_error`, and `conflicts`, `rank` and `propose` report the same parse
 error and no solver result.
 
 The diagnostic carries a hint. When an enum value is close to the written
@@ -246,7 +246,8 @@ or enum:
   `values`.
 
 For a spec with no term and no enum the output of `raki check` has none of
-these keys and is what it was. The schema stays `hueraki.spec-report.v2`.
+these keys and is what it was. The schema id of the envelope does not
+change: it is `raki.spec-report.v1` (ADR-0031).
 
 ### 7. Backward compatibility
 
@@ -258,8 +259,8 @@ these keys and is what it was. The schema stays `hueraki.spec-report.v2`.
   `raki check` output and the same solver results.
 - A declaration adds no claim, no assertion and no source. The solver and
   the conflict identity (ADR-0026) do not read the declarations, so adding
-  declarations that the values of a spec satisfy changes no `solve`,
-  `conflicts`, `rank`, `axes`, `vocab` or `propose` output.
+  declarations that the values of a spec satisfy changes no `conflicts` or
+  `rank` output, and no conflict that `propose` reports.
 - `raki.reqspec`, `raki-declared.reqspec` and the two `docs/examples`
   specs gain no declaration with this ADR (issue #151).
 
@@ -286,8 +287,8 @@ these keys and is what it was. The schema stays `hueraki.spec-report.v2`.
 - `raki.reqspec` gains `claim_enum_value_outside_enum_refused` and
   `claim_term_owner_must_be_declared_person`, and
   `claim_spec_duplicate_declaration_id_refused` covers `term` and `enum`.
-- `raki vocab` and the name check (issue #150) can read the declared terms
-  from the document and from `raki check --format json`.
+- The names list (`raki show --names`) and the name check (issue #150) can
+  read the declared terms from the document.
 - The ReqSpec language has two more top-level keywords.
 
 ### Limits left open
@@ -295,12 +296,17 @@ these keys and is what it was. The schema stays `hueraki.spec-report.v2`.
 - **No check under `subject`**, of a `where` guard, of allowed values or of
   value kinds (section 4).
 - **A term is found by the last segment of the `forall` type only.** Two
-  modules that each have an `Order` share the one term of the spec.
+  modules that each have an `Order` share the one term of the spec. The name
+  check of `propose` warns when a block uses a declared term under a full
+  type that no claim in force uses while claims in force use the term under
+  other full types
+  ([ADR-0027](0027-fragment-name-check-and-vocabulary.md) sections 1 and 2,
+  "A term under a new full type").
 - **No did-you-mean for names.** An unknown attribute or type name in a
   claim is not reported by the parser. The name check of `propose` reads
   the declarations and names the declared attributes of the term
   ([ADR-0027](0027-fragment-name-check-and-vocabulary.md) sections 1 and 2).
-- **The MCP tools and `raki vocab` are unchanged.**
+- **The MCP tools are not changed by this ADR.**
 
 ## Related
 

@@ -36,7 +36,7 @@ Extracted from the dispatch `match` of `fn run` at `crates/hueraki-cli/src/main.
 | `rank REQSPEC-PATH [--format json\|text]` or `rank --fixture FIXTURE-PATH [--format json\|text]` | Partition claims across the constraint wall; print `constraints:` + `optimized:` sections (L33-L44) |
 | `show REQSPEC-PATH [--claim CLAIM-ID] [--subject NAME] [--limit N] [--after N] [--format json\|text]` or `show REQSPEC-PATH --names [--limit N] [--after N] [--format json\|text]` | Print the fields and the source text of every claim, or of the claims with one id or on one subject; with `--names` the names the claims use; exit 0 on success, 1 on parse error, 2 for an unknown `--claim` (`missing_input`); see [Claim fields and text](#claim-fields-and-text-raki-show) |
 | `conflicts REQSPEC-PATH [--format json\|text] [--explain] [--overlay-spec FILE]` | Do any claims contradict each other? Report all solver conflicts (L57): exit 0 for none, exit 1 for at least one conflict or when the solver could not decide (status `unknown`; the text is then `solver could not decide: N unsupported rule(s); run 'raki conflicts --explain'`, never `no conflicts`). `--explain`, in any position, adds to the text output the `status=`, `unsat_core=` and `diagnostic=` lines: the solver status (`Sat`, `Unsat` or `Unknown`), the conflicting rules (the unsat core, not guaranteed minimal) and each rule the solver could not model; it changes neither the exit code nor the JSON output, which always has these in `summary`. With an overlay spec (`--overlay-spec FILE`, else `$RAKI_OVERLAY_SPEC`) the claims of both files are solved as one spec; see [Two spec files](#two-spec-files---overlay-spec) |
-| `propose REQSPEC-PATH --claims FILE\|- [--max-priority LABEL] [--supersede CLAIM-ID]... [--overlay-spec FILE] [--into public\|overlay] [--strict-names] [--format json\|text]` | Try before write (with an overlay spec, see [`propose` with an overlay spec](#propose-with-an-overlay-spec)): evaluate a candidate candidate (`-` = stdin) against the spec without writing anything; report candidate parse errors, introduced conflicts and their precedence outcome, and every candidate claim whose priority ranks above the cap; exit 0 clean, 1 parse error, introduced conflict or claim above the cap, 3 (`unknown`) when the spec without the candidate has solver status `Unknown` and the candidate could not be judged, 1 (`name_warnings`) with `--strict-names` when a candidate name reaches no claim of the spec (without the flag such a name is a stderr warning, see [Name check](#name-check-of-propose)), 2 (`refused`) when the candidate contains words held in the overlay, see [The quote overlay](#the-quote-overlay); `propose REQSPEC-PATH --cite-successors [--record]` offers the citation edits of `superseded-only` claims instead, see [Supersession](#supersession-supersedes) |
+| `propose REQSPEC-PATH --claims FILE\|- [--max-priority LABEL] [--supersede CLAIM-ID]... [--overlay-spec FILE] [--into public\|overlay] [--strict-names] [--format json\|text]` | Try before write (with an overlay spec, see [`propose` with an overlay spec](#propose-with-an-overlay-spec)): evaluate a candidate candidate (`-` = stdin) against the spec without writing anything; report candidate parse errors, introduced conflicts and their precedence outcome, and every candidate claim whose priority ranks above the cap; exit 0 clean, 1 parse error, introduced conflict or claim above the cap, 1 (`unknown`) when the spec without the candidate has solver status `Unknown` and the candidate could not be judged, 1 (`name_warnings`) with `--strict-names` when a candidate name reaches no claim of the spec (without the flag such a name is a stderr warning, see [Name check](#name-check-of-propose)), 2 (`refused`) when the candidate contains words held in the overlay, see [The quote overlay](#the-quote-overlay); `propose REQSPEC-PATH --cite-successors [--record]` offers the citation edits of `superseded-only` claims instead, see [Supersession](#supersession-supersedes) |
 | `propose REQSPEC-PATH --claims FILE\|- --record [--max-priority LABEL] [--supersede CLAIM-ID]... [--overlay-spec FILE] [--into public\|overlay] [--store DIR] [--idempotency-key KEY] [--format json\|text]`, `approve --proposal PROPOSAL-ID --by WHO [--resolve CONFLICT-ID=CLAIM-ID]... [--retire CLAIM-ID]... [--allow-priority LABEL] [--store DIR] [--format json\|text]`, `apply --proposal PROPOSAL-ID (--token TOKEN \| --token-stdin) [--expect-hash V] [--store DIR] [--format json\|text]` | a spec write that goes through raki: store the checked candidate as a pending proposal, record who approved it (refused while an introduced conflict is open or a retired claim is not confirmed) and write the spec, only for an approved proposal with its single-use token and only while the spec has the version that was checked; `--token-stdin` reads the token from stdin so it is not in the process arguments; every JSON response names the allowed next commands in `next`; see [Proposals](#proposals) |
 | `mcp` | MCP server over stdio: JSON-RPC 2.0, one message per line; twelve stateless tools over the spec commands and the proposal flow, write tools with an `idempotency_key`; see [MCP server](#mcp-server) |
 | `lineage REQSPEC-PATH NODE-ID [--format json\|text]` | Graph-lineage query for the claim graph (L714-L754) |
@@ -3896,6 +3896,12 @@ The vocabulary is read from the claims of the spec, whatever their status:
   section 1: `b.color` under `forall b : design_ui.Button` is
   `design_ui.Button.color`), with the entities of its block.
 
+One rule does not read every claim: the rule of
+[A term under a new full type](#a-term-under-a-new-full-type) reads only the
+claims in force, those whose status is not `rejected`, `superseded` or
+`waived`. The names of a claim that is not in force stay known names; such a
+claim only does not make its full type a type in use.
+
 The vocabulary also holds the declarations of the spec
 ([ReqSpec: Terms and enums](../reqspec.md#terms-and-enums-term-attr-enum)),
 whether a claim uses them or not:
@@ -3910,8 +3916,14 @@ whether a claim uses them or not:
 - a declared **enum** name is a known `forall` type by the same rule.
 
 The declarations are read from the spec, from the `--overlay-spec` file and
-from the candidate itself, so a candidate that brings its own `term` gets no
-warning for the names it declares. The vocabulary is a union: an attribute
+from the candidate itself. A declared term, enum or `attr` gives no
+`unknown_entity` or `unknown_attribute` for that name, save for the rule of
+[A term under a new full type](#a-term-under-a-new-full-type), which holds
+for a term of the spec and for one the candidate declares: when claims in
+force of the base use that term name only under other full types, a block of
+the candidate under a new full type still gets `unknown_entity`. A declared
+name can still get `not_under_subject` or `no_subject`
+([Name warnings](#name-warnings)). The vocabulary is a union: an attribute
 that the term does not declare and that a claim of the spec already uses
 under the same `forall` type is a known name too.
 
@@ -3926,8 +3938,11 @@ value a `where` guard compares with is not checked.
 `raki propose` runs the name check on every candidate claim (a claim whose
 id the base does not have). The base is the spec, and with an overlay spec
 the spec joined with the overlay spec; its claims count whatever their
-status. A name that only another claim of the same candidate uses is not a
-known name. A base with no claim gives no name warning for a name that is
+status, except in the rule of
+[A term under a new full type](#a-term-under-a-new-full-type), which reads
+only the claims in force (status not `rejected`, `superseded` or `waived`).
+A name that only another claim of the same candidate uses is not a known
+name. A base with no claim gives no name warning for a name that is
 not under a declared term; the rule of a declared term below holds for such
 a base too.
 
@@ -3938,13 +3953,59 @@ a base too.
 | `not_under_subject` | The attribute is the same attribute as base assertions, and none of them has a subject that overlaps the subject of the candidate assertion. The warning names the candidate subject and the subjects the spec uses the attribute under. | The full attribute id. |
 | `no_subject` | The candidate assertion has neither a subject nor a `forall`, and every base assertion of the same attribute has a subject. The claim is then compared with claims under every subject, and the warning says so and names those subjects. | The full attribute id. |
 
-"The same attribute" is the rule of [ADR-0026](../adr/0026-conflict-identity-by-full-attribute-id.md) section 2 with the `requires`
-exemption, and "overlaps" is the subject rule of the solver: equal, or one
-side has none. The check calls the functions of `hueraki-solver` that the
-conflict search calls (`AttributeId`, `subjects_overlap`). Profiles and
-guards are not part of the check, except for the guard attributes of a
-declared term below. One warning is given per candidate claim, kind and
-name.
+"The same attribute" as a base assertion is the rule of [ADR-0026](../adr/0026-conflict-identity-by-full-attribute-id.md) section 2 with the `requires`
+exemption of its section 4, and "overlaps" is the subject rule of the
+solver: equal, or one side has none. The check calls the functions of
+`hueraki-solver` that the conflict search calls (`AttributeId`,
+`subjects_overlap`). Profiles and guards are not part of the check, except
+for the guard attributes of a declared term below. One warning is given per
+candidate claim, kind and name: two claims of one candidate that use the
+same unknown name get one warning each.
+
+The `requires` exemption holds where a candidate attribute is compared with
+the base assertions, and nowhere else. A candidate attribute whose id ends
+in the segment `requires` is the same attribute as every base assertion
+whose id ends in `requires`, whatever the rest of the two ids is, so it
+gives no `unknown_attribute` once the base has such an assertion, also under
+a declared term that does not declare it. The declared and guard attributes
+of the names list are matched by equal id or by alias only: an `attr
+requires` line or a guard that reads `requires`, without a base assertion
+that ends in `requires`, makes no other `requires` attribute a known name.
+
+### How a name warning is reported
+
+Without `--strict-names` a name warning does not change the status or the
+exit code, and the text output on stdout is what it is without the check;
+with the flag see [`--strict-names`](#--strict-names). In both cases:
+
+- In text each warning is one stderr line:
+  `raki propose: name warning: claim=<id> kind=<kind> name=<name>: <text>`.
+- With `--format json` each warning is also one object of `diagnostics`
+  ([Diagnostics](#diagnostics)): its `kind` is `name`, its `severity` is
+  `warning`, its `message` is the stderr line without the `raki propose: `
+  prefix, and `file` and `line` are `null`. `summary` gains `name_warnings`:
+  an array of objects with `claim`, `kind`, `name` and `message` (strings;
+  this `message` is the text after `name=<name>: `). A `not_under_subject`
+  object also has `subject` (string) and `spec_subjects` (array of strings);
+  a `no_subject` object has `spec_subjects`. An `unknown_attribute` object
+  under a declared term also has `term` (string: the name of the term) and
+  `declared_attributes` (array of strings: the attribute names in the order
+  written, `[]` for a term without an `attr` line); no other object has
+  these two keys. The key `name_warnings` is **absent** when there is no
+  warning, so the report of a candidate with known names is what it was.
+- `propose --record` (and so the MCP `propose` tool) has the same objects
+  in `diagnostics` and stores the proposal with the same verdict as before;
+  its `summary` has no `name_warnings` key.
+
+```console
+$ raki propose spec.reqspec --claims title.frag
+raki propose: name warning: claim=claim_title_limit kind=unknown_entity name=raki.InvariantTitle: forall type `raki.InvariantTitle` is the forall type of no claim of the spec
+raki propose: name warning: claim=claim_title_limit kind=unknown_attribute name=raki.InvariantTitle.max_chars: attribute `raki.InvariantTitle.max_chars` is used by no claim of the spec
+proposed: module=raki claims=claim_title_limit
+ok: introduced=0 resolved=0 escalated=0 existing=0
+```
+
+### Special cases of the name check
 
 **Under a declared term.** When the `forall` type of a block names a
 declared term, an attribute the block reads through the `forall` variable
@@ -4023,6 +4084,14 @@ Under a bound subject the text starts with ``type `billing.Order` of subject
 
 - A full type that a claim in force already uses gives no such warning, and
   the block is compared with the claims under it.
+- The term of a type is the text after its last dot: `shop.api.Order` is a
+  full type of the term `Order`, and is named as such in the warning.
+- The claims in force are those of the base: with `--overlay-spec` a claim
+  of the overlay spec makes its full type a type in use.
+- The rule also holds for a term that the candidate itself declares: when
+  claims in force of the base use the name `Order` only as `shop.Order`, a
+  candidate that brings `term Order` and a block under `billing.Order` gets
+  the warning.
 - A term that no claim in force uses gives no such warning under any full
   type.
 - A claim that the same proposal retires with `--supersede` still counts as
@@ -4034,37 +4103,10 @@ Under a bound subject the text starts with ``type `billing.Order` of subject
   a warning like the others: it changes the status only with
   `--strict-names`, and `propose --record` stores the proposal.
 
-A name warning does not change the status or the exit code, and stdout is
-what it is without the check:
-
-- In text each warning is one stderr line:
-  `raki propose: name warning: claim=<id> kind=<kind> name=<name>: <text>`.
-- With `--format json` the same strings, without the `raki propose: `
-  prefix, are in `diagnostics`, and `summary` gains `name_warnings`: an
-  array of objects with `claim`, `kind`, `name` and `message` (strings). A
-  `not_under_subject` object also has `subject` (string) and
-  `spec_subjects` (array of strings); a `no_subject` object has
-  `spec_subjects`. An `unknown_attribute` object under a declared term also
-  has `term` (string: the name of the term) and `declared_attributes`
-  (array of strings: the attribute names in the order written); no other
-  object has these two keys. The key `name_warnings` is **absent** when
-  there is no warning, so the report of a candidate with known names is
-  what it was.
-- `propose --record` (and so the MCP `propose` tool) has the same strings
-  in `diagnostics` and stores the proposal with the same verdict as before.
-
-```console
-$ raki propose spec.reqspec --claims title.frag
-raki propose: name warning: claim=claim_title_limit kind=unknown_entity name=raki.InvariantTitle: forall type `raki.InvariantTitle` is the forall type of no claim of the spec
-raki propose: name warning: claim=claim_title_limit kind=unknown_attribute name=raki.InvariantTitle.max_chars: attribute `raki.InvariantTitle.max_chars` is used by no claim of the spec
-proposed: module=raki claims=claim_title_limit
-ok: introduced=0 resolved=0 escalated=0 existing=0
-```
-
 ### `--strict-names`
 
-`raki propose ... --strict-names` (read-only form) makes a name warning
-fail. With the flag a run that has at least one name warning, introduces no
+`raki propose ... --strict-names` (read-only form) makes a name warning of
+any of the four kinds ([Name warnings](#name-warnings)) fail. With the flag a run that has at least one name warning, introduces no
 conflict and has no claim above the priority cap reports the status
 `name_warnings` and exits **1**; the closing text line starts with
 `name_warnings:`.
@@ -4084,9 +4126,18 @@ The envelope has no `exit_code` key.
 A candidate that introduces the first claim about a new subject, or about
 a `forall` type that no term declares, gets `unknown_entity`, and fails with
 `--strict-names`. The flag is for a change that must stay inside the known
-names. A candidate that uses only declared names, its own declarations
-included, has no name warning and exits 0 with the flag. An attribute that a
-declared term does not have stops the run with the warning that lists the
+names. A declared term, enum or `attr`, of the spec or of the candidate,
+gives no `unknown_entity` or `unknown_attribute` for that name, save for a
+block under a new full type of a term that claims in force of the base use
+only under other full types: it gets the `unknown_entity` warning of
+[A term under a new full type](#a-term-under-a-new-full-type). A declared
+name can still get `not_under_subject` or `no_subject`
+([Name warnings](#name-warnings)): when the base asserts a declared
+attribute only under subjects, a block with no `subject` and no `forall`
+that uses it gets `no_subject`, and a block under another subject of the
+base gets `not_under_subject`. The run then exits 1 with the flag, as it
+does on the `unknown_entity` warning above. An attribute that
+a declared term does not have fails the run with the warning that lists the
 declared attributes:
 
 ```console
@@ -4177,8 +4228,10 @@ candidate a name that two of the texts declare is an `overlay-collision`.
 The exception is a `term` line that the later text repeats unchanged to add
 `attr` lines; see the next section.
 
-The solver commands, the name check of `propose` and the MCP
-tools do not read the declarations.
+The solver commands do not read the declarations. The name check of
+`propose` ([Name check of `propose`](#name-check-of-propose)) and
+`raki show --names` ([The names of a spec: `--names`](#the-names-of-a-spec---names))
+read them.
 
 ## Adding attributes to a term: `propose`, `approve` and `apply`
 

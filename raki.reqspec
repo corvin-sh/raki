@@ -981,7 +981,7 @@ policy different_attributes_do_not_conflict
   must_not p.pair_solver_outcome == conflict
 }
 
-source propose_name_warning_adr = markdown("docs/adr/0027-fragment-name-check-and-vocabulary.md") lines 165..167
+source propose_name_warning_adr = markdown("docs/adr/0027-fragment-name-check-and-vocabulary.md") lines 201..203
 
 policy propose_warns_on_unreachable_fragment_name
   owner cli_crew
@@ -995,7 +995,7 @@ policy propose_warns_on_unreachable_fragment_name
   must p.default_propose_exit_code == unchanged
 }
 
-source propose_declared_names_adr = markdown("docs/adr/0027-fragment-name-check-and-vocabulary.md") lines 43..58 hash "ec5b804e901bdad5"
+source propose_declared_names_adr = markdown("docs/adr/0027-fragment-name-check-and-vocabulary.md") lines 49..64 hash "ec5b804e901bdad5"
 
 policy propose_name_check_reads_declarations
   owner cli_crew
@@ -1010,7 +1010,7 @@ policy propose_name_check_reads_declarations
   must d.undeclared_attribute_under_declared_term_report == term_and_its_declared_attributes
 }
 
-source strict_names_adr = markdown("docs/adr/0027-fragment-name-check-and-vocabulary.md") lines 184..187
+source strict_names_adr = markdown("docs/adr/0027-fragment-name-check-and-vocabulary.md") lines 222..225
 
 policy strict_names_fails_on_name_warning
   owner cli_crew
@@ -1023,7 +1023,7 @@ policy strict_names_fails_on_name_warning
   must p.strict_names_clean_fragment_exit_code == 1
 }
 
-source propose_term_full_type_adr = markdown("docs/adr/0027-fragment-name-check-and-vocabulary.md") lines 60..69 hash "389355fe469f8b3f"
+source propose_term_full_type_adr = markdown("docs/adr/0027-fragment-name-check-and-vocabulary.md") lines 66..75 hash "389355fe469f8b3f"
 
 policy propose_warns_on_term_under_new_full_type
   owner cli_crew
