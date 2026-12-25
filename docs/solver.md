@@ -226,8 +226,8 @@ guard: `where (c.mode == a)`, `where c.mode == (a)` and
 parenthesis inside a double-quoted value is part of the value. A guard with a
 parenthesis the reader cannot pair around a test, a value or a group of tests
 (`where (c.mode == a`, `where c.mode == a(b`) is never disjoint from another.
-The same holds for a parenthesis after a bare `&&` on the `where` line and
-for parentheses nested deeper than 32.
+The same holds for a parenthesis or the bare word `or` after a bare `&&` on
+the `where` line (a quoted `or` there is a value) and for nesting deeper than 32.
 
 | Left guard | Right guard | Compared |
 |---|---|---|

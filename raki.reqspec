@@ -7038,7 +7038,7 @@ policy unterminated_guard_quote_refused
   must l.guard_line_parse_outcome == line_numbered_error
 }
 
-source parenthesised_guard_reference = markdown("docs/solver.md") lines 223..230 hash "446daab949933cbd"
+source parenthesised_guard_reference = markdown("docs/solver.md") lines 223..230 hash "8696c80bef0cbd32"
 
 policy parenthesised_guard_is_the_same_guard
   owner cli_crew
@@ -7049,6 +7049,19 @@ policy parenthesised_guard_is_the_same_guard
   must g.parenthesised_guard_read_as == guard_without_its_parentheses
   must g.parenthesis_inside_quoted_guard_value == part_of_the_value
   must_not g.guard_with_unpaired_parenthesis_called == disjoint
+}
+
+source guard_or_after_bare_joint_reference = markdown("docs/solver.md") lines 226..230 hash "300693498fa00850"
+
+policy guard_or_after_bare_joint_is_never_disjoint
+  owner cli_crew
+  priority P1
+  source guard_or_after_bare_joint_reference
+{
+  forall g : raki.GuardWithTextAfterBareJoint
+  must_not g.guard_with_bare_or_after_bare_joint_called == disjoint
+  must_not g.guard_with_unpairable_parenthesis_after_bare_joint_called == disjoint
+  must g.quoted_or_after_bare_joint_read_as == value
 }
 
 source guard_variables_reference = markdown("docs/solver.md") lines 192..206 hash "e763586481d04c3e"
