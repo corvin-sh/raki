@@ -6852,6 +6852,32 @@ adversarial-coverage: optional
 claim: claim_approve_refuses_changed_fragment_file
 
 type: invariant
+id: REQ-INV-628
+title: A closed stdout ends every command but the MCP server with exit 141
+seam: model
+kind: validation
+detection: manual
+confidence: 3
+upstream-ref: claim:claim_closed_stdout_ends_a_command_with_141
+enforcement-mechanism: runtime-check
+status: implemented
+adversarial-coverage: optional
+claim: claim_closed_stdout_ends_a_command_with_141
+
+type: invariant
+id: REQ-INV-629
+title: each MCP tool argument that is not written to the stdin of the child is one argv item of the command
+seam: model
+kind: validation
+detection: manual
+confidence: 3
+upstream-ref: claim:claim_mcp_tool_argument_is_one_argv_item
+enforcement-mechanism: runtime-check
+status: implemented
+adversarial-coverage: optional
+claim: claim_mcp_tool_argument_is_one_argv_item
+
+type: invariant
 id: REQ-INV-BOUND-SUBJECT
 title: A subject bound to a term is checked and compared as a forall block of that type
 seam: model
@@ -45709,6 +45735,58 @@ attributed-by: solve-crew@hueraki.dev
 date: 2026-12-25
 evidence-digest: d9592a3c6f8af878
 claim: claim_approve_refuses_changed_fragment_file
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-628
+file: crates/hueraki-cli/src/main.rs
+line-start: 78
+line-end: 92
+symbol: stdout_emit
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 78fde7c3285439a8
+claim: claim_closed_stdout_ends_a_command_with_141
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-628
+file: crates/hueraki-cli/tests/exit_codes.rs
+line-start: 1074
+line-end: 1120
+symbol: a_closed_stdout_exits_141_with_nothing_on_stderr
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: f28aab3e63439302
+claim: claim_closed_stdout_ends_a_command_with_141
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-629
+file: crates/hueraki-cli/src/main.rs
+line-start: 13712
+line-end: 13873
+symbol: mcp_command_line
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 9c6b936006251ad4
+claim: claim_mcp_tool_argument_is_one_argv_item
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-629
+file: crates/hueraki-cli/tests/mcp_server.rs
+line-start: 2033
+line-end: 2104
+symbol: an_argument_is_never_read_as_a_flag_or_by_a_shell
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: df497f2f0817020d
+claim: claim_mcp_tool_argument_is_one_argv_item
 span-kind: test
 
 type: lineage
