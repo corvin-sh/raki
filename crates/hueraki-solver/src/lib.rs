@@ -397,27 +397,30 @@ impl ConstraintAtom {
         }
     }
 
+    /// The one writer of the formula. The text of a free-text field goes
+    /// through `escape_formula_field`, so a `;` in it is not the end of the
+    /// field; a text with no `;` and no `\` is written as it is.
     fn to_formula(&self) -> String {
         format!(
             "profile={};subject={};property={};tail={};operator={:?};value={};priority={};hard={};condition={}",
-            self.profile,
-            self.subject.as_deref().unwrap_or("*"),
-            self.property,
-            self.property_tail,
+            escape_formula_field(&self.profile),
+            escape_formula_field(self.subject.as_deref().unwrap_or("*")),
+            escape_formula_field(&self.property),
+            escape_formula_field(&self.property_tail),
             self.operator,
-            self.value_key,
+            escape_formula_field(&self.value_key),
             self.priority_rank,
             self.hard,
-            self.condition.as_deref().unwrap_or("*")
+            escape_formula_field(self.condition.as_deref().unwrap_or("*"))
         )
     }
 
+    /// The one reader of the formula: the fields come from `formula_fields`,
+    /// each with the text `to_formula` was given.
     fn from_formula(label: &str, formula: &str) -> Option<Self> {
-        let fields: BTreeMap<_, _> = formula
-            .split(';')
-            .filter_map(|part| part.split_once('='))
-            .collect();
-        let operator = match *fields.get("operator")? {
+        let fields = formula_fields(formula)?;
+        let field = |name: &str| fields.get(name).map(String::as_str);
+        let operator = match field("operator")? {
             "Equals" => AssertionOperator::Equals,
             "NotEquals" => AssertionOperator::NotEquals,
             "GreaterThan" => AssertionOperator::GreaterThan,
@@ -430,32 +433,32 @@ impl ConstraintAtom {
             "Always" => AssertionOperator::Always,
             _ => return None,
         };
-        let condition = match *fields.get("condition")? {
+        let condition = match field("condition")? {
             "*" => None,
             condition => Some(condition),
         };
-        let attribute = AttributeId::read(fields.get("property")?, operator, condition);
+        let attribute = AttributeId::read(field("property")?, operator, condition);
         Some(Self {
             label: label.to_owned(),
             claim_id: ClaimId::new("decoded_claim").ok()?,
             assertion_id: AssertionId::new("decoded_assertion").ok()?,
-            profile: fields.get("profile")?.to_string(),
+            profile: field("profile")?.to_string(),
             // The formula has one profile; a decoded atom is not compared.
-            unguarded_profile: fields.get("profile")?.to_string(),
-            subject: match *fields.get("subject")? {
+            unguarded_profile: field("profile")?.to_string(),
+            subject: match field("subject")? {
                 "*" => None,
                 subject => Some(subject.to_owned()),
             },
             subject_type: subject_binding(condition).map(str::to_owned),
-            property: fields.get("property")?.to_string(),
-            property_tail: fields.get("tail")?.to_string(),
+            property: field("property")?.to_string(),
+            property_tail: field("tail")?.to_string(),
             attribute,
             operator,
-            value_key: fields.get("value")?.to_string(),
-            numeric_value: fields.get("value").and_then(|v| v.parse().ok()),
+            value_key: field("value")?.to_string(),
+            numeric_value: field("value").and_then(|v| v.parse().ok()),
             owner: OwnerRef::new("decoded@example.com").ok()?,
-            priority_rank: fields.get("priority")?.parse().ok()?,
-            hard: fields.get("hard")?.parse().ok()?,
+            priority_rank: field("priority")?.parse().ok()?,
+            hard: field("hard")?.parse().ok()?,
             condition: condition.map(str::to_owned),
             modality: modality_of(condition),
         })
@@ -474,6 +477,59 @@ impl ConstraintAtom {
                 | AssertionOperator::LessThan
                 | AssertionOperator::LessThanOrEqual
         )
+    }
+}
+
+/// The character between two fields of a formula.
+const FORMULA_SEPARATOR: char = ';';
+
+/// The character that escapes a separator, or itself, inside a field.
+const FORMULA_ESCAPE: char = '\\';
+
+/// The text of one field as the formula holds it: a `;` is written `\;` and
+/// a `\` is written `\\`. Any other text is written as it is, so a formula
+/// with no `;` and no `\` in its fields is the formula it always was.
+fn escape_formula_field(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.contains([FORMULA_SEPARATOR, FORMULA_ESCAPE]) {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let mut escaped = String::with_capacity(text.len() + 2);
+    for character in text.chars() {
+        if character == FORMULA_SEPARATOR || character == FORMULA_ESCAPE {
+            escaped.push(FORMULA_ESCAPE);
+        }
+        escaped.push(character);
+    }
+    std::borrow::Cow::Owned(escaped)
+}
+
+/// The fields of a formula, by name, each with the text it was written from.
+/// A field ends at a `;` that is not escaped, never at a `;` of its text. The
+/// name ends at the first `=`; a part with no `=` is no field. `None` when a
+/// `\` is followed by anything but `;` or `\`: `to_formula` writes no such
+/// text.
+fn formula_fields(formula: &str) -> Option<BTreeMap<String, String>> {
+    let mut fields = BTreeMap::new();
+    let mut part = String::new();
+    let mut characters = formula.chars();
+    loop {
+        let character = characters.next();
+        match character {
+            Some(FORMULA_ESCAPE) => match characters.next() {
+                Some(escaped @ (FORMULA_SEPARATOR | FORMULA_ESCAPE)) => part.push(escaped),
+                _ => return None,
+            },
+            Some(FORMULA_SEPARATOR) | None => {
+                if let Some((name, text)) = part.split_once('=') {
+                    fields.insert(name.to_owned(), text.to_owned());
+                }
+                part.clear();
+                if character.is_none() {
+                    return Some(fields);
+                }
+            }
+            Some(other) => part.push(other),
+        }
     }
 }
 
@@ -5028,5 +5084,211 @@ mod tests {
         assert_eq!(atom.subject_type, None);
         assert_eq!(atom.attribute, AttributeId::new("ui.color", None));
         assert!(atom.to_formula().ends_with(";condition=*"));
+    }
+
+    /// The condition the formula round trip is shown with: a quoted guard
+    /// value that holds the separator of the formula and a field marker.
+    const GUARD_WITH_SEPARATOR: &str =
+        "forall b : design_ui.Button && where b.k == \"a;priority=x\"";
+
+    /// `claim_solver_bundle_and_labeled_constraints`: a `;` in a quoted guard
+    /// value is text of the condition, not the end of the field, so the
+    /// formula is read back to the atom it was written from.
+    #[test]
+    fn formula_round_trip_keeps_a_quoted_guard_value_that_holds_the_separator() {
+        let claim = identity_claim(
+            "a",
+            Some(GUARD_WITH_SEPARATOR),
+            None,
+            "b.color",
+            Op::Equals,
+            text("green"),
+        );
+        let atom = ConstraintAtom::from_claim_assertion(&claim, &claim.assertions[0]);
+        assert_eq!(atom.condition.as_deref(), Some(GUARD_WITH_SEPARATOR));
+        let formula = atom.to_formula();
+        assert!(
+            formula.ends_with(
+                ";priority=1;hard=true;condition=forall b : design_ui.Button && where b.k == \"a\\;priority=x\""
+            ),
+            "{formula}"
+        );
+        let decoded = ConstraintAtom::from_formula(&atom.label, &formula).unwrap();
+        assert_eq!(decoded.condition, atom.condition);
+        assert_eq!(decoded.priority_rank, atom.priority_rank);
+        assert_eq!(decoded.hard, atom.hard);
+        assert_eq!(decoded.value_key, atom.value_key);
+        assert_eq!(decoded.modality, atom.modality);
+        assert_eq!(decoded.subject_type, atom.subject_type);
+        assert_eq!(decoded.attribute.as_str(), atom.attribute.as_str());
+        assert_eq!(decoded.attribute.alias(), atom.attribute.alias());
+        assert_eq!(decoded.attribute.as_str(), "design_ui.Button.color");
+        assert_eq!(decoded.attribute.alias(), Some("design_ui.color"));
+    }
+
+    /// The six free-text fields of an atom, in the order of the formula.
+    fn formula_texts(atom: &ConstraintAtom) -> [Option<&str>; 6] {
+        [
+            Some(atom.profile.as_str()),
+            atom.subject.as_deref(),
+            Some(atom.property.as_str()),
+            Some(atom.property_tail.as_str()),
+            Some(atom.value_key.as_str()),
+            atom.condition.as_deref(),
+        ]
+    }
+
+    /// A condition that holds `;condition=` and a text value that holds
+    /// `;priority=` are read back whole, and no later field of the formula
+    /// is overwritten or cut by them.
+    #[test]
+    fn formula_round_trip_keeps_a_field_marker_inside_a_condition_and_a_value() {
+        let condition = "forall b : design_ui.Button && where b.k == \"a;condition=x;hard=false\"";
+        let claim = identity_claim(
+            "a",
+            Some(condition),
+            Some("checkout.cta"),
+            "b.label",
+            Op::Equals,
+            text("buy;priority=9;hard=false"),
+        );
+        let atom = ConstraintAtom::from_claim_assertion(&claim, &claim.assertions[0]);
+        assert!(atom.value_key.contains("buy;priority=9;hard=false"));
+        let formula = atom.to_formula();
+        assert!(
+            formula.contains("buy\\;priority=9\\;hard=false"),
+            "{formula}"
+        );
+        assert!(
+            formula.ends_with(";priority=1;hard=true;condition=forall b : design_ui.Button && where b.k == \"a\\;condition=x\\;hard=false\""),
+            "{formula}"
+        );
+        let decoded = ConstraintAtom::from_formula(&atom.label, &formula).unwrap();
+        assert_eq!(formula_texts(&decoded), formula_texts(&atom));
+        assert_eq!(decoded.condition.as_deref(), Some(condition));
+        assert_eq!(decoded.priority_rank, 1);
+        assert!(decoded.hard);
+        assert_eq!(decoded.operator, atom.operator);
+        assert_eq!(decoded.subject_type, atom.subject_type);
+        assert_eq!(decoded.attribute, atom.attribute);
+    }
+
+    /// Every free-text field (profile, subject, property, tail, value,
+    /// condition) is read back as written, whatever it holds: the separator,
+    /// a `=`, the escape character, or a whole field marker.
+    #[test]
+    fn formula_round_trip_keeps_any_text_in_every_free_text_field() {
+        let claim = identity_claim("a", None, Some("s"), "b.color", Op::NotEquals, text("v"));
+        let plain = ConstraintAtom::from_claim_assertion(&claim, &claim.assertions[0]);
+        let texts = [
+            ";",
+            "=",
+            "\\",
+            "\\;",
+            ";\\",
+            "a\\",
+            "\\\\;;",
+            "=;=",
+            ";condition=x",
+            ";hard=true",
+            ";priority=x",
+            ";operator=Always",
+            "profile=p;subject=s;property=q;tail=t;operator=Equals;value=v;priority=0;hard=false;condition=*",
+        ];
+        for written in texts {
+            for field in 0..6 {
+                let mut atom = plain.clone();
+                let slot = match field {
+                    0 => &mut atom.profile,
+                    1 => atom.subject.as_mut().unwrap(),
+                    2 => &mut atom.property,
+                    3 => &mut atom.property_tail,
+                    4 => &mut atom.value_key,
+                    _ => atom.condition.insert(String::new()),
+                };
+                *slot = written.to_owned();
+                let formula = atom.to_formula();
+                let decoded = ConstraintAtom::from_formula(&atom.label, &formula)
+                    .unwrap_or_else(|| panic!("field {field} holding {written:?}: {formula}"));
+                assert_eq!(
+                    formula_texts(&decoded),
+                    formula_texts(&atom),
+                    "field {field} holding {written:?}: {formula}"
+                );
+                assert_eq!(decoded.operator, atom.operator, "{formula}");
+                assert_eq!(decoded.priority_rank, atom.priority_rank, "{formula}");
+                assert_eq!(decoded.hard, atom.hard, "{formula}");
+            }
+        }
+    }
+
+    /// A formula with no `;` and no `\` in its fields is written as it was
+    /// before fields were escaped, and a `\` that escapes nothing is not a
+    /// formula `to_formula` writes.
+    #[test]
+    fn formula_round_trip_leaves_a_formula_without_separator_or_escape_as_it_was() {
+        let claim = identity_claim(
+            "a",
+            Some("forall b : design_ui.Button && where b.k == \"a=b\""),
+            None,
+            "b.color",
+            Op::Equals,
+            text("green"),
+        );
+        let atom = ConstraintAtom::from_claim_assertion(&claim, &claim.assertions[0]);
+        let formula = atom.to_formula();
+        assert_eq!(
+            formula,
+            format!(
+                "profile={};subject=*;property=b.color;tail=color;operator=Equals;value={};priority=1;hard=true;condition=forall b : design_ui.Button && where b.k == \"a=b\"",
+                atom.profile, atom.value_key
+            )
+        );
+        assert!(!formula.contains('\\'), "{formula}");
+        let decoded = ConstraintAtom::from_formula(&atom.label, &formula).unwrap();
+        assert_eq!(formula_texts(&decoded), formula_texts(&atom));
+        for broken in [formula.replace("green", "gr\\een"), format!("{formula}\\")] {
+            assert!(
+                ConstraintAtom::from_formula(&atom.label, &broken).is_none(),
+                "{broken}"
+            );
+        }
+    }
+
+    /// The backend trait decodes the formula of a claim whose guard value
+    /// holds `;priority=x`, and still reports a text that is no formula.
+    #[test]
+    fn formula_round_trip_through_the_backend_decodes_a_guard_value_with_the_separator() {
+        let claims = [identity_claim(
+            "a",
+            Some(GUARD_WITH_SEPARATOR),
+            None,
+            "b.color",
+            Op::Equals,
+            text("green"),
+        )];
+        let mut bundle = compile_claims(&claims, SolverRunId::new("run_formula").unwrap());
+        assert_eq!(bundle.constraints.len(), 1);
+        assert!(
+            bundle.constraints[0].formula.contains("\"a\\;priority=x\""),
+            "{}",
+            bundle.constraints[0].formula
+        );
+        let result = FiniteDomainSolver.solve(&bundle);
+        assert_eq!(result, SolverResult::sat());
+        assert!(result.diagnostics.is_empty());
+
+        bundle.push_constraint(LabeledConstraint {
+            label: "x::y".to_owned(),
+            source_claim: None,
+            source_assertion: None,
+            formula: "no fields".to_owned(),
+        });
+        let result = FiniteDomainSolver.solve(&bundle);
+        assert_eq!(result.status, SolverStatus::Unknown);
+        assert_eq!(
+            result.diagnostics,
+            vec!["could not decode formula for x::y"]
+        );
     }
 }

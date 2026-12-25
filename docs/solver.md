@@ -2,7 +2,7 @@
 id: solver
 title: "Solver Contract"
 status: stable
-updated: 2026-12-25
+updated: 2026-12-26
 tags: [concept, solver, constraints, finite-domain]
 ---
 
@@ -32,6 +32,15 @@ formula = profile=<p>;subject=<s|*>;property=<p>;tail=<t>;operator=<op>;value=<v
 The formula holds the operator as written and, for a non-`must` assertion,
 the condition text `modality=<Name>`. The modality rules below change how two
 atoms are compared, not the formula, the label or the conflict id.
+
+A field ends at the next `;`. Inside the text of a field (profile, subject,
+property, tail, value, condition) a `;` is written `\;` and a `\` is written
+`\\`; any other text is written as it is, so a formula whose fields hold no
+`;` and no `\` is not changed by this. A formula is read back to the same
+field texts it was written from, whatever characters they hold: a condition
+with the quoted guard value `"a;priority=x"` is written `"a\;priority=x"` and
+read back as `"a;priority=x"`. A `\` before any other character is not a
+formula the solver writes, and such a formula does not decode.
 
 Every generated conflict carries the same labels as its unsat core, so the UI
 can route a decision back to exact source-backed assertions.
