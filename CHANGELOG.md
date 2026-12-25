@@ -4,6 +4,17 @@ All notable changes to this project are recorded here.
 
 ## Unreleased
 
+- The docs of `raki approve` state the order of its refusals as the command
+  has it. `docs/reference/cli.md` said that `approve` compares the stored
+  claims file with the digest of the proposal record first. It does not: a
+  proposal that is not pending (`not_permitted`, or `missing_input` for an
+  unknown one) and a spec or overlay spec that changed since `propose`
+  (`hash_mismatch`) are reported before a changed claims file
+  (`malformed_input`), and the claims file is checked before `--by`,
+  `--resolve`, `--retire` and the priority cap are judged. The two `approve`
+  lines of the term example are marked as alternatives, since a proposal is
+  approved once. No message, status or exit code of `approve` or `apply`
+  changed; both commands now make the digest check with the same code.
 - `make install` builds and installs the code of the checkout it runs in.
   It was an alias of `make install-bin`, which downloads a release binary,
   so it did not install the code in front of you and failed where no

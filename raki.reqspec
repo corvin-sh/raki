@@ -7246,3 +7246,19 @@ policy make_install_builds_checkout
   must r.make_install_source_target == alias_of_install
   must_not r.make_install_step == release_download
 }
+
+source approve_fragment_digest_adr = markdown("docs/adr/0038-a-proposal-with-a-term-line-is-approved-like-any-other.md") lines 87..95 hash "09f21ff2afbacae4"
+
+policy approve_refuses_changed_fragment_file
+  owner cli_crew
+  priority P1
+  source approve_fragment_digest_adr
+{
+  forall a : raki.PendingProposalApprove
+  where a.approve_spec_version == unchanged_since_propose and a.approve_stored_claims_file == differs_from_fragment_sha256_or_cannot_be_read
+  must a.changed_fragment_approve_exit_code == 2
+  must a.changed_fragment_approve_status == malformed_input
+  must a.changed_fragment_approve_store_writes == 0
+  must a.changed_fragment_check_order == after_proposal_state_and_spec_version_before_by_is_read
+  must_not a.changed_fragment_approve_outcome == approved
+}

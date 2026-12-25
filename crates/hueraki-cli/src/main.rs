@@ -10413,6 +10413,46 @@ impl ProposalCall {
         }
         bytes
     }
+
+    /// Read the stored fragment file and require that its bytes have the
+    /// digest `fragment-sha256` of the proposal record (ADR-0036 section 6,
+    /// ADR-0038 section 3): `approve` approves and `apply` writes the bytes
+    /// that `propose` checked. A file that differs or cannot be read is
+    /// exit 2 (`malformed_input`) with nothing written. This is the one
+    /// digest check of both commands; each calls it after it has decided
+    /// the proposal state and the spec version. `unreadable` says how the
+    /// command reports a file it cannot read.
+    fn read_checked_fragment(
+        &mut self,
+        files: &ProposalFiles,
+        record: &ProposalRecord,
+        unreadable: UnreadableFragment,
+    ) -> Vec<u8> {
+        let read = read_regular_file(&files.fragment);
+        let message = match (read, unreadable) {
+            (Ok(bytes), _) if hueraki_core::code::sha256(&bytes) == record.fragment_sha256 => {
+                return bytes;
+            }
+            (Err(err), UnreadableFragment::NamesTheReadError) => {
+                format!("cannot read {}: {err}", files.fragment.display())
+            }
+            _ => format!(
+                "{} does not have the digest the proposal recorded; nothing was written",
+                files.fragment.display()
+            ),
+        };
+        self.fail(SpecStatus::MalformedInput, &[NEXT_PROPOSE], &message)
+    }
+}
+
+/// How a command reports a stored fragment file that it cannot read. Both
+/// forms are `malformed_input`, exit 2, with nothing written.
+#[derive(Clone, Copy)]
+enum UnreadableFragment {
+    /// `approve`: the message of a file that differs.
+    AsADigestThatDiffers,
+    /// `apply`: `cannot read <file>: <error>`.
+    NamesTheReadError,
 }
 
 /// The arguments of `approve` and `apply`.
@@ -11171,20 +11211,16 @@ fn approve(args: &[String]) -> ! {
     let overlay_bytes = routed.as_ref().map(|overlay| {
         call.read_unchanged_overlay(overlay, &resolve_recorded_path(&store_dir, &overlay.path))
     });
-    // ADR-0036 section 6: what is approved is the fragment file `propose`
-    // checked, so its bytes are compared with the record before anything
-    // else is decided.
-    match read_regular_file(&files.fragment) {
-        Ok(bytes) if hueraki_core::code::sha256(&bytes) == record.fragment_sha256 => {}
-        _ => call.fail(
-            SpecStatus::MalformedInput,
-            &[NEXT_PROPOSE],
-            &format!(
-                "{} does not have the digest the proposal recorded; nothing was written",
-                files.fragment.display()
-            ),
-        ),
-    }
+    // ADR-0036 section 6, ADR-0038 section 3: what is approved is the
+    // fragment file `propose` checked, so its bytes must have the digest of
+    // the record. Decided before this check, each with its own refusal: the
+    // usage errors of the flags, the store and its lock, the idempotency
+    // replay, the proposal state (unknown, approved, applied), the proposal
+    // record, and the unchanged spec and overlay spec. Decided after it: the
+    // `--by` person and its warning, `--resolve`, `--retire` and the
+    // priority cap. So a changed spec is reported and not the digest, and a
+    // changed fragment file is reported and not an open conflict.
+    call.read_checked_fragment(&files, &record, UnreadableFragment::AsADigestThatDiffers);
     // ADR-0022 sections 2 and 3: the record holds the alias of a declared
     // person; any other value is kept as given, with a warning below. A
     // proposal that declares or extends a term is approved as every other
@@ -11557,22 +11593,9 @@ fn apply(args: &[String]) -> ! {
     let malformed = |call: &mut ProposalCall, message: String| -> ! {
         call.fail(SpecStatus::MalformedInput, &[NEXT_PROPOSE], &message)
     };
-    let fragment = match read_regular_file(&files.fragment) {
-        Ok(bytes) => bytes,
-        Err(err) => malformed(
-            &mut call,
-            format!("cannot read {}: {err}", files.fragment.display()),
-        ),
-    };
-    if hueraki_core::code::sha256(&fragment) != record.fragment_sha256 {
-        malformed(
-            &mut call,
-            format!(
-                "{} does not have the digest the proposal recorded; nothing was written",
-                files.fragment.display()
-            ),
-        );
-    }
+    // The digest check that `approve` makes, after the spec version.
+    let fragment =
+        call.read_checked_fragment(&files, &record, UnreadableFragment::NamesTheReadError);
     let (Ok(spec_text), Ok(fragment_text)) =
         (String::from_utf8(spec_bytes), String::from_utf8(fragment))
     else {

@@ -2353,6 +2353,15 @@ while an introduced conflict is open, and while a claim that the proposal
 retires is not confirmed with `--retire`. It is also refused when the stored
 candidate does not have the digest of the proposal record.
 
+When a call has more than one reason to be refused, `approve` reports the
+one it decides first. The order is: a usage error of the flags; the store
+and its lock; the proposal state (`missing_input` for an unknown proposal,
+`not_permitted` for an approved or applied one); the spec, and the overlay
+spec of a proposal routed to it, against the version recorded at `propose`
+(`hash_mismatch`); the digest of the stored claims file
+(`malformed_input`); and only then `--by`, `--resolve`, `--retire` and the
+priority cap.
+
 A proposal with a `term` line is approved like any other; see
 [Adding attributes to a term](#adding-attributes-to-a-term-propose-approve-and-apply).
 
@@ -4308,6 +4317,7 @@ file declares is not yet a person of the spec.
 
 ```sh
 raki approve --proposal prop-<id> --by rita   # declared; `sam` owns the term
+# or, in place of the line above (a proposal is approved once):
 raki approve --proposal prop-<id> --by stranger   # not declared: a warning
 ```
 
@@ -4317,10 +4327,16 @@ A `--by` that names nobody the spec declares is recorded as given, with exit
 raki has no rule for who may approve a change of a term that has an owner,
 and `--by` does not prove who runs the command.
 
-`approve` first compares the stored claims file with the digest
-`fragment-sha256` of the proposal record, for every proposal. A file that
-differs or cannot be read is exit 2 with status `malformed_input`, and
-nothing is written:
+For every proposal, `approve` compares the stored claims file with the
+digest `fragment-sha256` of the proposal record. A file that differs or
+cannot be read is exit 2 with status `malformed_input`, and nothing is
+written. Two refusals are decided before this one and are reported in its
+place: a proposal that is not pending (`not_permitted` for an approved or
+applied one, `missing_input` for an unknown one), and a spec or overlay spec
+that changed since `propose` (`hash_mismatch`). The digest is checked before
+`--by`, `--resolve`, `--retire` and the priority cap are judged, so a
+changed claims file gives this message, and no warning for an undeclared
+`--by`, whatever else the call would be refused for:
 
 ```text
 raki approve: <store>/proposals/prop-<id>.fragment does not have the digest the proposal recorded; nothing was written
