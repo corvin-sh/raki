@@ -570,7 +570,7 @@ policy spec_command_refuses_trailing_argument
   must t.trailing_exit_code == 2
   must t.trailing_text_stdout == empty
 }
-source solver_guards_reference = markdown("docs/solver.md") lines 174..183
+source solver_guards_reference = markdown("docs/solver.md") lines 183..192
 
 policy disjoint_guards_do_not_conflict
   owner cli_crew
@@ -6435,7 +6435,7 @@ policy core_contrib_force_and_objective_builders
   must o.core_objective_with_parent == sets_the_parent_last_call_wins
 }
 
-source b1_solver_l332_368 = markdown("docs/solver.md") lines 413..447 hash "2cc5160987d1ae79"
+source b1_solver_l332_368 = markdown("docs/solver.md") lines 422..456 hash "2cc5160987d1ae79"
 
 policy core_resolve_conflict_bases_and_escalation
   owner cli_crew
@@ -6712,7 +6712,7 @@ policy spec_store_lock_acquire_and_release
   must k.spec_lock_release == removes_the_file_only_when_it_holds_what_this_guard_wrote
 }
 
-source s2_solver_l369_376 = markdown("docs/solver.md") lines 448..456 hash "12ff06a1bd7c1ed7"
+source s2_solver_l369_376 = markdown("docs/solver.md") lines 457..465 hash "12ff06a1bd7c1ed7"
 
 policy solver_result_status_and_constructors
   owner cli_crew
@@ -6726,7 +6726,7 @@ policy solver_result_status_and_constructors
   must r.solver_result_unknown == unknown_with_empty_core_and_the_reason_as_only_diagnostic
 }
 
-source s2_solver_l15_32 = markdown("docs/solver.md") lines 20..37 hash "edc6060587aa4832"
+source s2_solver_l15_32 = markdown("docs/solver.md") lines 20..46 hash "448a52adf65f2f97"
 
 policy solver_bundle_and_labeled_constraints
   owner cli_crew
@@ -6737,9 +6737,10 @@ policy solver_bundle_and_labeled_constraints
   must b.solver_bundle_new == the_run_id_and_no_constraints
   must b.solver_bundle_push == appends_in_call_order_without_dedupe
   must b.solver_constraint_label == "claim_id::assertion_id"
+  must b.solver_constraint_formula_read_back == the_text_of_every_field_as_written_whatever_characters_it_holds
 }
 
-source s2_solver_l62_79 = markdown("docs/solver.md") lines 62..84 hash "33ce4aaf942b9fd1"
+source s2_solver_l62_79 = markdown("docs/solver.md") lines 71..93 hash "33ce4aaf942b9fd1"
 
 policy solver_solve_claims_and_backend
   owner cli_crew
@@ -6753,7 +6754,7 @@ policy solver_solve_claims_and_backend
   must s.solver_backend_solve == decodes_formulas_only_sat_else_unknown
 }
 
-source s2_solver_l193_219 = markdown("docs/solver.md") lines 249..329 hash "395caaf88965686c"
+source s2_solver_l193_219 = markdown("docs/solver.md") lines 258..338 hash "395caaf88965686c"
 
 policy solver_attribute_id_identity_alias_and_reach
   owner cli_crew
@@ -7038,7 +7039,7 @@ policy unterminated_guard_quote_refused
   must l.guard_line_parse_outcome == line_numbered_error
 }
 
-source parenthesised_guard_reference = markdown("docs/solver.md") lines 231..238 hash "8696c80bef0cbd32"
+source parenthesised_guard_reference = markdown("docs/solver.md") lines 240..247 hash "8696c80bef0cbd32"
 
 policy parenthesised_guard_is_the_same_guard
   owner cli_crew
@@ -7051,7 +7052,7 @@ policy parenthesised_guard_is_the_same_guard
   must_not g.guard_with_unpaired_parenthesis_called == disjoint
 }
 
-source guard_or_after_bare_joint_reference = markdown("docs/solver.md") lines 234..238 hash "300693498fa00850"
+source guard_or_after_bare_joint_reference = markdown("docs/solver.md") lines 243..247 hash "300693498fa00850"
 
 policy guard_or_after_bare_joint_is_never_disjoint
   owner cli_crew
@@ -7064,7 +7065,7 @@ policy guard_or_after_bare_joint_is_never_disjoint
   must g.quoted_or_after_bare_joint_read_as == value
 }
 
-source guard_variables_reference = markdown("docs/solver.md") lines 192..206 hash "e763586481d04c3e"
+source guard_variables_reference = markdown("docs/solver.md") lines 201..215 hash "e763586481d04c3e"
 
 policy guard_tests_of_different_variables_are_not_disjoint
   owner cli_crew
@@ -7078,7 +7079,7 @@ policy guard_tests_of_different_variables_are_not_disjoint
   must g.guard_test_is_a_test_of == forall_variable_its_path_starts_with
 }
 
-source quote_in_guard_path_or_operator_reference = markdown("docs/solver.md") lines 223..229 hash "9329d7631007a7d2"
+source quote_in_guard_path_or_operator_reference = markdown("docs/solver.md") lines 232..238 hash "9329d7631007a7d2"
 
 policy quote_in_guard_path_or_operator_adds_no_test
   owner cli_crew

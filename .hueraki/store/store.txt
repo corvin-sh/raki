@@ -28354,6 +28354,32 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-408
 file: crates/hueraki-solver/src/lib.rs
+line-start: 403
+line-end: 416
+symbol: ConstraintAtom::to_formula
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: bc4ed780439224e0
+claim: claim_must_assertion_conflict_ids_do_not_move
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-408
+file: crates/hueraki-solver/src/lib.rs
+line-start: 492
+line-end: 504
+symbol: escape_formula_field
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: ec86276ab1270bc8
+claim: claim_must_assertion_conflict_ids_do_not_move
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-408
+file: crates/hueraki-solver/src/lib.rs
 line-start: 1012
 line-end: 1047
 symbol: conflict_from_atoms
@@ -28400,6 +28426,19 @@ anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-14
 evidence-digest: 30174791d546c13c
+claim: claim_must_assertion_conflict_ids_do_not_move
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-408
+file: crates/hueraki-solver/src/lib.rs
+line-start: 5229
+line-end: 5256
+symbol: formula_round_trip_leaves_a_formula_without_separator_or_escape_as_it_was
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 2a26d8e82c13c1e4
 claim: claim_must_assertion_conflict_ids_do_not_move
 span-kind: test
 
@@ -40779,6 +40818,58 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-574
 file: crates/hueraki-solver/src/lib.rs
+line-start: 403
+line-end: 416
+symbol: ConstraintAtom::to_formula
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: bc4ed780439224e0
+claim: claim_solver_bundle_and_labeled_constraints
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-574
+file: crates/hueraki-solver/src/lib.rs
+line-start: 420
+line-end: 465
+symbol: ConstraintAtom::from_formula
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 5ba76ac88239bc90
+claim: claim_solver_bundle_and_labeled_constraints
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-574
+file: crates/hueraki-solver/src/lib.rs
+line-start: 492
+line-end: 504
+symbol: escape_formula_field
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: ec86276ab1270bc8
+claim: claim_solver_bundle_and_labeled_constraints
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-574
+file: crates/hueraki-solver/src/lib.rs
+line-start: 511
+line-end: 534
+symbol: formula_fields
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 347efd64ce840bf0
+claim: claim_solver_bundle_and_labeled_constraints
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-574
+file: crates/hueraki-solver/src/lib.rs
 line-start: 3169
 line-end: 3205
 symbol: solver_bundle_new_and_push_constraint_current_behaviour
@@ -40787,6 +40878,71 @@ evidence: test of current behaviour
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-14
 evidence-digest: ea3f2cb4464df739
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-574
+file: crates/hueraki-solver/src/lib.rs
+line-start: 5098
+line-end: 5127
+symbol: formula_round_trip_keeps_a_quoted_guard_value_that_holds_the_separator
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: c0e425f52c1947de
+claim: claim_solver_bundle_and_labeled_constraints
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-574
+file: crates/hueraki-solver/src/lib.rs
+line-start: 5145
+line-end: 5174
+symbol: formula_round_trip_keeps_a_field_marker_inside_a_condition_and_a_value
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 969deef0cf9991c1
+claim: claim_solver_bundle_and_labeled_constraints
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-574
+file: crates/hueraki-solver/src/lib.rs
+line-start: 5180
+line-end: 5223
+symbol: formula_round_trip_keeps_any_text_in_every_free_text_field
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: c74b5c518f785183
+claim: claim_solver_bundle_and_labeled_constraints
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-574
+file: crates/hueraki-solver/src/lib.rs
+line-start: 5229
+line-end: 5256
+symbol: formula_round_trip_leaves_a_formula_without_separator_or_escape_as_it_was
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: 2a26d8e82c13c1e4
+claim: claim_solver_bundle_and_labeled_constraints
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-574
+file: crates/hueraki-solver/src/lib.rs
+line-start: 5261
+line-end: 5293
+symbol: formula_round_trip_through_the_backend_decodes_a_guard_value_with_the_separator
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-25
+evidence-digest: c5c3efb7fb261ed0
+claim: claim_solver_bundle_and_labeled_constraints
 span-kind: test
 
 type: lineage
