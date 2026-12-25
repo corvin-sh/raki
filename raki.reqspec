@@ -981,7 +981,7 @@ policy different_attributes_do_not_conflict
   must_not p.pair_solver_outcome == conflict
 }
 
-source propose_name_warning_adr = markdown("docs/adr/0027-fragment-name-check-and-vocabulary.md") lines 133..135
+source propose_name_warning_adr = markdown("docs/adr/0027-fragment-name-check-and-vocabulary.md") lines 165..167
 
 policy propose_warns_on_unreachable_fragment_name
   owner cli_crew
@@ -1010,7 +1010,7 @@ policy propose_name_check_reads_declarations
   must d.undeclared_attribute_under_declared_term_report == term_and_its_declared_attributes
 }
 
-source strict_names_adr = markdown("docs/adr/0027-fragment-name-check-and-vocabulary.md") lines 152..155
+source strict_names_adr = markdown("docs/adr/0027-fragment-name-check-and-vocabulary.md") lines 184..187
 
 policy strict_names_fails_on_name_warning
   owner cli_crew
@@ -1021,6 +1021,20 @@ policy strict_names_fails_on_name_warning
   where p.strict_names_warning_count != zero
   must_not p.strict_names_status == ok
   must p.strict_names_clean_fragment_exit_code == 1
+}
+
+source propose_term_full_type_adr = markdown("docs/adr/0027-fragment-name-check-and-vocabulary.md") lines 60..69 hash "389355fe469f8b3f"
+
+policy propose_warns_on_term_under_new_full_type
+  owner cli_crew
+  priority P1
+  source propose_term_full_type_adr
+{
+  forall t : raki.ProposeTermFullTypeRun
+  where t.claims_in_force_use_the_term == only_under_other_full_types
+  must t.new_full_type_name_warning_report == printed_with_the_full_types_in_use
+  must t.new_full_type_default_propose_status == unchanged
+  must t.new_full_type_default_propose_exit_code == unchanged
 }
 
 source may_modality_adr = markdown("docs/adr/0028-may-is-compared-against-must-and-must-not.md") lines 43..50
@@ -6877,7 +6891,7 @@ policy show_unknown_claim_is_missing_input
 
 source mcp_show_bound_adr = markdown("docs/adr/0033-mcp-show-tool-and-strict-names.md") lines 53..71 hash "50b552055bd9746f"
 source show_names_adr = markdown("docs/adr/0033-mcp-show-tool-and-strict-names.md") lines 89..93 hash "5c40e3747c049c85"
-source mcp_strict_names_adr = markdown("docs/adr/0033-mcp-show-tool-and-strict-names.md") lines 113..125 hash "0c502100fb43ffc9"
+source mcp_strict_names_adr = markdown("docs/adr/0033-mcp-show-tool-and-strict-names.md") lines 115..127 hash "0c502100fb43ffc9"
 
 policy mcp_show_result_is_bounded
   owner cli_crew

@@ -4,6 +4,23 @@ All notable changes to this project are recorded here.
 
 ## Unreleased
 
+- `raki propose` warns when a rule uses a declared term under a new module
+  prefix. A `forall` type names a term by its last segment, so
+  `forall o : billing.Order` next to rules under `shop.Order` was a known
+  name: it passed `--strict-names`, was compared with none of those rules and
+  got `ok`, also when it contradicted them. When claims in force (status not
+  `rejected`, `superseded` or `waived`) use the term only under other full
+  types, a new full type now gives an `unknown_entity` name warning that
+  names the types in use: ``the spec uses term `Order` as `shop.Order` ``. The
+  type of a bound subject is read the same way. A claim that the same
+  proposal retires with `--supersede` still counts as in use. A term that no
+  claim in force uses gives no warning under any type. As with every name
+  warning, the status and the exit code change only with `--strict-names`
+  (`name_warnings`, exit 1), so two modules that each have their own `Order`
+  stay possible. No warning kind and no status is new. `raki show --names`
+  leaves such a term out as the `forall` type `<module>.<Term>`, so the list
+  stays the names that check knows. See "Name check of `propose`" in
+  `docs/reference/cli.md` and ADR-0027.
 - A `where` guard in a block with several `forall` lines no longer hides a
   conflict. The guard reader dropped the variable of each test, so
   `where p.color == red and b.color == green` was read as two tests of one

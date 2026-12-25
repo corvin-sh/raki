@@ -449,13 +449,14 @@ fn an_undeclared_attribute_under_a_bound_subject_names_the_term() {
 
 /// A declared attribute under a bound subject is a known name, also under a
 /// subject name that no claim of the spec has and for an attribute that no
-/// claim uses yet. A value outside the enum is the parse error of `check`.
+/// claim uses yet. A type that names the term under another full type than
+/// the claims in force use is reported. A value outside the enum is the parse
+/// error of `check`.
 #[test]
 fn a_declared_attribute_under_a_bound_subject_gives_no_warning() {
     for body in [
         &["subject ui.footer : Button", "must color == red"][..],
         &["subject ui.footer : Button", "must r <= 200"][..],
-        &["subject ui.footer : m.Button", "must r <= 200"][..],
         &["subject ui.more : Link", "must color == blue"][..],
     ] {
         let dir = propose_dir(&claim_b(body));
@@ -471,6 +472,21 @@ fn a_declared_attribute_under_a_bound_subject_gives_no_warning() {
         let json = propose(&dir, &["--format", "json"]);
         assert!(!json.stdout.contains("name_warnings"), "{}", json.stdout);
     }
+
+    // The spec uses the term as `Button`. Under another full type the
+    // attribute is still a declared name, and the type is reported with the
+    // type in use: the block is compared with no claim under `Button`
+    // (`claim_propose_warns_on_term_under_new_full_type`).
+    let dir = propose_dir(&claim_b(&["subject ui.footer : m.Button", "must r <= 200"]));
+    let run = propose(&dir, &[]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(
+        run.stderr,
+        "raki propose: name warning: claim=claim_claim_b kind=unknown_entity name=m.Button: \
+         type `m.Button` of subject `ui.footer` is the type of no claim in force of the spec; \
+         the spec uses term `Button` as `Button`\n"
+    );
+    assert_eq!(propose(&dir, &["--strict-names"]).code, 1);
 
     let dir = propose_dir(&claim_b(&[
         "subject ui.footer : Button",

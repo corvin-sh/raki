@@ -96,6 +96,8 @@ The declared terms are on the list also when no claim uses them: a term is
 the `forall` type `<module>.<Term>`, and each of its `attr` lines is the
 attribute `<module>.<Term>.<attr>` with no subject. So is an attribute only
 a `where` guard under a declared term reads. Each name is listed once.
+The type `<module>.<Term>` is left out while claims in force use the term
+only under other full types (ADR-0027 section 1).
 
 An item has `kind` (`subject`, `forall` or `attribute`) and `name`. An
 attribute also has `subjects`, the subjects it is used under (empty when it
