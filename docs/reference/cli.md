@@ -3934,7 +3934,7 @@ a base too.
 | Kind | When | `name` |
 |---|---|---|
 | `unknown_entity` | The `subject` of the candidate claim is the subject of no base claim, or its `forall` type is the `forall` type of no base claim and names no declared term or enum, or the type of its block names a declared term that claims in force use only under other full types. | The subject or the type. |
-| `unknown_attribute` | The full attribute id of a candidate assertion is the same attribute as no base assertion, and the declared term of its `forall` type, if there is one, does not declare it. | The full attribute id. |
+| `unknown_attribute` | The full attribute id of a candidate assertion is the same attribute as no base assertion, the declared term of its `forall` type, if there is one, does not declare it, and, in a block with no `forall` line and no bound subject, it is the same attribute as no declared or guard attribute on the list of [`raki show --names`](#the-names-of-a-spec---names). | The full attribute id. |
 | `not_under_subject` | The attribute is the same attribute as base assertions, and none of them has a subject that overlaps the subject of the candidate assertion. The warning names the candidate subject and the subjects the spec uses the attribute under. | The full attribute id. |
 | `no_subject` | The candidate assertion has neither a subject nor a `forall`, and every base assertion of the same attribute has a subject. The claim is then compared with claims under every subject, and the warning says so and names those subjects. | The full attribute id. |
 
@@ -3968,6 +3968,17 @@ reads through the `forall` variable (`where l.knd == reset` under
 no declared term is not checked. A `subject` line without a type is not
 bound to a term: the name after `subject` is checked against the subjects of
 the base claims only.
+
+**Without a `forall`.** A block with no `forall` line and no bound subject
+can name an attribute of a declared term by its full id or by its alias
+(`must accounts.ResetLink.valid_minutes <= 30` or
+`must accounts.valid_minutes <= 30`). Every attribute that
+[`raki show --names`](#the-names-of-a-spec---names) lists is known to the
+name check there by its `name` and by its `alias`, also when no claim
+asserts it: an `attr` line of a declared term as `<module>.<Term>.<attr>`
+and `<module>.<attr>`, and an attribute that only a `where` guard under a
+declared term reads. An attribute that is not on the list still gives
+`unknown_attribute` with the text `is used by no claim of the spec`.
 
 **Under a bound subject.** A block with `subject <name> : <Type>`
 ([ReqSpec: A subject bound to a term](../reqspec.md#a-subject-bound-to-a-term-subject-name--term),
@@ -4563,6 +4574,16 @@ is listed once. A spec without declarations prints what it printed before.
 While claims in force use a term only under other full types, for example
 `billing.Order` in a spec with `module shop`, the type `<module>.<Term>` is
 not on the list: the name check of `propose` warns about it.
+
+An attribute on the list is known to the name check of `propose` by its
+`name` and by its `alias`, also in a claim without `forall`: the list and
+the check are built by the same code.
+
+A declared `enum` and its values are not on the list: no line is printed
+for them and the kinds stay `subject`, `forall` and `attribute`. The name
+check of `propose` still takes a `forall` type whose last segment is a
+declared enum name as known. It also takes a declared term that no claim in
+force uses under any module prefix; the list has it as `<module>.<Term>` only.
 
 | Field | Type | Meaning |
 |---|---|---|

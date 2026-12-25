@@ -1134,6 +1134,100 @@ fn guard_attribute_of_a_declared_term_is_checked_against_the_declared_attributes
     assert!(run.stderr.is_empty(), "stderr: {}", run.stderr);
 }
 
+/// `claim_show_names_lists_spec_vocabulary` and
+/// `claim_propose_name_check_reads_declarations`: every attribute that
+/// `raki show --names` lists is a known name of the name check by its full
+/// id and by its alias, also in a claim without `forall`. The spec has an
+/// `attr` no claim uses, an attribute a claim asserts under the term and one
+/// that only a `where` guard reads. An id that is not on the list warns.
+#[test]
+fn listed_names_written_without_a_forall_give_no_warning() {
+    let head = "module m\nperson al {\n  email = \"al@example.com\"\n}\npriority P1 = 1\n\
+                source pol = markdown(\"docs/policy.md\") lines 2..3\n\
+                term T owner al \"A thing.\"\n  attr k : Integer\n";
+    let rule = |name: &str, body: &str| {
+        format!("policy {name}\n  owner al\n  priority P1\n  source pol\n{{\n{body}}}\n")
+    };
+    let spec = format!(
+        "{head}{}{}",
+        rule("plain", "  subject m.q\n  must m.v == 1\n"),
+        rule(
+            "guarded",
+            "  forall t : m.T\n  where t.w == 1\n  must t.size == 1\n"
+        ),
+    );
+    let dir = TempDir::new();
+    let spec_path = dir.write("spec.reqspec", &spec);
+    let names = raki(&["show", &spec_path, "--names"]);
+    assert_eq!(names.code, Some(0), "stderr: {}", names.stderr);
+    // Each attribute line: `attribute <id> [alias=<alias>] [subjects=...]`.
+    let mut listed: Vec<String> = Vec::new();
+    for line in names.stdout.lines() {
+        let Some(rest) = line.strip_prefix("attribute ") else {
+            continue;
+        };
+        for (index, word) in rest.split(' ').enumerate() {
+            match (index, word.strip_prefix("alias=")) {
+                (0, _) => listed.push(word.to_owned()),
+                (_, Some(alias)) => listed.push(alias.to_owned()),
+                _ => {}
+            }
+        }
+    }
+    // The unused `attr`, the asserted attribute and the guard-only one, each
+    // by id and by alias, and the attribute of the plain claim.
+    for expected in ["m.T.k", "m.k", "m.T.size", "m.size", "m.T.w", "m.w", "m.v"] {
+        assert!(
+            listed.iter().any(|name| name == expected),
+            "{expected} is not listed: {}",
+            names.stdout
+        );
+    }
+    assert_eq!(listed.len(), 7, "{}", names.stdout);
+
+    let candidate = |name: &str| rule("new", &format!("  subject m.q\n  must {name} == 1\n"));
+    for name in &listed {
+        let fx = fixture(&spec, &candidate(name));
+        for extra in [&[][..], &["--strict-names"][..]] {
+            let run = fx.propose(extra);
+            assert_eq!(run.code, Some(0), "{name} {extra:?}: {}", run.stderr);
+            assert!(
+                !run.stderr.contains("unknown_attribute"),
+                "{name} {extra:?}: {}",
+                run.stderr
+            );
+            assert!(
+                !run.stdout.contains("unknown_attribute"),
+                "{name} {extra:?}: {}",
+                run.stdout
+            );
+        }
+        let json = fx.propose(&["--format", "json"]);
+        assert_eq!(json.code, Some(0), "{name}: {}", json.stderr);
+        assert!(
+            !json.stdout.contains("unknown_attribute"),
+            "{name}: {}",
+            json.stdout
+        );
+    }
+
+    // Not on the list: the warning stays, by full id and by alias.
+    for name in ["m.T.zz", "m.zz"] {
+        assert!(!listed.iter().any(|known| known == name));
+        let fx = fixture(&spec, &candidate(name));
+        let run = fx.propose(&[]);
+        assert_eq!(run.code, Some(0), "stderr: {}", run.stderr);
+        assert_eq!(
+            warning_lines(&run.stderr),
+            [format!(
+                "raki propose: name warning: claim=claim_new kind=unknown_attribute \
+                 name={name}: attribute `{name}` is used by no claim of the spec"
+            )]
+        );
+        assert_eq!(fx.propose(&["--strict-names"]).code, Some(1));
+    }
+}
+
 /// A value outside the enum of an enum-typed declared attribute stays the
 /// parse error it was, with its did-you-mean, for an enum the spec
 /// declares and for one the fragment declares. The value of a `where`
