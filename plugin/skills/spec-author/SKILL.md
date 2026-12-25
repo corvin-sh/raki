@@ -36,6 +36,43 @@ or fragment when a header has a second one. When a claim rests on two sources,
 name the one that is the authority for it; if the conversation does not settle
 which, ask the person.
 
+## Writing rules
+
+Put the unit in the attribute name: `minimum_notice_minutes`, not
+`minimum_notice`.
+
+A fixed set of value words is an `enum`: declare it, and give the attribute
+that enum as its type. raki checks the words only in a `forall` block or
+under a subject bound to a term.
+
+```reqspec
+module booking
+
+person dana {
+  email = "dana@example.com"
+}
+
+priority P1 = 1
+
+source policy = markdown("docs/booking.md") lines 1..3
+
+enum CancellationPolicy = flexible, moderate, strict
+
+term Booking owner dana "A reserved appointment slot."
+  attr cancellation : CancellationPolicy
+  attr minimum_notice_minutes : Integer
+
+requirement booking_notice
+  owner dana
+  priority P1
+  source policy
+{
+  forall b : booking.Booking
+  must b.cancellation == flexible
+  must b.minimum_notice_minutes >= 120
+}
+```
+
 ## Tone
 
 Talk about the feature, not the syntax. Ask one plain question per thing

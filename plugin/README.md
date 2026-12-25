@@ -145,7 +145,11 @@ that `approve` is refused until both are named with `--retire`, runs `apply`,
 and checks that only two `status superseded` lines and the new claim were
 written. It also proposes and appends a fragment that holds a line `EOF`
 followed by a shell command, and checks that the line arrives unchanged and
-the command never runs. `spec-plan.sh` reads the example in
+the command never runs. It also checks the two writing rules of the skill
+(the unit in the attribute name, a fixed set of value words as an `enum`):
+each rule is in the skill text, and the example of the skill file passes
+`raki check` and is refused with a word outside the enum; `SKILL` names
+another skill file to check. `spec-plan.sh` reads the example in
 place: it runs `check`, `conflicts` and `rank`, derives the plan from
 the JSON as the skill describes (the `rank` items minus the claims named by
 `conflicts`, in `rank` order) and fails unless the planned and the excluded

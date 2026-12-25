@@ -10,9 +10,16 @@
 # `EOF`. The copies live in a temporary directory outside the repository that
 # is removed on exit. Writes nothing into the repository.
 #
+# Also checks the two writing rules of the skill file (the unit in the
+# attribute name, a fixed set of value words as an `enum`): each rule is in
+# the text, and the example of the skill file, taken from that file, passes
+# `raki check` and is refused once its enum value is a word outside the enum.
+#
 # Overridable via environment:
 #   RAKI   path to the raki binary (default <repo>/target/release/raki, where
 #          <repo> is found from the location of this script, not from the cwd)
+#   SKILL  path to the skill file whose writing rules and example are checked
+#          (default <repo>/plugin/skills/spec-author/SKILL.md)
 set -u
 
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || {
@@ -25,6 +32,7 @@ repo_root=$(CDPATH= cd -- "$script_dir/../.." && pwd) || {
 }
 
 RAKI="${RAKI:-$repo_root/target/release/raki}"
+SKILL="${SKILL:-$repo_root/plugin/skills/spec-author/SKILL.md}"
 EXAMPLE="$repo_root/docs/examples/checkout.reqspec"
 CLEAN_CLAIM="claim_checkout_cta_label"
 BAD_CLAIM="claim_checkout_blue_cta"
@@ -35,6 +43,35 @@ fail() {
 }
 
 command -v python3 >/dev/null 2>&1 || fail "python3 is needed to check the JSON"
+
+# The two writing rules of the skill, each checked on its own, in the text
+# outside the fenced blocks (so the example alone does not count as the rule)
+# and with line breaks read as spaces. Needs no raki binary.
+[ -r "$SKILL" ] || fail "skill text: skill file not readable: $SKILL"
+skill_rule() {
+  rule="$1"
+  shift
+  missing=$(python3 -c '
+import sys
+
+text = open(sys.argv[1], encoding="utf-8").read()
+prose, fenced = [], False
+for line in text.split("\n"):
+    if line.lstrip().startswith("```"):
+        fenced = not fenced
+    elif not fenced:
+        prose.append(line)
+prose = " ".join(" ".join(prose).split())
+print(", ".join(repr(w) for w in sys.argv[2:] if w not in prose))
+' "$SKILL" "$@") || fail "skill text: cannot read $SKILL"
+  [ -z "$missing" ] || fail "skill text: the rule \"$rule\" is missing from $SKILL (not found: $missing)"
+  echo "ok   skill text: $rule"
+}
+skill_rule "the unit goes into the attribute name" \
+  'unit' 'attribute name' '`minimum_notice_minutes`, not `minimum_notice`'
+skill_rule "a fixed set of value words is an enum, checked in a forall block or under a bound subject" \
+  'fixed set of value words' '`enum`' 'type' '`forall`' 'subject bound to a term'
+
 [ -x "$RAKI" ] || fail "raki binary not found or not executable: $RAKI (run 'make build' or set RAKI)"
 [ -r "$EXAMPLE" ] || fail "example spec not readable: $EXAMPLE"
 
@@ -327,7 +364,86 @@ own_line "the EOF fragment starts on its own line" "$SPEC_EOF" "requirement chec
 [ ! -e "$CANARY" ] || fail "write step with the EOF fragment: text after the EOF line was run as a shell command"
 echo "ok   write: nothing after the EOF line was run"
 
-# 8. The example in the repository was never touched.
+# 8. The example of the two writing rules, taken from the skill file itself:
+#    the one fenced block that names `minimum_notice_minutes`.
+SKILL_SPEC="$tmp_dir/skill-example.reqspec"
+SKILL_BAD="$tmp_dir/skill-example-outside.reqspec"
+OUTSIDE_WORD="not_a_declared_word"
+python3 -c '
+import re, sys
+
+skill, good, bad, outside = sys.argv[1:5]
+blocks, cur = [], None
+for line in open(skill, encoding="utf-8").read().split("\n"):
+    if line.lstrip().startswith("```"):
+        if cur is None:
+            cur = []
+        else:
+            blocks.append(cur)
+            cur = None
+    elif cur is not None:
+        cur.append(line)
+if cur is not None:
+    sys.exit("a fenced block is not closed")
+found = [b for b in blocks if any("minimum_notice_minutes" in l for l in b)]
+if len(found) != 1:
+    sys.exit("%d fenced blocks name minimum_notice_minutes, expected one" % len(found))
+lines = found[0]
+
+def need(pattern, what):
+    hit = [m for m in (re.match(pattern, l) for l in lines) if m]
+    if not hit:
+        sys.exit("the example has no %s" % what)
+    return hit
+
+enums = {m.group(1): [v.strip() for v in m.group(2).split(",")]
+         for m in need(r"enum\s+(\w+)\s*=\s*(.+)$", "`enum <Name> = ...` line")}
+need(r"term\s+\w+\s+owner\s+\w+\s+\"", "`term` line")
+attrs = {m.group(1): m.group(2) for m in need(r"\s+attr\s+([\w.]+)\s*:\s*(\w+)", "`attr <name> : <type>` line")}
+if "minimum_notice_minutes" not in attrs:
+    sys.exit("the example has no attr minimum_notice_minutes")
+typed = {a: enums[t] for a, t in attrs.items() if t in enums}
+if not typed:
+    sys.exit("no attr of the example has an enum as its type")
+
+# The assertion to change: after a `forall` line or a bound `subject` line,
+# `<var>.<attr> == <value>` on an attribute of an enum type.
+bound, at = None, None
+for n, l in enumerate(lines):
+    m = re.match(r"\s*(?:forall|subject)\s+(\w+)\s*:\s*[\w.]+", l)
+    if m:
+        bound = m.group(1)
+    elif l.strip() == "}":
+        bound = None
+    elif bound:
+        m = re.match(r"(\s*\w+\s+%s\.([\w.]+)\s*==\s*)\"?([\w.-]+)\"?\s*$" % re.escape(bound), l)
+        if m and m.group(2) in typed and m.group(3) in typed[m.group(2)]:
+            at = (n, m.group(1))
+            break
+if at is None:
+    sys.exit("no claim of the example uses an enum value in a forall block or under a bound subject")
+if any(outside in v for v in enums.values()):
+    sys.exit("%r is a value of an enum of the example" % outside)
+
+open(good, "w", encoding="utf-8").write("\n".join(lines) + "\n")
+changed = list(lines)
+changed[at[0]] = at[1] + outside
+open(bad, "w", encoding="utf-8").write("\n".join(changed) + "\n")
+' "$SKILL" "$SKILL_SPEC" "$SKILL_BAD" "$OUTSIDE_WORD" 2>"$err_file" \
+  || fail "skill example: $(cat "$err_file")"
+echo "ok   skill example taken from the skill file"
+
+expect "skill example passes check" /dev/null 0 check ok \
+  's["claims"] >= 1 and s["enums"] >= 1 and s["terms"] >= 1 and any(a["name"] == "minimum_notice_minutes" for t in s["term_declarations"] for a in t["attributes"])' \
+  check "$SKILL_SPEC"
+
+# The same example with a word outside the enum: raki refuses it, so the
+# value of the example is a checked word and not an unbound one.
+expect "skill example with a word outside the enum is refused" /dev/null 1 check parse_error \
+  'any(m["kind"] == "parse" and "'"$OUTSIDE_WORD"'" in m["message"] and "is not in enum" in m["message"] for m in d["diagnostics"])' \
+  check "$SKILL_BAD"
+
+# 9. The example in the repository was never touched.
 same "docs/examples/checkout.reqspec unchanged" "$EXAMPLE" "$SNAPSHOT"
 
 echo "spec-author.sh: all checks passed ($RAKI)"
