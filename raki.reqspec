@@ -6333,7 +6333,7 @@ policy ingest_owner_directory_and_priority_rows
 # states only what the code does today (built code is the source of truth).
 # ----
 
-source b1_reqspec_l625_632 = markdown("docs/reqspec.md") lines 964..971 hash "95b848e4701ab987"
+source b1_reqspec_l625_632 = markdown("docs/reqspec.md") lines 982..989 hash "95b848e4701ab987"
 
 policy core_id_types_reject_invalid_identifiers
   owner cli_crew
@@ -6524,7 +6524,7 @@ policy core_contrib_force_and_objective_builders
   must o.core_objective_with_parent == sets_the_parent_last_call_wins
 }
 
-source b1_solver_l332_368 = markdown("docs/solver.md") lines 532..566 hash "2cc5160987d1ae79"
+source b1_solver_l332_368 = markdown("docs/solver.md") lines 553..587 hash "2cc5160987d1ae79"
 
 policy core_resolve_conflict_bases_and_escalation
   owner cli_crew
@@ -6801,7 +6801,7 @@ policy spec_store_lock_acquire_and_release
   must k.spec_lock_release == removes_the_file_only_when_it_holds_what_this_guard_wrote
 }
 
-source s2_solver_l369_376 = markdown("docs/solver.md") lines 567..575 hash "12ff06a1bd7c1ed7"
+source s2_solver_l369_376 = markdown("docs/solver.md") lines 588..596 hash "12ff06a1bd7c1ed7"
 
 policy solver_result_status_and_constructors
   owner cli_crew
@@ -6843,7 +6843,7 @@ policy solver_solve_claims_and_backend
   must s.solver_backend_solve == decodes_formulas_only_sat_else_unknown
 }
 
-source s2_solver_l193_219 = markdown("docs/solver.md") lines 280..360 hash "395caaf88965686c"
+source s2_solver_l193_219 = markdown("docs/solver.md") lines 301..381 hash "395caaf88965686c"
 
 policy solver_attribute_id_identity_alias_and_reach
   owner cli_crew
@@ -7128,7 +7128,7 @@ policy unterminated_guard_quote_refused
   must l.guard_line_parse_outcome == line_numbered_error
 }
 
-source parenthesised_guard_reference = markdown("docs/solver.md") lines 245..252 hash "8696c80bef0cbd32"
+source parenthesised_guard_reference = markdown("docs/solver.md") lines 255..262 hash "8696c80bef0cbd32"
 
 policy parenthesised_guard_is_the_same_guard
   owner cli_crew
@@ -7141,7 +7141,7 @@ policy parenthesised_guard_is_the_same_guard
   must_not g.guard_with_unpaired_parenthesis_called == disjoint
 }
 
-source guard_or_after_bare_joint_reference = markdown("docs/solver.md") lines 248..252 hash "300693498fa00850"
+source guard_or_after_bare_joint_reference = markdown("docs/solver.md") lines 258..262 hash "300693498fa00850"
 
 policy guard_or_after_bare_joint_is_never_disjoint
   owner cli_crew
@@ -7154,7 +7154,7 @@ policy guard_or_after_bare_joint_is_never_disjoint
   must g.quoted_or_after_bare_joint_read_as == value
 }
 
-source guard_double_pipe_or_any_case_reference = markdown("docs/solver.md") lines 254..269 hash "2e0f5a27732e01f4"
+source guard_double_pipe_or_any_case_reference = markdown("docs/solver.md") lines 264..279 hash "2e0f5a27732e01f4"
 
 policy guard_with_double_pipe_or_any_case_or_is_never_disjoint
   owner cli_crew
@@ -7167,7 +7167,7 @@ policy guard_with_double_pipe_or_any_case_or_is_never_disjoint
   must g.quoted_double_pipe_or_quoted_or_read_as == value
 }
 
-source guard_variables_reference = markdown("docs/solver.md") lines 206..220 hash "e763586481d04c3e"
+source guard_variables_reference = markdown("docs/solver.md") lines 216..230 hash "e763586481d04c3e"
 
 policy guard_tests_of_different_variables_are_not_disjoint
   owner cli_crew
@@ -7181,7 +7181,7 @@ policy guard_tests_of_different_variables_are_not_disjoint
   must g.guard_test_is_a_test_of == forall_variable_its_path_starts_with
 }
 
-source quote_in_guard_path_or_operator_reference = markdown("docs/solver.md") lines 237..243 hash "9329d7631007a7d2"
+source quote_in_guard_path_or_operator_reference = markdown("docs/solver.md") lines 247..253 hash "9329d7631007a7d2"
 
 policy quote_in_guard_path_or_operator_adds_no_test
   owner cli_crew
@@ -7394,7 +7394,7 @@ policy approve_refuses_changed_fragment_file
   must_not a.changed_fragment_approve_outcome == approved
 }
 
-source undecided_contains_pair_reference = markdown("docs/solver.md") lines 602..636 hash "0801050f321c2695"
+source undecided_contains_pair_reference = markdown("docs/solver.md") lines 623..657 hash "0801050f321c2695"
 
 policy conflicts_text_names_undecided_contains_pair
   owner cli_crew
@@ -7462,4 +7462,23 @@ policy value_of_wrong_kind_or_outside_allowed_refused
   must v.quoted_value_kind == string
   must v.value_reading_code_path == the_one_of_the_attr_in_list
   must_not v.wrong_kind_or_not_allowed_value == accepted
+}
+
+source value_read_one_way_adr = markdown("docs/adr/0041-a-value-is-read-one-way-in-guard-in-list-and-rule.md") lines 48..140 hash "be3cc25b8506e169"
+
+policy value_is_read_one_way_in_guard_in_list_and_rule
+  owner cli_crew
+  priority P1
+  source value_read_one_way_adr
+{
+  forall v : raki.ValueReadInGuardInListAndRule
+  must v.whole_number_outside_i64_on_integer_attribute_accepted_in == in_list_rule_and_where_test
+  must v.whole_number_outside_i64_read_by == the_one_function_of_the_in_list_the_rule_and_the_where_test
+  must v.allowed_whole_number_outside_i64_shown_in_message == as_written
+  must v.two_bare_guard_numbers_of_equal_numeric_value == one_guard_value
+  must v.quoted_guard_values_compared_by == text
+  must v.double_ampersand_outside_quotes_without_spaces_on_where_line == joins_two_tests_for_parser_and_solver
+  must v.double_ampersand_inside_double_quotes == text_of_the_value
+  must_not v.guards_with_two_spellings_of_one_bare_number == disjoint
+  must_not v.integer_in_list_with_fraction_exponent_infinity_or_quoted_number == accepted
 }

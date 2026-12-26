@@ -4,6 +4,21 @@ All notable changes to this project are recorded here.
 
 ## Unreleased
 
+- A value is read one way in a `where` guard, an `in` list and a rule
+  ([ADR-0041](docs/adr/0041-a-value-is-read-one-way-in-guard-in-list-and-rule.md)).
+  **Two guards that were disjoint only because one number was written in
+  two ways (`where g.k == 1`, `where g.k == 1.0`) are now compared, so a
+  spec that had `no conflicts` can report a conflict.**
+  - A whole number outside the range of a 64-bit integer is accepted in the
+    `in` list of an `Integer` attribute, as it is in a rule and in a `where`
+    test: `attr f : Integer in 18446744073709551615` was refused. An error
+    shows such an allowed value as it was written.
+  - Two bare numbers of equal numeric value are one guard value, with and
+    without an `attr` line. Quoted values are compared by their text as
+    before.
+  - A `&&` outside double quotes on a `where` line joins two tests also
+    with no space beside it (`where g.k == 1&&g.j == 5`), for `raki check`
+    and for the solver.
 - Declared values are enforced
   ([ADR-0040](docs/adr/0040-declared-values-are-enforced.md)). **A spec with
   `term` or `enum` lines that passed `raki check` can now be refused, and one

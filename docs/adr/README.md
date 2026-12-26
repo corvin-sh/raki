@@ -5,6 +5,16 @@ Each file `NNNN-title.md` in this directory records one decision. An ADR with
 
 ## Records that replace a sentence of an earlier one
 
+- [ADR-0041](0041-a-value-is-read-one-way-in-guard-in-list-and-rule.md), a
+  value is read one way: replaces, in
+  [ADR-0040](0040-declared-values-are-enforced.md), the row `Integer` of
+  the table "The reading of a value" of its section 5 (an integer literal
+  of any size is a value of an `Integer` attribute, in an `in` list as in a
+  rule) and "Words are cut at whitespace outside double quotes" of its
+  section 4 (a `&&` outside quotes is a word wherever it stands), and adds
+  to the guard rule of
+  [ADR-0026](0026-conflict-identity-by-full-attribute-id.md) section 3 that
+  two bare numbers of equal numeric value are one guard value.
 - [ADR-0040](0040-declared-values-are-enforced.md), declared values are
   enforced: replaces the "Stored only" rule of
   [ADR-0029](0029-term-and-enum-declarations-in-reqspec.md) (in the list
