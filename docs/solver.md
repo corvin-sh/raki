@@ -593,7 +593,7 @@ A caller that lets soft conflicts pass reads `items[].kind`. `conflicts` and
 `unknown` without a conflict is `unknown` / exit 1, and `summary.solver_status`
 says so. A read-only `propose` is never `ok` on a base (the spec without the
 fragment) whose solver status is `unknown`: a fragment that shows no conflict
-and no claim above the priority cap is `unknown` / exit 3, and the report
+and no claim above the priority cap is `unknown` / exit 1, and the report
 names the base status and the solver diagnostic (`base_status`,
 `base_solver_diagnostics`; see `docs/reference/cli.md`).
 

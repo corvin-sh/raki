@@ -401,6 +401,150 @@ fn the_attribute_rule_is_the_one_of_the_solver() {
     assert!(warning_lines(&run.stderr).is_empty(), "{}", run.stderr);
 }
 
+/// `HEADER` with the term `Order`, declared with the `attr` lines given.
+fn order_term_header(attrs: &[&str]) -> String {
+    let mut text = format!("{HEADER}term Order owner al \"An order.\"\n");
+    for attr in attrs {
+        text.push_str("  attr ");
+        text.push_str(attr);
+        text.push('\n');
+    }
+    text
+}
+
+/// The `requires` exemption under a declared term: a candidate attribute
+/// whose id ends in `requires` is the attribute of every base assertion
+/// that ends in `requires`, so it is a known name under a `forall` of a
+/// term that has no `attr requires` line. Without such a base assertion the
+/// same candidate gets the warning of the term.
+#[test]
+fn requires_of_a_base_assertion_is_known_under_a_term_that_does_not_declare_it() {
+    let order_limit = claim(
+        "requirement",
+        "order_limit",
+        "P1",
+        &["forall o : shop.Order", "must o.max_items == 5"],
+    );
+    let cart_needs = claim(
+        "requirement",
+        "cart_needs",
+        "P1",
+        &["subject shop.cart", "must checkout.requires == login"],
+    );
+    let header = order_term_header(&["max_items : Integer"]);
+    let fragment = claim(
+        "requirement",
+        "order_needs",
+        "P1",
+        &["forall o : shop.Order", "must o.requires == login"],
+    );
+
+    let with_requires = format!("{header}{order_limit}{cart_needs}");
+    let fx = fixture(&with_requires, &fragment);
+    for extra in [&[][..], &["--strict-names"][..]] {
+        let run = fx.propose(extra);
+        assert_eq!(run.code, Some(0), "{extra:?}: {}", run.stderr);
+        assert!(
+            warning_lines(&run.stderr).is_empty(),
+            "{extra:?}: {}",
+            run.stderr
+        );
+    }
+    let json = fx.propose(&["--format", "json"]);
+    assert_eq!(json.code, Some(0), "stderr: {}", json.stderr);
+    assert!(!json.stdout.contains("name_warnings"), "{}", json.stdout);
+
+    // The control: the same spec without the base assertion that ends in
+    // `requires`. Only the exemption kept the candidate silent above.
+    let without_requires = format!("{header}{order_limit}");
+    let fx = fixture(&without_requires, &fragment);
+    let run = fx.propose(&[]);
+    assert_eq!(run.code, Some(0), "stderr: {}", run.stderr);
+    assert_eq!(
+        warning_lines(&run.stderr),
+        [
+            "raki propose: name warning: claim=claim_order_needs kind=unknown_attribute \
+             name=shop.Order.requires: attribute \"requires\" is not declared on term \
+             \"Order\"; declared: max_items"
+        ]
+    );
+    assert_eq!(fx.propose(&["--strict-names"]).code, Some(1));
+}
+
+/// The declared and guard attributes of the names list are matched by equal
+/// id or by alias only. An `attr requires` line, or a `where` guard that
+/// reads `requires` under the declared term, makes no other attribute that
+/// ends in `requires` a known name when no base assertion ends in
+/// `requires`; the alias of the listed attribute itself stays known.
+#[test]
+fn requires_on_the_names_list_makes_no_other_requires_attribute_known() {
+    let declared = format!(
+        "{}{}",
+        order_term_header(&["max_items : Integer", "requires : String"]),
+        claim(
+            "requirement",
+            "order_limit",
+            "P1",
+            &["forall o : shop.Order", "must o.max_items == 5"]
+        ),
+    );
+    let guarded = format!(
+        "{}{}",
+        order_term_header(&["max_items : Integer"]),
+        claim(
+            "requirement",
+            "order_limit",
+            "P1",
+            &[
+                "forall o : shop.Order",
+                "where o.requires == login",
+                "must o.max_items == 5"
+            ]
+        ),
+    );
+    // No `forall` line and no bound subject: nothing narrows the name.
+    let candidate = |name: &str| {
+        format!(
+            "requirement needs\n  owner al\n  priority P1\n  source pol\n  status proposed\n\
+             {{\n  must {name} == login\n}}\n"
+        )
+    };
+    for (case, spec) in [("attr", &declared), ("guard", &guarded)] {
+        let fx = fixture(spec, &candidate("basket.requires"));
+        let run = fx.propose(&[]);
+        assert_eq!(run.code, Some(0), "{case}: {}", run.stderr);
+        assert_eq!(
+            warning_lines(&run.stderr),
+            [
+                "raki propose: name warning: claim=claim_needs kind=unknown_attribute \
+                 name=basket.requires: attribute `basket.requires` is used by no claim of \
+                 the spec"
+            ],
+            "{case}"
+        );
+        let strict = fx.propose(&["--strict-names"]);
+        assert_eq!(strict.code, Some(1), "{case}: {}", strict.stderr);
+        assert!(
+            strict
+                .stderr
+                .contains("kind=unknown_attribute name=basket.requires: "),
+            "{case}: {}",
+            strict.stderr
+        );
+
+        // The listed attribute itself, by its alias and by its full id.
+        for name in ["shop.requires", "shop.Order.requires"] {
+            let run = fixture(spec, &candidate(name)).propose(&["--strict-names"]);
+            assert_eq!(run.code, Some(0), "{case} {name}: {}", run.stderr);
+            assert!(
+                warning_lines(&run.stderr).is_empty(),
+                "{case} {name}: {}",
+                run.stderr
+            );
+        }
+    }
+}
+
 /// Names that only another claim of the same fragment uses are not known
 /// names, and a base with no claim gives no warning at all.
 #[test]

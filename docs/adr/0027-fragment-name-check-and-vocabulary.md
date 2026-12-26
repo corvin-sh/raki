@@ -3,7 +3,7 @@ id: "0027"
 title: "Name word check: `propose` warns on a name that reaches no claim, and the names of a spec are listed"
 status: proposed
 created: 2026-12-13
-updated: 2026-12-25
+updated: 2026-12-26
 deciders: ["HueRaki core team"]
 supersedes: null
 ---
@@ -220,7 +220,7 @@ spec count as those of the spec do.
 
 A fragment name that reaches no spec claim and that no declaration has is
 reported, and the default status and exit code of `propose` do not change: a
-run without `--strict-names` has the stdout and the exit code it had before.
+run without `--strict-names` keeps its text output on stdout and its exit code.
 
 - Text: each warning is one stderr line,
   `raki propose: name warning: claim=<id> kind=<kind> name=<name>: <text>`.
