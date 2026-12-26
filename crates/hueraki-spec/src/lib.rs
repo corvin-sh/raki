@@ -173,6 +173,11 @@ pub struct TermAttribute {
     /// attribute must name one of them, and they are the closed domain of
     /// the attribute for the solver (ADR-0040).
     pub allowed: Vec<Value>,
+    /// The allowed values as the `attr` line wrote them, without the quotes
+    /// of a text: one for each value of `allowed`. A whole number outside
+    /// the `i64` range is shown from here, because its `Float` value does
+    /// not print as written (ADR-0041 section 1).
+    pub allowed_written: Vec<String>,
 }
 
 /// One `term <Name> owner <person-alias> "<definition>"` declaration with
@@ -1219,7 +1224,8 @@ impl<'a> Parser<'a> {
     /// 1. ADR-0029 section 4 and ADR-0037 section 5: with `==` / `!=` on an
     ///    enum-typed attribute the value is a value of the enum;
     /// 2. on a `Bool` or an `Integer` attribute the value is of that kind,
-    ///    as [`value_of_type`] reads it;
+    ///    as [`value_of_type`] reads it, the one reading that the `in` list
+    ///    of the `attr` line goes through too (ADR-0041 section 1);
     /// 3. with `==` / `!=` on an attribute with an `in` list the value is
     ///    one of the allowed values.
     ///
@@ -1273,25 +1279,14 @@ impl<'a> Parser<'a> {
                     continue;
                 }
             }
-            let read = value_of_type(&attr.ty, used.value.clone());
-            // A whole number too large for the `Integer` of a value is a
-            // whole number all the same: it is of the kind, and in no `in`
-            // list.
-            let large_whole = attr.ty == AttributeType::Integer
-                && matches!(used.value, Value::Float(_))
-                && written
-                    .strip_prefix(['-', '+'])
-                    .unwrap_or(&written)
-                    .bytes()
-                    .all(|digit| digit.is_ascii_digit());
-            if matches!(attr.ty, AttributeType::Bool | AttributeType::Integer)
-                && read.is_none()
-                && !large_whole
-            {
+            let read = value_of_type(&attr.ty, used.value.clone(), &written);
+            if matches!(attr.ty, AttributeType::Bool | AttributeType::Integer) && read.is_none() {
                 let hint = match &used.value {
                     // Only a quoted text gives a `String` that reads as a
                     // number or a boolean.
-                    Value::String(text) if value_of_type(&attr.ty, parse_value(text)).is_some() => {
+                    Value::String(text)
+                        if value_of_type(&attr.ty, parse_value(text), text).is_some() =>
+                    {
                         format!("a quoted value is a String; write {text}")
                     }
                     _ if attr.ty == AttributeType::Bool => "expected true or false".to_owned(),
@@ -1307,7 +1302,19 @@ impl<'a> Parser<'a> {
                 continue;
             }
             if !read.is_some_and(|value| is_allowed(&attr.allowed, &value)) {
-                let allowed: Vec<String> = attr.allowed.iter().map(shown_value).collect();
+                let allowed: Vec<String> = attr
+                    .allowed
+                    .iter()
+                    .enumerate()
+                    .map(|(index, value)| {
+                        // A whole number outside the `i64` range is a
+                        // `Float` here, which prints rounded.
+                        match (&attr.ty, value, attr.allowed_written.get(index)) {
+                            (AttributeType::Integer, Value::Float(_), Some(text)) => text.clone(),
+                            _ => shown_value(value),
+                        }
+                    })
+                    .collect();
                 self.error(
                     used.line,
                     format!(
@@ -2757,7 +2764,8 @@ fn split_allowed_values(text: &str) -> Vec<&str> {
 }
 
 /// The attribute of an `attr` line of the term `term`, with its type and
-/// its allowed values resolved against the enums of the spec; `Err` is the
+/// its allowed values resolved against the enums of the spec, and each
+/// allowed value as written, without the quotes of a text; `Err` is the
 /// message of its diagnostic.
 fn resolve_attr(
     term: &str,
@@ -2778,11 +2786,13 @@ fn resolve_attr(
         }
     };
     let mut allowed: Vec<Value> = Vec::new();
+    let mut allowed_written: Vec<String> = Vec::new();
     let Some(text) = attr.allowed.as_deref() else {
         return Ok(TermAttribute {
             name: name.to_owned(),
             ty,
             allowed,
+            allowed_written,
         });
     };
     let here = format!("attr {name:?} in term {term:?}");
@@ -2801,7 +2811,7 @@ fn resolve_attr(
             .strip_prefix('"')
             .and_then(|inner| inner.strip_suffix('"'))
             .unwrap_or(written);
-        let value = match (&ty, value_of_type(&ty, parse_value(written))) {
+        let value = match (&ty, value_of_type(&ty, parse_value(written), written)) {
             (AttributeType::Enum(enum_name), Some(Value::String(text)))
                 if declared.is_some_and(|e| !e.values.contains(&text)) =>
             {
@@ -2826,27 +2836,35 @@ fn resolve_attr(
             return Err(format!("{here}: duplicate allowed value {shown:?}"));
         }
         allowed.push(value);
+        allowed_written.push(shown.to_owned());
     }
     Ok(TermAttribute {
         name: name.to_owned(),
         ty,
         allowed,
+        allowed_written,
     })
 }
 
-/// ADR-0040 section 5: `value` read as a value of the type `ty`; `None` when
-/// it is not one. It is the one reading of a value against a declared type:
-/// the `in` list of an `attr` line, a rule and a `where` test all go through
-/// it, so they accept the same values.
+/// ADR-0040 section 5: `value`, which was written `written`, read as a value
+/// of the type `ty`; `None` when it is not one. It is the one reading of a
+/// value against a declared type: the `in` list of an `attr` line, a rule and
+/// a `where` test all go through it, so they accept the same values.
 ///
 /// A `Bool` is `true` or `false` and an `Integer` is an integer literal,
-/// both written bare. An integer literal is a `Float` value (`in 1, 2.5`).
-/// A double-quoted text is a `String` whatever it holds, so `"true"` is no
-/// `Bool` and `"3"` is no `Integer`. For an enum type every `String` is
-/// returned: the caller looks the word up in the enum. `List` and `Map`
-/// take no value.
-fn value_of_type(ty: &AttributeType, value: Value) -> Option<Value> {
+/// both written bare. An integer literal outside the `i64` range is an
+/// `Integer` too (ADR-0041 section 1): it is the `Float` that
+/// [`parse_value`] gives for it, so it is matched by its number. `1.5`,
+/// `1e30` and `inf` are `Float` values that are no integer literal. An
+/// integer literal is a `Float` value (`in 1, 2.5`). A double-quoted text is
+/// a `String` whatever it holds, so `"true"` is no `Bool` and `"3"` is no
+/// `Integer`. For an enum type every `String` is returned: the caller looks
+/// the word up in the enum. `List` and `Map` take no value.
+fn value_of_type(ty: &AttributeType, value: Value, written: &str) -> Option<Value> {
     match (ty, value) {
+        (AttributeType::Integer, value @ Value::Float(_)) if is_integer_literal(written) => {
+            Some(value)
+        }
         (AttributeType::Bool, value @ Value::Bool(_))
         | (AttributeType::Integer, value @ Value::Integer(_))
         | (AttributeType::Float, value @ Value::Float(_))
@@ -2855,6 +2873,13 @@ fn value_of_type(ty: &AttributeType, value: Value) -> Option<Value> {
         (AttributeType::Float, Value::Integer(number)) => Some(Value::Float(number as f64)),
         _ => None,
     }
+}
+
+/// Whether `written` is an integer literal: an optional sign and digits,
+/// whatever its size.
+fn is_integer_literal(written: &str) -> bool {
+    let digits = written.strip_prefix(['-', '+']).unwrap_or(written);
+    !digits.is_empty() && digits.bytes().all(|digit| digit.is_ascii_digit())
 }
 
 /// Whether `value` is one of the `allowed` values of an `in` list. `nan` is
@@ -2888,8 +2913,9 @@ fn has_bare_parenthesis(word: &str) -> bool {
 /// The `==` and `!=` tests of one `where` line, as `(path, value)` with the
 /// value as written, quotes included (ADR-0040 section 4).
 ///
-/// The line is cut into words at the whitespace and at every `||` outside
-/// double quotes, so a `||` written without spaces joins two tests. The
+/// The line is cut into words at the whitespace and at every `||` and `&&`
+/// outside double quotes, so a `||` or a `&&` written without spaces joins
+/// two tests, as the solver reads it (ADR-0041 section 3). The
 /// `(` a word starts with and the `)` it ends with are not part of it, so a
 /// test, a value or a group of tests may stand in parentheses. A test is
 /// three words in a row: a path, `==` or `!=`, a value. Whatever joins the
@@ -2902,12 +2928,18 @@ fn where_tests(line: &str) -> Vec<(&str, &str)> {
     let mut words: Vec<&str> = Vec::new();
     let (mut start, mut quoted) = (None, false);
     for (index, character) in text.char_indices() {
-        // A `|` next to another one: both characters of a `||`.
-        let pipe = character == '|'
-            && (text[index + 1..].starts_with('|') || text[..index].ends_with('|'));
-        if !quoted && (character.is_whitespace() || pipe) {
+        // A `|` next to another one: both characters of a `||`. The same
+        // for the `&` of a `&&`.
+        let joint = matches!(character, '|' | '&')
+            && (text[index + 1..].starts_with(character) || text[..index].ends_with(character));
+        if !quoted && (character.is_whitespace() || joint) {
             if let Some(from) = start.take() {
                 words.push(&text[from..index]);
+            }
+            // A `&&` stays a word, as ` && ` is one: the words on its two
+            // sides are no test (`g.k == && x`).
+            if character == '&' && text[index + 1..].starts_with('&') {
+                words.push(&text[index..index + 2]);
             }
             continue;
         }
@@ -14271,6 +14303,7 @@ term Order owner omar \"A customer's request to buy the items of one cart.\"
         let attr = |name: &str, ty: AttributeType, allowed: Vec<Value>| TermAttribute {
             name: name.to_owned(),
             ty,
+            allowed_written: allowed.iter().map(shown_value).collect(),
             allowed,
         };
         let text = |s: &str| Value::String(s.to_owned());
@@ -16161,7 +16194,7 @@ term Button owner omar \"A button of the interface.\"
     #[test]
     fn quoted_value_is_a_string_for_the_in_list_a_rule_and_a_where_test() {
         use AttributeType as T;
-        let read = |ty: &T, written: &str| value_of_type(ty, parse_value(written));
+        let read = |ty: &T, written: &str| value_of_type(ty, parse_value(written), written);
         assert_eq!(read(&T::Bool, "true"), Some(Value::Bool(true)));
         assert_eq!(read(&T::Bool, "\"true\""), None);
         assert_eq!(read(&T::Bool, "yes"), None);
@@ -16248,6 +16281,155 @@ term Button owner omar \"A button of the interface.\"
                 where_tests(unread).len(),
                 usize::from(unread.contains('"')),
                 "{unread}"
+            );
+        }
+    }
+
+    /// `claim_value_is_read_one_way_in_guard_in_list_and_rule`: a `&&`
+    /// outside double quotes cuts the words of a `where` line wherever it
+    /// stands, and inside double quotes it is text.
+    #[test]
+    fn claim_value_is_read_one_way_in_guard_in_list_and_rule_holds_for_a_glued_double_ampersand() {
+        let both = [("g.k", "1"), ("g.j", "5")];
+        for line in [
+            "where g.k == 1 && g.j == 5",
+            "where g.k == 1&&g.j == 5",
+            "where g.k == 1&& g.j == 5",
+            "where g.k == 1 &&g.j == 5",
+            "where (g.k == 1)&&(g.j == 5)",
+        ] {
+            assert_eq!(where_tests(line), both, "{line}");
+        }
+        assert_eq!(where_tests("where g.s == \"a&&b\""), [("g.s", "\"a&&b\"")]);
+        assert_eq!(
+            where_tests("where g.s == \"a&&b\"&&g.k != 1"),
+            [("g.s", "\"a&&b\""), ("g.k", "1")]
+        );
+        // A `&&` is a word, so the words on its two sides are no test.
+        for line in ["where g.k == && x", "where g.k ==&&x", "where g.k &&== x"] {
+            assert!(where_tests(line).is_empty(), "{line}");
+        }
+        // One `&` is no joint.
+        assert_eq!(where_tests("where g.k == 1&g.j"), [("g.k", "1&g.j")]);
+
+        // Each test of the glued line is checked on its declared attribute.
+        let term = "term G owner omar \"g\"\n  attr k : Integer in 1, 2\n  attr j : Integer\n";
+        let spec = |guard: &str| {
+            let body = format!("  forall g : shop.G\n  where {guard}\n  must g.c == red\n");
+            format!("{GLOSSARY_HEAD}{}{term}", subject_claim("g_rule", &body))
+        };
+        assert!(parse_reqspec(&spec("g.k == 1&&g.j == 5")).is_ok());
+        assert!(parse_reqspec(&spec("g.k == && x")).is_ok());
+        assert_eq!(
+            glossary_errors(&spec("g.k == 3&&g.j == 5")),
+            one_error(
+                13,
+                "value \"3\" of attribute \"G.k\" is not an allowed value (allowed: 1, 2)"
+            )
+        );
+        assert_eq!(
+            glossary_errors(&spec("g.k == 1&&g.j == x")),
+            one_error(
+                13,
+                "value \"x\" of attribute \"G.j\" is not of type Integer (expected a whole number)"
+            )
+        );
+    }
+
+    /// `claim_value_is_read_one_way_in_guard_in_list_and_rule` and
+    /// `claim_value_of_wrong_kind_or_outside_allowed_refused`: a whole number
+    /// outside the `i64` range is an `Integer` for the one reading of a
+    /// value, so the `in` list, a rule and a `where` test agree on it.
+    #[test]
+    fn claim_value_is_read_one_way_in_guard_in_list_and_rule_holds_for_a_large_whole_number() {
+        use AttributeType as T;
+        const LARGE: &str = "18446744073709551615";
+        let read = |ty: &T, written: &str| value_of_type(ty, parse_value(written), written);
+        for written in [LARGE, "-18446744073709551615", "+18446744073709551615"] {
+            assert!(
+                matches!(read(&T::Integer, written), Some(Value::Float(_))),
+                "{written}"
+            );
+        }
+        assert_eq!(read(&T::Integer, "+3"), Some(Value::Integer(3)));
+        for written in [
+            "1.5", "1e30", "inf", "-inf", "nan", "\"3\"", "+", "-", "1_000",
+        ] {
+            assert_eq!(read(&T::Integer, written), None, "{written}");
+        }
+        assert_eq!(read(&T::Bool, LARGE), None);
+        assert!(is_integer_literal("007"));
+        assert!(!is_integer_literal(""));
+        assert!(!is_integer_literal("1.0"));
+
+        let term =
+            |allowed: &str| format!("term G owner omar \"g\"\n  attr f : Integer in {allowed}\n");
+        let spec = |body: &str| {
+            format!(
+                "{GLOSSARY_HEAD}{}{}",
+                subject_claim("g_rule", body),
+                term(LARGE)
+            )
+        };
+        let rule = |value: &str| format!("  forall g : shop.G\n  must g.f == {value}\n");
+        let guard =
+            |value: &str| format!("  forall g : shop.G\n  where g.f == {value}\n  must g.c == 1\n");
+        // Accepted in the `in` list, in a rule and in a `where` test.
+        let doc = parse_reqspec(&spec(&rule(LARGE))).unwrap();
+        assert!(matches!(
+            doc.terms[0].attributes[0].allowed[..],
+            [Value::Float(_)]
+        ));
+        assert_eq!(doc.terms[0].attributes[0].allowed_written, [LARGE]);
+        assert!(parse_reqspec(&spec(&guard(LARGE))).is_ok());
+        // Another whole number outside the range is not allowed, and the
+        // message shows the allowed one as written.
+        let message = "value \"9223372036854775808\" of attribute \"G.f\" is not an allowed value (allowed: 18446744073709551615)";
+        for body in [rule("9223372036854775808"), guard("9223372036854775808")] {
+            assert_eq!(glossary_errors(&spec(&body)), one_error(13, message));
+        }
+        // A whole number inside the range next to it is shown as before.
+        let mixed = format!(
+            "{GLOSSARY_HEAD}{}{}",
+            subject_claim("g_rule", &rule("8")),
+            term("-5, 18446744073709551615, 007")
+        );
+        assert_eq!(
+            glossary_errors(&mixed),
+            one_error(
+                13,
+                "value \"8\" of attribute \"G.f\" is not an allowed value (allowed: -5, 18446744073709551615, 7)"
+            )
+        );
+
+        // The `in` list of an `Integer` refuses what is no integer literal,
+        // and the same whole number twice.
+        for (allowed, shown) in [
+            ("1.5", "1.5"),
+            ("1e30", "1e30"),
+            ("inf", "inf"),
+            ("\"3\"", "3"),
+        ] {
+            assert_eq!(
+                glossary_errors(&format!("{GLOSSARY_HEAD}{}", term(allowed))),
+                one_error(
+                    8,
+                    &format!(
+                        "attr \"f\" in term \"G\": allowed value {shown:?} is not of type Integer"
+                    )
+                )
+            );
+        }
+        for (allowed, shown) in [
+            ("7, 7", "7"),
+            ("18446744073709551615, 18446744073709551615", LARGE),
+        ] {
+            assert_eq!(
+                glossary_errors(&format!("{GLOSSARY_HEAD}{}", term(allowed))),
+                one_error(
+                    8,
+                    &format!("attr \"f\" in term \"G\": duplicate allowed value {shown:?}")
+                )
             );
         }
     }

@@ -2160,7 +2160,29 @@ fn term_declaration_json(term: &hueraki_spec::TermDeclaration) -> String {
         .attributes
         .iter()
         .map(|attribute| {
-            let allowed: Vec<String> = attribute.allowed.iter().map(allowed_value_json).collect();
+            let allowed: Vec<String> = attribute
+                .allowed
+                .iter()
+                .enumerate()
+                .map(|(index, value)| {
+                    match (&attribute.ty, value, attribute.allowed_written.get(index)) {
+                        // A whole number outside the `i64` range is a
+                        // `Float`, which prints rounded: its digits as
+                        // written, without the `+` and the leading zeros
+                        // that a JSON number cannot have.
+                        (
+                            hueraki_spec::AttributeType::Integer,
+                            hueraki_core::Value::Float(_),
+                            Some(written),
+                        ) => {
+                            let sign = if written.starts_with('-') { "-" } else { "" };
+                            let digits = written.trim_start_matches(['-', '+', '0']);
+                            format!("{sign}{digits}")
+                        }
+                        _ => allowed_value_json(value),
+                    }
+                })
+                .collect();
             json_object(&[
                 ("name", json_string(&attribute.name)),
                 ("type", json_string(attribute.ty.name())),

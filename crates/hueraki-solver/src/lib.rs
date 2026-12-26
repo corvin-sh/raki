@@ -1037,10 +1037,20 @@ fn find_domain_conflicts(
         // is `0`, and an infinity is itself and not the one of the other
         // sign, and `nan`, which as a number equals nothing, by its text;
         // every other declared value by its exact text.
-        let Some(value) = values.iter().position(|value| match value {
-            Value::Float(declared) if !declared.is_nan() => atom.domain_number == Some(*declared),
-            _ => value_key(value) == atom.value_key,
-        }) else {
+        // A declared value that is matched by its text is looked for first:
+        // an `Integer` attribute may declare `9223372036854775807` next to
+        // `9223372036854775808`, which is a `Float` (ADR-0041 section 1) with
+        // the number of both.
+        let by_number = |value: &Value| matches!(value, Value::Float(n) if !n.is_nan());
+        let Some(value) = values
+            .iter()
+            .position(|value| !by_number(value) && value_key(value) == atom.value_key)
+            .or_else(|| {
+                values.iter().position(|value| {
+                    by_number(value) && domain_number(value) == atom.domain_number
+                })
+            })
+        else {
             continue;
         };
         by_attribute
@@ -1332,8 +1342,21 @@ struct ConditionWord<'a> {
 /// character. The condition is cut at every ` && ` outside a quoted text, and
 /// each part into words at the whitespace outside a quoted text. A text that
 /// is never closed runs to the end of the condition.
+///
+/// On a `where` line a `&&` outside a quoted text is that joint wherever it
+/// stands, also with no space on one or both sides (ADR-0041 section 3), as
+/// the ReqSpec parser reads the words of the line: `where v.a == 1&&v.b == 2`
+/// has the parts `where v.a == 1` and `v.b == 2`. The `where` line is the
+/// part that starts with `where ` and the parts after it up to a part that
+/// starts with `forall `. No other part is cut at a `&&` without spaces.
 fn condition_parts(condition: &str) -> Vec<ConditionPart<'_>> {
     const JOINT: &str = " && ";
+    const GLUED_JOINT: &str = "&&";
+    // Whether the part that starts at `start` is on a `where` line.
+    let on_where_line = |start: usize, before: bool| {
+        let text = condition[start..].trim_start();
+        text.starts_with("where ") || (before && !text.starts_with("forall "))
+    };
     let word = |start: usize, end: usize| ConditionWord {
         raw: &condition[start..end],
         value: condition[start..end].replace('"', ""),
@@ -1343,6 +1366,7 @@ fn condition_parts(condition: &str) -> Vec<ConditionPart<'_>> {
     let mut part_start = 0;
     let mut word_start = None;
     let mut quoted = false;
+    let mut guard = on_where_line(0, false);
     for (index, character) in condition.char_indices() {
         // Still inside the joint that ended the last part.
         if index < part_start {
@@ -1359,7 +1383,21 @@ fn condition_parts(condition: &str) -> Vec<ConditionPart<'_>> {
                     unterminated: false,
                 });
                 part_start = index + JOINT.len();
+                guard = on_where_line(part_start, guard);
             }
+            continue;
+        }
+        if !quoted && guard && condition[index..].starts_with(GLUED_JOINT) {
+            if let Some(start) = word_start.take() {
+                words.push(word(start, index));
+            }
+            parts.push(ConditionPart {
+                text: condition[part_start..index].trim(),
+                words: std::mem::take(&mut words),
+                unterminated: false,
+            });
+            part_start = index + GLUED_JOINT.len();
+            guard = on_where_line(part_start, guard);
             continue;
         }
         if character == '"' {
@@ -1634,7 +1672,11 @@ pub fn assertion_subject<'a>(claim: &'a Claim, assertion: &'a Assertion) -> Opti
 }
 
 /// One `==` test of a `where` guard: `v.a.b == x`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// Two tests are equal when their variable and attribute are and their
+/// values do not differ ([`guard_values_differ`]): `red` and `"red"` give one
+/// test, and so do the bare `1` and `1.0`.
+#[derive(Debug, Clone)]
 struct GuardTest {
     /// The path up to its first `.`: the `forall` variable the test is about
     /// (`v`). Empty for a path without a `.`.
@@ -1644,6 +1686,66 @@ struct GuardTest {
     attribute: String,
     /// The value without its double quotes.
     value: String,
+    /// Whether the value was written without a double quote. Only a bare
+    /// value is read as a number ([`guard_values_differ`]).
+    bare: bool,
+}
+
+impl PartialEq for GuardTest {
+    fn eq(&self, other: &Self) -> bool {
+        (&self.variable, &self.attribute) == (&other.variable, &other.attribute)
+            && !guard_values_differ(self, other)
+    }
+}
+
+impl Eq for GuardTest {}
+
+/// A guard value read as a number, as the ReqSpec parser reads a rule value:
+/// an integer literal inside the `i64` range, else a float literal (`2.5`,
+/// `1e3`, `inf`, a whole number outside the range).
+#[derive(Debug, Clone, Copy)]
+enum GuardNumber {
+    Integer(i64),
+    Float(f64),
+}
+
+impl GuardNumber {
+    fn read(text: &str) -> Option<Self> {
+        if let Ok(number) = text.parse::<i64>() {
+            return Some(Self::Integer(number));
+        }
+        text.parse::<f64>().ok().map(Self::Float)
+    }
+
+    #[allow(clippy::cast_precision_loss)]
+    fn as_float(self) -> f64 {
+        match self {
+            Self::Integer(number) => number as f64,
+            Self::Float(number) => number,
+        }
+    }
+}
+
+/// Whether the values of two `==` tests of guards are two values, so that
+/// no entity passes both tests (ADR-0041 section 2).
+///
+/// Two values written bare that are both numbers are compared by their
+/// number: `1`, `1.0` and `1e0` are one value, and so are `0` and `-0.0`.
+/// Two integer literals inside the `i64` range are compared exactly. Every
+/// other pair is compared by its text without the double quotes, so `red`
+/// and `"red"` are one value, `"1"` and `"1.0"` are two, and so are `"1.0"`
+/// and the bare `1`.
+fn guard_values_differ(left: &GuardTest, right: &GuardTest) -> bool {
+    if left.value == right.value {
+        return false;
+    }
+    let number = |test: &GuardTest| test.bare.then(|| GuardNumber::read(&test.value)).flatten();
+    match (number(left), number(right)) {
+        (Some(GuardNumber::Integer(left)), Some(GuardNumber::Integer(right))) => left != right,
+        #[allow(clippy::float_cmp)]
+        (Some(left), Some(right)) => left.as_float() != right.as_float(),
+        _ => true,
+    }
 }
 
 /// The `forall` lines and the `==` tests of the `where` guard of a block.
@@ -1680,10 +1782,21 @@ impl BlockGuard {
     }
 
     /// The tests as `(attribute, value)`, without their variables.
+    #[cfg(test)]
     fn attribute_tests(&self) -> impl Iterator<Item = (&str, &str)> {
         self.tests
             .iter()
             .map(|test| (test.attribute.as_str(), test.value.as_str()))
+    }
+
+    /// Whether the two guards have the same tests when the variables are
+    /// left out: the same attributes in the same order, each with a value
+    /// that does not differ from the other one ([`guard_values_differ`]).
+    fn same_attribute_tests(&self, other: &Self) -> bool {
+        self.tests.len() == other.tests.len()
+            && self.tests.iter().zip(&other.tests).all(|(test, other)| {
+                test.attribute == other.attribute && !guard_values_differ(test, other)
+            })
     }
 }
 
@@ -1851,7 +1964,7 @@ fn guard_group_tests(
         // written, so a quoted `"=="` is not the operator, and a path with a
         // `"` anywhere is no path: such a test adds nothing to the guard
         // (`claim_quote_in_guard_path_or_operator_adds_no_test`).
-        if let [(path, _), ("==", _), (_, value)] = words[..] {
+        if let [(path, _), ("==", _), (raw, value)] = words[..] {
             if path.contains('"') {
                 continue;
             }
@@ -1860,6 +1973,7 @@ fn guard_group_tests(
                 variable: variable.to_owned(),
                 attribute: attribute.to_owned(),
                 value: value.clone(),
+                bare: !raw.contains('"'),
             });
         }
     }
@@ -1952,7 +2066,9 @@ fn guard_equalities(condition: Option<&str>) -> Option<BlockGuard> {
 }
 
 /// Two guards cannot hold together when each has an `==` test of the same
-/// attribute of the same `forall` variable against a different value.
+/// attribute of the same `forall` variable against a different value. Two
+/// bare numbers of equal numeric value are one value
+/// ([`guard_values_differ`]).
 /// Everything else overlaps: equal values, different attributes only, one
 /// side without a guard.
 ///
@@ -1976,11 +2092,11 @@ fn guards_are_disjoint(left: Option<&str>, right: Option<&str>) -> bool {
     };
     if let ([(_, left_type)], [(_, right_type)]) = (&left.bindings[..], &right.bindings[..]) {
         return left_type == right_type
-            && !left.attribute_tests().eq(right.attribute_tests())
-            && left.attribute_tests().any(|(attribute, value)| {
-                right
-                    .attribute_tests()
-                    .any(|(other, other_value)| other == attribute && other_value != value)
+            && !left.same_attribute_tests(&right)
+            && left.tests.iter().any(|test| {
+                right.tests.iter().any(|other| {
+                    other.attribute == test.attribute && guard_values_differ(test, other)
+                })
             });
     }
     if left == right {
@@ -1992,7 +2108,7 @@ fn guards_are_disjoint(left: Option<&str>, right: Option<&str>) -> bool {
         };
         right.tests.iter().any(|other| {
             other.attribute == test.attribute
-                && other.value != test.value
+                && guard_values_differ(test, other)
                 && right.type_of(other) == Some(ty)
                 && (other.variable == test.variable
                     || (left.binds_once(ty) && right.binds_once(ty)))
@@ -4576,6 +4692,7 @@ mod tests {
                     variable: "b".to_owned(),
                     attribute: "role".to_owned(),
                     value: "primary".to_owned(),
+                    bare: true,
                 }],
             })
         );
@@ -5755,6 +5872,7 @@ mod tests {
                     variable: variable.to_owned(),
                     attribute: "k".to_owned(),
                     value: "a".to_owned(),
+                    bare: true,
                 }],
                 "{left}"
             );
@@ -5786,6 +5904,7 @@ mod tests {
                 variable: "x".to_owned(),
                 attribute: "k".to_owned(),
                 value: "a".to_owned(),
+                bare: true,
             }]
         );
         assert_eq!(guard.type_of(&guard.tests[0]), Some("m.Item"));
@@ -6951,6 +7070,40 @@ mod tests {
         assert!(domain_report(&one, &domains).conflicts.is_empty());
     }
 
+    /// `claim_value_is_read_one_way_in_guard_in_list_and_rule`: the largest
+    /// 64-bit integer and the whole number after it, which is a `Float` with
+    /// the number of both, are two values of an `in` list in either order.
+    #[test]
+    fn domain_value_inside_the_integer_range_is_not_matched_to_a_float_next_to_it() {
+        #[allow(clippy::cast_precision_loss)]
+        let (inside, outside) = (Value::Integer(i64::MAX), Value::Float(i64::MAX as f64));
+        let exclusion = |id: &str, value: &Value| {
+            domain_claim(
+                id,
+                ARM,
+                Some("MustNot"),
+                "a.side",
+                Op::Equals,
+                value.clone(),
+            )
+        };
+        for declared in [[&inside, &outside], [&outside, &inside]] {
+            let mut domains = DeclaredDomains::new();
+            domains.insert("Arm", "side", declared.map(Value::clone).to_vec());
+            let both = [exclusion("a", &inside), exclusion("b", &outside)];
+            let report = domain_report(&both, &domains);
+            assert_eq!(report.conflicts.len(), 1, "{declared:?}");
+            assert!(report.conflicts[0]
+                .id
+                .to_string()
+                .starts_with("conflict_domain_"));
+            for one in [&inside, &outside] {
+                let twice = [exclusion("a", one), exclusion("b", one)];
+                assert!(domain_report(&twice, &domains).conflicts.is_empty());
+            }
+        }
+    }
+
     /// A declared `Float` value is matched by its number, as the parser
     /// matches a rule value to the `in` list: an integer literal is its
     /// float, also above 2^53, and `-0.0` is `0`.
@@ -7264,5 +7417,149 @@ mod tests {
         assert_eq!(domains.of("Arm.Part", "side"), None);
         assert_eq!(domains.of("Arm", "grip"), None);
         assert_eq!(domains.of("Leg", "side"), None);
+    }
+
+    /// `claim_value_is_read_one_way_in_guard_in_list_and_rule`: two bare
+    /// numbers of equal numeric value are one guard value, so the guards are
+    /// never disjoint through them; every other pair is compared by text.
+    #[test]
+    fn claim_value_is_read_one_way_in_guard_in_list_and_rule_holds_for_two_spellings_of_a_number() {
+        for (left, right) in [
+            ("1", "1.0"),
+            ("1", "+1"),
+            ("1", "1e0"),
+            ("0", "-0.0"),
+            ("2.50", "2.5"),
+            ("inf", "infinity"),
+            ("18446744073709551615", "18446744073709551616"),
+            ("1", "\"1\""),
+            ("red", "\"red\""),
+        ] {
+            assert_eq!(
+                guarded_pair_status(
+                    Some(&format!("c.mode == {left}")),
+                    Some(&format!("d.mode == {right}"))
+                ),
+                SolverStatus::Unsat,
+                "{left} against {right}"
+            );
+            assert_eq!(
+                where_conflicts(&format!("x.k == {left}"), &format!("x.k == {right}")),
+                1,
+                "{left} against {right}"
+            );
+        }
+        for (left, right) in [
+            ("1", "2"),
+            ("1", "1.5"),
+            ("\"1\"", "\"1.0\""),
+            ("1", "\"1.0\""),
+            ("\"1.0\"", "1"),
+            ("9007199254740992", "9007199254740993"),
+            ("nan", "NaN"),
+            ("1", "one"),
+            ("v1", "v1.0"),
+        ] {
+            assert_eq!(
+                guarded_pair_status(
+                    Some(&format!("c.mode == {left}")),
+                    Some(&format!("d.mode == {right}"))
+                ),
+                SolverStatus::Sat,
+                "{left} against {right}"
+            );
+            assert_eq!(
+                where_conflicts(&format!("x.k == {left}"), &format!("x.k == {right}")),
+                0,
+                "{left} against {right}"
+            );
+        }
+        // One spelling against the other next to a test that differs.
+        assert_eq!(
+            where_conflicts("x.k == 1 and x.j == a", "x.k == 1.0 and x.j == b"),
+            0
+        );
+        assert_eq!(
+            where_conflicts("x.k == 1 and x.j == a", "x.k == 1.0 and x.j == a"),
+            1
+        );
+        // With several `forall` lines the values are compared the same way.
+        let two =
+            |guard: &str| format!("forall p : m.Panel && forall b : m.Button && where {guard}");
+        assert_eq!(scoped_conflicts(&two("b.k == 1"), &two("b.k == 1.0")), 1);
+        assert_eq!(scoped_conflicts(&two("b.k == 1"), &two("b.k == 2")), 0);
+        // Also next to a test that both guards have: the guards are one.
+        assert_eq!(
+            scoped_conflicts(
+                &two("b.k == 1 and b.k == 2"),
+                &two("b.k == 1.0 and b.k == 2")
+            ),
+            1
+        );
+    }
+
+    /// `claim_value_is_read_one_way_in_guard_in_list_and_rule`: a `&&`
+    /// outside quoted text on the `where` line ends the `where` part with or
+    /// without spaces, and inside quoted text it is the value.
+    #[test]
+    fn claim_value_is_read_one_way_in_guard_in_list_and_rule_holds_for_a_glued_double_ampersand() {
+        let spaced = parts_as_written("forall x : T && where x.k == 1 && x.j == 5");
+        for glued in [
+            "forall x : T && where x.k == 1&&x.j == 5",
+            "forall x : T && where x.k == 1&& x.j == 5",
+            "forall x : T && where x.k == 1 &&x.j == 5",
+        ] {
+            assert_eq!(parts_as_written(glued), spaced, "{glued}");
+        }
+        assert_eq!(
+            spaced,
+            vec![
+                ("forall x : T", vec!["forall", "x", ":", "T"]),
+                ("where x.k == 1", vec!["where", "x.k", "==", "1"]),
+                ("x.j == 5", vec!["x.j", "==", "5"]),
+            ]
+        );
+        // Also after a first joint of the `where` line, and not in a
+        // `forall` part, before or after the guard.
+        assert_eq!(
+            parts_as_written(
+                "forall x : T&&U && where x.k == 1 && x.j == 5&&x.i == 6 && forall y : V&&W"
+            ),
+            vec![
+                ("forall x : T&&U", vec!["forall", "x", ":", "T&&U"]),
+                ("where x.k == 1", vec!["where", "x.k", "==", "1"]),
+                ("x.j == 5", vec!["x.j", "==", "5"]),
+                ("x.i == 6", vec!["x.i", "==", "6"]),
+                ("forall y : V&&W", vec!["forall", "y", ":", "V&&W"]),
+            ]
+        );
+        assert_eq!(guard_tests("x.k == 1&&x.j == 5"), tests_of(&[("k", "1")]));
+        assert_eq!(guard_tests(r#"x.s == "a&&b""#), tests_of(&[("s", "a&&b")]));
+        assert_eq!(
+            guard_tests(r#"x.s == "a&&b"&&x.j == 5"#),
+            tests_of(&[("s", "a&&b")])
+        );
+
+        // Disjoint as the same lines with ` && ` are.
+        assert_eq!(
+            where_conflicts("x.k == 1&&x.j == 5", "x.k == 2&&x.j == 5"),
+            0
+        );
+        assert_eq!(
+            where_conflicts("x.k == 1 && x.j == 5", "x.k == 2 && x.j == 5"),
+            0
+        );
+        assert_eq!(
+            where_conflicts("x.k == 1&&x.j == 5", "x.k == 1&&x.j == 6"),
+            1
+        );
+        assert_eq!(where_conflicts(r#"x.s == "a&&b""#, r#"x.s == "a&&c""#), 0);
+        assert_eq!(where_conflicts(r#"x.s == "a&&b""#, r#"x.s == "a&&b""#), 1);
+        // What stands after the glued `&&` is read as after ` && `: an `or`
+        // there makes the guard never disjoint.
+        assert_eq!(
+            where_conflicts("x.k == 1&&x.j == 5 or x.k == 2", "x.k == 2"),
+            1
+        );
     }
 }

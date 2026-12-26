@@ -623,6 +623,17 @@ value (`1` is `1.0`), and an infinite `Float` (`inf`, `1e999`) is accepted.
 An error names a number as it is written: `007` and `3.50`, not `7` and
 `3.5`.
 
+An integer literal is an optional sign and digits. On an `Integer` attribute
+it is a value of the type whatever its size
+([ADR-0041](adr/0041-a-value-is-read-one-way-in-guard-in-list-and-rule.md)):
+with `attr f : Integer in 18446744073709551615` the rule
+`must g.f == 18446744073709551615` and the test
+`where g.f == 18446744073709551615` are accepted, and
+`9223372036854775808` is refused as not an allowed value. A whole number
+outside the range of a 64-bit integer is matched by its number as a float,
+so two of them that are one float are one value, and an error shows such an
+allowed value as the `attr` line wrote it.
+
 **Tests of a `where` line.** A test is three words: a path, `==` or `!=`,
 and a value. Parentheses around a test, a value or a group of tests are not
 part of a word, and `and`, `or` and `&&` join tests, so every one of these
@@ -636,6 +647,13 @@ name. The error is on the line of the `where`. Not read: a test written
 without spaces (`b.color==redd`), a test whose value has a parenthesis of
 its own (`rgb(1)`), and a value that is a path of a `forall` variable of the
 block (`where b.size == b.ttl`).
+
+A `&&` or a `||` outside double quotes is a word of its own wherever it
+stands, also with no space beside it: `where g.k == 1&&g.j == 5` has the
+tests `g.k == 1` and `g.j == 5`, as `where g.k == 1 && g.j == 5` has. Inside
+double quotes it is text: `where g.s == "a&&b"` has one test, with the value
+`a&&b`. The solver reads the `&&` the same way
+([solver.md](solver.md#guards)).
 
 ```sh
 cat > values.reqspec <<'EOF'

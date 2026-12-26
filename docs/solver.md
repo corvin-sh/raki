@@ -203,6 +203,16 @@ type, and the attribute is then the path after the variable, so
 tests; one disjoint attribute is enough. A double-quoted guard value is the same
 value as the bare one: `c.mode == "v1"` and `c.mode == v1` are equal.
 
+Two bare numbers of equal numeric value are one guard value
+([ADR-0041](adr/0041-a-value-is-read-one-way-in-guard-in-list-and-rule.md)):
+`where c.k == 1` and `where c.k == 1.0` are not disjoint, and neither are
+`0` and `-0.0` or `1` and `1e0`. A number is an integer literal or a float
+literal, as a rule value is read; two integer literals inside the range of a
+64-bit integer are compared exactly. This holds with and without an `attr`
+line for the attribute. Every other pair of values is compared by its text
+without the quotes: `"1"` and `"1.0"` are two values, and so are `"1.0"`
+and the bare `1`.
+
 A block can have several `forall` lines. A test is then a test of the variable
 its path starts with, and two rules hold:
 
@@ -268,6 +278,14 @@ ones before it, and it does not make the guard unreadable; only an `or`, a
 scanned for `or`, `||` or parentheses: a variable named `or` or a type
 written with a parenthesis there leaves the guard as it is.
 
+A `&&` outside double quotes on the `where` line is the bare `&&` wherever
+it stands, also with no space on one or both sides
+([ADR-0041](adr/0041-a-value-is-read-one-way-in-guard-in-list-and-rule.md)):
+`where c.mode == a&&c.n == p` is `where c.mode == a && c.n == p`, so it is
+disjoint from `where c.mode == b&&c.n == p`. Inside double quotes a `&&` is
+text: `where c.s == "a&&b"` has the one test with the value `a&&b`. A
+`forall` line is not cut at a `&&` without spaces.
+
 | Left guard | Right guard | Compared |
 |---|---|---|
 | `where c.mode == a` | `where c.mode == b` | no: disjoint |
@@ -276,6 +294,9 @@ written with a parenthesis there leaves the guard as it is.
 | `where c.mode == a` | `where c.kind == b` | yes |
 | `where c.mode == a` | none | yes |
 | `where c.mode == a and c.kind == x` | `where c.mode == b and c.kind == x` | no: disjoint on `mode` |
+| `where c.k == 1` | `where c.k == 1.0` | yes: one number |
+| `where c.k == "1"` | `where c.k == "1.0"` | no: two texts |
+| `where c.mode == a&&c.n == p` | `where c.mode == b&&c.n == p` | no: disjoint on `mode` |
 
 ### Attribute identity
 
