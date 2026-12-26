@@ -1772,7 +1772,7 @@ policy check_without_url_source_is_unchanged
   must c.plain_check_output_and_exit == as_before
 }
 
-source check_state_lines_reference = markdown("docs/reference/cli.md") lines 3097..3102 hash "8329e626422cdbcc"
+source check_state_lines_reference = markdown("docs/reference/cli.md") lines 3106..3111 hash "8329e626422cdbcc"
 
 policy check_prints_one_state_line_per_url_source
   owner cli_crew
@@ -1822,7 +1822,7 @@ policy unflagged_intent_states_exit_0
   must s.unflagged_json_status == ok
 }
 
-source check_overlay_record_errors_reference = markdown("docs/reference/cli.md") lines 3471..3474 hash "84c4f89b3df7a0f9"
+source check_overlay_record_errors_reference = markdown("docs/reference/cli.md") lines 3480..3483 hash "84c4f89b3df7a0f9"
 
 policy malformed_or_unreadable_overlay_never_verifies
   owner cli_crew
@@ -1865,7 +1865,7 @@ policy strict_sources_error_codes
   must f.strict_codes contains "overlay-tracked"
 }
 
-source check_require_intent_reference = markdown("docs/reference/cli.md") lines 3084..3084 hash "40992aff8955a50f"
+source check_require_intent_reference = markdown("docs/reference/cli.md") lines 3093..3093 hash "40992aff8955a50f"
 
 policy require_intent_fails_every_lost_source
   owner cli_crew
@@ -1918,7 +1918,7 @@ policy only_a_self_statement_counts_toward_attestation
   must_not s.third_party_handle == counted_toward_attestation
 }
 
-source check_intent_json_reference = markdown("docs/reference/cli.md") lines 3476..3478 hash "6c2f8872b5ec000e"
+source check_intent_json_reference = markdown("docs/reference/cli.md") lines 3485..3487 hash "6c2f8872b5ec000e"
 
 policy check_intent_json
   owner cli_crew
@@ -2191,7 +2191,7 @@ policy approval_record_with_email_is_unattested_legacy
   must_not a.legacy_approval_counted_in == approvals_attested
 }
 
-source supersession_without_attestation_reference = markdown("docs/reference/cli.md") lines 3758..3761 hash "dbfc0e03ebf66352"
+source supersession_without_attestation_reference = markdown("docs/reference/cli.md") lines 3768..3771 hash "dbfc0e03ebf66352"
 
 policy supersession_is_unconditional_without_require_attested
   owner cli_crew
@@ -2239,7 +2239,7 @@ policy supersedes_errors_are_not_behind_a_flag
   must e.supersedes_error_new_status_values == 0
 }
 
-source supersedes_tombstone_reference = markdown("docs/reference/cli.md") lines 3771..3774 hash "235e8fb17b6a6505"
+source supersedes_tombstone_reference = markdown("docs/reference/cli.md") lines 3781..3784 hash "235e8fb17b6a6505"
 
 policy supersedes_is_not_matched_against_tombstones
   owner cli_crew
@@ -2252,7 +2252,7 @@ policy supersedes_is_not_matched_against_tombstones
   must t.purged_old_source_with_spec_line_state == "replaced by <alias>"
 }
 
-source replaced_source_counts_reference = markdown("docs/reference/cli.md") lines 3769..3771 hash "575fd4780839f046"
+source replaced_source_counts_reference = markdown("docs/reference/cli.md") lines 3779..3781 hash "575fd4780839f046"
 
 policy superseded_source_is_neither_evidence_nor_lost
   owner cli_crew
@@ -5843,7 +5843,7 @@ policy invariants_list_error_exits
   must i.invariants_list_error_stdout == empty
 }
 
-source clidoc_l3033_3037 = markdown("docs/reference/cli.md") lines 2990..2993 hash "8bebf6cc23d4ec06"
+source clidoc_l3033_3037 = markdown("docs/reference/cli.md") lines 2999..3002 hash "8bebf6cc23d4ec06"
 
 policy backlog_gates_on_backlog_findings_only
   owner cli_crew
@@ -6193,7 +6193,7 @@ policy ingest_finding_severity_and_kind_slugs
   must f.ingest_finding_fields == file_line_severity_kind_message_resolved_owner
 }
 
-source clidoc_l70_70 = markdown("docs/reference/cli.md") lines 61..61 hash "98532564528df49e"
+source clidoc_l70_70 = markdown("docs/reference/cli.md") lines 61..61 hash "a538f49741107e81"
 
 policy ingest_frontmatter_readers_and_json_escape
   owner cli_crew
@@ -6966,7 +6966,7 @@ policy export_guard_refuses_unallowed_identity
   must e.role_identity_source == configuration_not_code
 }
 
-source proposal_inputs_reference = markdown("docs/reference/cli.md") lines 3868..3873 hash "2ef65f591c73a15d"
+source proposal_inputs_reference = markdown("docs/reference/cli.md") lines 3877..3882 hash "2ef65f591c73a15d"
 
 policy proposal_inputs_are_regular_and_capped
   owner cli_crew
