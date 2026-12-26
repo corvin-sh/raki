@@ -2089,7 +2089,10 @@ impl<'a> Parser<'a> {
                 .conditions
                 .insert(0, format!("{BOUND_SUBJECT_PART}{subject_type}"));
             // The first word of a property is an attribute of the type, so it
-            // names no profile, as in `v.<property>` under `forall`.
+            // names no profile, as in `v.<property>` under `forall`. This is
+            // the profile the parser sets. The solver can replace it: its
+            // `prefix_profile` reads a profile prefix (such as `design_ui.`
+            // or `api.`) from the alias of the typed id.
             for assertion in &mut draft.assertions {
                 if assertion.operator != AssertionOperator::Always {
                     assertion.profile = draft.default_profile;

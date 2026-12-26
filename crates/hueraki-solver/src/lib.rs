@@ -1556,18 +1556,20 @@ impl AttributeId {
         &self.id
     }
 
-    /// The alias of a `forall`-typed id; `None` for an id that is not
-    /// `forall`-typed.
+    /// The alias of a typed id: an id typed by a `forall` line or by a bound
+    /// subject (`subject <name> : <Term>`, ADR-0037). `None` for every other
+    /// id.
     pub fn alias(&self) -> Option<&str> {
         self.alias.as_deref()
     }
 
     /// ADR-0026 section 2: two full attribute ids are the same attribute
-    /// when they are equal, or when exactly one is `forall`-typed and its
-    /// alias is the other id. Two `forall`-typed ids match only when equal,
-    /// so two `forall` blocks of different types never meet. Every match has
-    /// the same last segment on both sides: the rule only narrows the old
-    /// tail rule.
+    /// when they are equal, or when exactly one is typed and its alias is the
+    /// other id. An id is typed by a `forall` line or by a bound subject
+    /// (`subject <name> : <Term>`, ADR-0037); the rule reads the alias and
+    /// not which line typed the id. Two typed ids match only when equal, so
+    /// two blocks of different types never meet. Every match has the same
+    /// last segment on both sides: the rule only narrows the old tail rule.
     pub fn same_attribute(&self, other: &Self) -> bool {
         if self.id == other.id {
             return true;
