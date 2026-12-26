@@ -912,9 +912,9 @@ What it does depends on the id:
 |---|---|
 | in the store, `proposed` | The block gets `status: deferred`, `defer-trigger: <text>` and `defer-by: <email>`. Nothing else in the store changes. |
 | in the store, `deferred` | The trigger and `defer-by` are replaced. The same trigger and `--by` again leave `store.txt` byte-identical. |
-| in the store, `implemented` or `invalid` | Exit 1, nothing written. An implemented invariant has code attached; `raki lineage attach --remove` demotes it first. |
+| in the store, `implemented` or `invalid` | Exit 2 (refused), nothing written. An implemented invariant has code attached; `raki lineage attach --remove` demotes it first. |
 | not in the store, with `--claim` | One invariant is created as `raki invariant add` would create it (`detection: manual`, `upstream-ref: claim:<claim-id>`, the claim link, seam `model`, kind `validation`), but with `status: deferred`, the trigger and `defer-by`. The title is `--title`, else `Planned work for <claim-id>`. |
-| not in the store, without `--claim` | Exit 1, nothing written: `--claim` is needed to create the invariant. |
+| not in the store, without `--claim` | Exit 2 (refused), nothing written: `--claim` is needed to create the invariant. |
 
 - `--id`, `--trigger` and `--by` are required. Each value is stored trimmed
   and must not be empty or hold a control character. A missing or empty
@@ -936,8 +936,8 @@ What it does depends on the id:
   else in the block changes. `--title` is allowed only on a `deferred`
   invariant: on a `proposed` or an `implemented` one (so also on a second
   attach) the command exits 2 (`refused`), names `--title` on stderr and writes nothing,
-  not even the span. An `invalid` invariant and an unknown id get their usual
-  refusals. The value is checked like `raki invariant add --title` before
+  not even the span. An `invalid` invariant (exit 2, `refused`) and an unknown id
+  (exit 1, `not_found`) are answered as without `--title`. The value is checked like `raki invariant add --title` before
   the store is opened: it is stored trimmed, and a missing, empty or
   whitespace-only value or a control character prints the usage line and
   exits 2. Without `--title` the stored title is kept.
@@ -1036,7 +1036,7 @@ again: it refreshes the one span in place (new range, new digest) and prints
 FILE-PATH --symbol SYM` (no `--lines`) removes the span, wherever the symbol
 is now.
 
-**The attach is refused** (exit 1, nothing written, stderr names the symbol
+**Nothing is attached** (exit 1, status `not_found`, stderr names the symbol
 and the file) when the symbol does not have exactly one definition in the
 file, the lookup exceeds its [scan limit](#scan-limit), or the file is
 missing, not a regular file or cannot be read. Pass `--lines` to attach a line
@@ -1228,8 +1228,8 @@ replaces, and when `--claim` is given it takes the new claim. Evidence,
 `--by`, the date, the `--symbol` label and the evidence digest are those of
 the new attach.
 
-Every other refusal of `lineage attach` comes before the replacement and
-keeps its exit code: an unknown invariant or an unknown `--claim` (exit 1),
+Every other check that stops `lineage attach` comes before the replacement and
+keeps its exit code: an unknown invariant (`not_found`) or an unknown `--claim` (exit 1),
 an `invalid` invariant or `--title` on an invariant that is not `deferred`
 (exit 2).
 The store is then unchanged; in particular the old span is still there.
@@ -1760,7 +1760,7 @@ In text mode an exit 2 prints nothing on stdout and a
 stdout is the one error envelope line and stderr has the same line as in
 text mode.
 
-`refused` covers: `check --coverage` on a store that holds no invariant, with or without `--require-nonempty`, and `check --coverage --all-claims` on a spec that declares no claim, a `port` or `drift` upstream that is not a codebase, the `drift` upstream mismatch, `drift --require-pinned` over an unpinned source, a store command that declines (an id that is taken, an invariant that is not in the store, a span that is not there) and the `supersede` checks that read the documents (doc-type or scope mismatch).
+`refused` covers: `check --coverage` on a store that holds no invariant, with or without `--require-nonempty`, and `check --coverage --all-claims` on a spec that declares no claim, a `port` or `drift` upstream that is not a codebase, the `drift` upstream mismatch, `drift --require-pinned` over an unpinned source, a store command that declines (an id that is taken; an invariant that is not in the store, for `invariant remove`, `invariant rename` and `invariant defer` without `--claim`; an invariant status that forbids the change; an ambiguous `--replace`) and the `supersede` checks that read the documents (doc-type or scope mismatch). A missing invariant, span or symbol is not `refused` for `lineage attach` and `lineage attach --remove`: they answer it with status `not_found` and exit 1, and write nothing.
 
 Details:
 
@@ -2738,7 +2738,7 @@ malformed input, a held lock (`busy`), a hash mismatch, a refused
 `approve` or `apply`, an unknown proposal, a reused key. Exit 1 is a
 finding (conflicts, a `conflicts` run the solver could not decide): `isError` is false and `status` is what the command
 reported, never `ok`. The exception is the two tools that write the store,
-`invariant_add` and `lineage_attach`: their exit 1 is a refused write, and
+`invariant_add` and `lineage_attach`: their exit 1 means that nothing was written, and
 `isError` is true.
 
 ### Idempotency keys

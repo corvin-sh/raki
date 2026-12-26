@@ -1174,3 +1174,116 @@ fn the_removed_internal_flag_names_are_unknown_flags() {
         "{approved:?}"
     );
 }
+
+/// `claim_lineage_attach_missing_target_is_not_found`: `lineage attach` and
+/// `lineage attach --remove` answer an invariant, a span or a symbol that is
+/// not there with exit 1, and under `--format json` with status `not_found`.
+/// That is a finding, not a `refused` run (exit 2), and the store keeps its
+/// bytes.
+#[test]
+fn lineage_attach_and_remove_answer_not_found_with_exit_1() {
+    let tmp = workspace("attach-not-found");
+    let dir = tmp.path();
+    let store = dir.join(".hueraki/store/store.txt");
+    let before = std::fs::read(&store).expect("store");
+
+    let rows: [(&str, &[&str]); 4] = [
+        (
+            "lineage attach, unknown invariant",
+            &[
+                "lineage",
+                "attach",
+                "--invariant",
+                "REQ-INV-999",
+                "--file",
+                "code/src/lib.rs",
+                "--lines",
+                "1-2",
+                "--by",
+                "al@example.com",
+            ],
+        ),
+        (
+            "lineage attach --symbol, symbol not in the file",
+            &[
+                "lineage",
+                "attach",
+                "--invariant",
+                "REQ-INV-001",
+                "--file",
+                "code/src/lib.rs",
+                "--symbol",
+                "no_such_symbol",
+                "--by",
+                "al@example.com",
+            ],
+        ),
+        (
+            "lineage attach --remove, unknown invariant",
+            &[
+                "lineage",
+                "attach",
+                "--remove",
+                "--invariant",
+                "REQ-INV-999",
+                "--file",
+                "code/src/lib.rs",
+                "--lines",
+                "1-2",
+            ],
+        ),
+        (
+            "lineage attach --remove, no such span",
+            &[
+                "lineage",
+                "attach",
+                "--remove",
+                "--invariant",
+                "REQ-INV-001",
+                "--file",
+                "code/src/lib.rs",
+                "--lines",
+                "1-2",
+            ],
+        ),
+    ];
+    for (shown, args) in rows {
+        // Text mode: exit 1, nothing on stdout that reads as a result.
+        let text = run(dir, args);
+        assert_code(&text, 1, shown);
+        assert!(!text.stderr.is_empty(), "`{shown}`: stderr is empty");
+        assert_eq!(
+            std::fs::read(&store).expect("store"),
+            before,
+            "`{shown}`: the store changed"
+        );
+
+        // JSON mode: the same exit code, one envelope line, `not_found`.
+        let mut json_args = args.to_vec();
+        json_args.extend(["--format", "json"]);
+        let json = run(dir, &json_args);
+        let shown_json = format!("{shown} --format json");
+        assert_code(&json, 1, &shown_json);
+        assert_eq!(
+            json.stdout.lines().count(),
+            1,
+            "`{shown_json}`: {}",
+            json.stdout
+        );
+        assert!(
+            json.stdout.contains("\"status\":\"not_found\""),
+            "`{shown_json}`: {}",
+            json.stdout
+        );
+        assert!(
+            !json.stdout.contains("\"status\":\"refused\""),
+            "`{shown_json}`: {}",
+            json.stdout
+        );
+        assert_eq!(
+            std::fs::read(&store).expect("store"),
+            before,
+            "`{shown_json}`: the store changed"
+        );
+    }
+}
