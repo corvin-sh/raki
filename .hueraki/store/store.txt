@@ -12821,13 +12821,13 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-073
 file: crates/hueraki-spec/src/lib.rs
-line-start: 1945
-line-end: 2105
+line-start: 1965
+line-end: 2128
 symbol: Parser::parse_claim
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-26
-evidence-digest: 9580f41da5f1b459
+evidence-digest: 29bf80211c2e61d4
 claim: claim_claim_header_repeated_field_refused
 span-kind: impl
 
@@ -39693,16 +39693,6 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-565
 file: crates/hueraki-spec/src/lib.rs
-line-start: 3624
-line-end: 3631
-attributed-by: solve-crew@hueraki.dev
-date: 2026-12-26
-evidence-digest: 5f9513829b9c9011
-span-kind: impl
-
-type: lineage
-invariant-id: REQ-INV-565
-file: crates/hueraki-spec/src/lib.rs
 line-start: 3625
 line-end: 3635
 symbol: InvariantKind::parse
@@ -39711,6 +39701,16 @@ evidence: current behaviour
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-26
 evidence-digest: 30590783ede8cce7
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-565
+file: crates/hueraki-spec/src/lib.rs
+line-start: 3627
+line-end: 3634
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-26
+evidence-digest: 5f9513829b9c9011
 span-kind: impl
 
 type: lineage
@@ -43157,13 +43157,13 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-597
 file: crates/hueraki-spec/src/lib.rs
-line-start: 1945
-line-end: 2105
+line-start: 1965
+line-end: 2128
 symbol: Parser::parse_claim
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-26
-evidence-digest: 9580f41da5f1b459
+evidence-digest: 29bf80211c2e61d4
 claim: claim_show_json_lists_claim_fields
 span-kind: impl
 
@@ -43846,13 +43846,13 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-607
 file: crates/hueraki-spec/src/lib.rs
-line-start: 1945
-line-end: 2105
+line-start: 1965
+line-end: 2128
 symbol: Parser::parse_claim
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-26
-evidence-digest: 9580f41da5f1b459
+evidence-digest: 29bf80211c2e61d4
 claim: claim_unterminated_guard_quote_refused
 span-kind: impl
 
@@ -44275,13 +44275,13 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-609
 file: crates/hueraki-spec/src/lib.rs
-line-start: 1945
-line-end: 2105
+line-start: 1965
+line-end: 2128
 symbol: parse_claim
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-26
-evidence-digest: 9580f41da5f1b459
+evidence-digest: 29bf80211c2e61d4
 claim: claim_rule_line_traps_are_warned
 span-kind: impl
 
@@ -47775,13 +47775,13 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-BOUND-SUBJECT
 file: crates/hueraki-spec/src/lib.rs
-line-start: 1945
-line-end: 2105
+line-start: 1965
+line-end: 2128
 symbol: Parser::parse_claim
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-26
-evidence-digest: 9580f41da5f1b459
+evidence-digest: 29bf80211c2e61d4
 claim: claim_bound_subject_is_checked_and_compared_as_its_term
 span-kind: impl
 
