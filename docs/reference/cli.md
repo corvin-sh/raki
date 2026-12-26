@@ -4011,7 +4011,8 @@ that ends in `requires`, makes no other `requires` attribute a known name.
 
 Without `--strict-names` a name warning does not change the status or the
 exit code, and the text output on stdout is what it is without the check;
-with the flag see [`--strict-names`](#--strict-names). In both cases:
+with the flag see [`--strict-names`](#--strict-names). The first two points
+below hold with and without the flag; the third holds without it only:
 
 - In text each warning is one stderr line:
   `raki propose: name warning: claim=<id> kind=<kind> name=<name>: <text>`.
@@ -4030,7 +4031,8 @@ with the flag see [`--strict-names`](#--strict-names). In both cases:
   warning, so the report of a candidate with known names is what it was.
 - `propose --record` (and so the MCP `propose` tool) has the same objects
   in `diagnostics` and stores the proposal with the same verdict as before;
-  its `summary` has no `name_warnings` key.
+  its `summary` has no `name_warnings` key. `--record` together with
+  `--strict-names` is a usage error (exit 2) and nothing is stored.
 
 ```console
 $ raki propose spec.reqspec --claims title.frag

@@ -5117,8 +5117,8 @@ fn conflicts(path: Option<String>, overlay_spec: Option<&str>, format: SpecForma
             "{}",
             render_spec_envelope("conflicts", status, &summary, &items, &advisories)
         );
-        // Not `SpecStatus::Unknown.exit_code()`: that is the 3 of
-        // `propose`.
+        // Any status but `ok` is exit 1 here, `unknown` included, as
+        // `SpecStatus::exit_code` gives it.
         process_exit(if status == SpecStatus::Ok { 0 } else { 1 });
     }
     note_inactive_claims("conflicts", &inactive);
@@ -9546,7 +9546,7 @@ fn take_strict_names(args: Vec<String>) -> Result<(bool, Vec<String>), String> {
 ///
 /// Exit codes: 0 clean fragment; 1 the spec or the fragment fails to parse
 /// (`parse_error`) or the fragment introduces a conflict (`conflicts`); 2
-/// the fragment contains words held in the overlay (`refused`); 3 the base
+/// the fragment contains words held in the overlay (`refused`); 1 the base
 /// spec has solver status Unknown and the fragment could not be judged
 /// (`unknown`, issue #218: no conflict and no claim above the cap was
 /// found, and the report names the base status and the solver diagnostic);

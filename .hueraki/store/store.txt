@@ -7146,7 +7146,7 @@ symbol: conflicts
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-26
-evidence-digest: aa12e667f5fa0cbb
+evidence-digest: c1c685aa55a82a44
 claim: claim_conflicts_unknown_not_success
 span-kind: impl
 
@@ -29543,7 +29543,7 @@ symbol: conflicts
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-26
-evidence-digest: aa12e667f5fa0cbb
+evidence-digest: c1c685aa55a82a44
 claim: claim_soft_only_conflict_is_a_failing_result
 span-kind: impl
 
@@ -29712,7 +29712,7 @@ symbol: conflicts
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-26
-evidence-digest: aa12e667f5fa0cbb
+evidence-digest: c1c685aa55a82a44
 claim: claim_conflicts_exit_1_on_unknown
 span-kind: impl
 
@@ -41488,7 +41488,7 @@ symbol: conflicts
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-26
-evidence-digest: aa12e667f5fa0cbb
+evidence-digest: c1c685aa55a82a44
 claim: claim_conflicts_json_reports_unsat_core_and_diagnostics
 span-kind: impl
 
@@ -41514,7 +41514,7 @@ symbol: conflicts
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-26
-evidence-digest: aa12e667f5fa0cbb
+evidence-digest: c1c685aa55a82a44
 claim: claim_conflicts_explain_prints_core_and_diagnostics
 span-kind: impl
 
@@ -46676,7 +46676,7 @@ symbol: conflicts
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-26
-evidence-digest: aa12e667f5fa0cbb
+evidence-digest: c1c685aa55a82a44
 claim: claim_conflicts_text_names_undecided_contains_pair
 span-kind: impl
 
