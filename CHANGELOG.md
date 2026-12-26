@@ -19,6 +19,10 @@ All notable changes to this project are recorded here.
   - A `&&` outside double quotes on a `where` line joins two tests also
     with no space beside it (`where g.k == 1&&g.j == 5`), for `raki check`
     and for the solver.
+  - A `||` outside double quotes on a `where` line is a word of its own, no
+    path and no value of a test: `where g.k == || x` has no test, as with
+    `&&` or `or` in that place, and is no longer refused on an `Integer`
+    attribute.
 - Declared values are enforced
   ([ADR-0040](docs/adr/0040-declared-values-are-enforced.md)). **A spec with
   `term` or `enum` lines that passed `raki check` can now be refused, and one

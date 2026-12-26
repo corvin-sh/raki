@@ -653,7 +653,11 @@ stands, also with no space beside it: `where g.k == 1&&g.j == 5` has the
 tests `g.k == 1` and `g.j == 5`, as `where g.k == 1 && g.j == 5` has. Inside
 double quotes it is text: `where g.s == "a&&b"` has one test, with the value
 `a&&b`. The solver reads the `&&` the same way
-([solver.md](solver.md#guards)).
+([solver.md](solver.md#guards)). As it is a word, a `||` or a `&&` is no
+path and no value: the words on its two sides are no test, so
+`where g.k == || x` has no test, as `where g.k == && x` and
+`where g.k == or x` have none, while `where g.k == x || g.j == 5` has the
+tests `g.k == x` and `g.j == 5`.
 
 ```sh
 cat > values.reqspec <<'EOF'

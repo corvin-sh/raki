@@ -6333,7 +6333,7 @@ policy ingest_owner_directory_and_priority_rows
 # states only what the code does today (built code is the source of truth).
 # ----
 
-source b1_reqspec_l625_632 = markdown("docs/reqspec.md") lines 982..989 hash "95b848e4701ab987"
+source b1_reqspec_l625_632 = markdown("docs/reqspec.md") lines 986..993 hash "95b848e4701ab987"
 
 policy core_id_types_reject_invalid_identifiers
   owner cli_crew
@@ -7479,6 +7479,7 @@ policy value_is_read_one_way_in_guard_in_list_and_rule
   must v.quoted_guard_values_compared_by == text
   must v.double_ampersand_outside_quotes_without_spaces_on_where_line == joins_two_tests_for_parser_and_solver
   must v.double_ampersand_inside_double_quotes == text_of_the_value
+  must v.double_pipe_outside_quotes_on_where_line == word_of_its_own_that_is_no_path_and_no_value_of_a_test
   must_not v.guards_with_two_spellings_of_one_bare_number == disjoint
   must_not v.integer_in_list_with_fraction_exponent_infinity_or_quoted_number == accepted
 }

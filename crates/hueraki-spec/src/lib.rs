@@ -2914,15 +2914,15 @@ fn has_bare_parenthesis(word: &str) -> bool {
 /// value as written, quotes included (ADR-0040 section 4).
 ///
 /// The line is cut into words at the whitespace and at every `||` and `&&`
-/// outside double quotes, so a `||` or a `&&` written without spaces joins
-/// two tests, as the solver reads it (ADR-0041 section 3). The
-/// `(` a word starts with and the `)` it ends with are not part of it, so a
-/// test, a value or a group of tests may stand in parentheses. A test is
-/// three words in a row: a path, `==` or `!=`, a value. Whatever joins the
-/// tests (`and`, `or`, `&&`) is not read, so a guard with `or`, which the
-/// solver never calls disjoint, is checked too. A test whose path or value
-/// still has a parenthesis outside quotes (`rgb(1)`) is left out, as the
-/// solver does not read it, and so is a test written without spaces.
+/// outside double quotes, so one written without spaces joins two tests, as
+/// the solver reads it (ADR-0041 section 3). The `(` a word starts with and
+/// the `)` it ends with are not part of it, so a test, a value or a group
+/// of tests may stand in parentheses. A test is three words in a row: a
+/// path, `==` or `!=`, a value. A joint (`and`, `or`, `&&`, `||`) is a word
+/// that is no path and no value, so `g.k == || x` is no test; a guard with
+/// `or` or `||`, which the solver never calls disjoint, is checked too. A
+/// test whose path or value still has a parenthesis outside quotes
+/// (`rgb(1)`) is left out, as is a test written without spaces.
 fn where_tests(line: &str) -> Vec<(&str, &str)> {
     let text = line.strip_prefix("where ").unwrap_or(line);
     let mut words: Vec<&str> = Vec::new();
@@ -2936,9 +2936,9 @@ fn where_tests(line: &str) -> Vec<(&str, &str)> {
             if let Some(from) = start.take() {
                 words.push(&text[from..index]);
             }
-            // A `&&` stays a word, as ` && ` is one: the words on its two
-            // sides are no test (`g.k == && x`).
-            if character == '&' && text[index + 1..].starts_with('&') {
+            // A `&&` or a `||` stays a word, as ` && ` is one: the words
+            // on its two sides are no test (`g.k == && x`, `g.k == || x`).
+            if joint && text[index + 1..].starts_with(character) {
                 words.push(&text[index..index + 2]);
             }
             continue;
@@ -2956,7 +2956,7 @@ fn where_tests(line: &str) -> Vec<(&str, &str)> {
         .map(|word| word.trim_start_matches('(').trim_end_matches(')'))
         .filter(|word| !word.is_empty())
         .collect();
-    const JOINTS: [&str; 5] = ["and", "or", "&&", "==", "!="];
+    const JOINTS: [&str; 6] = ["and", "or", "&&", "||", "==", "!="];
     let mut tests = Vec::new();
     for index in 1..words.len().saturating_sub(1) {
         if !matches!(words[index], "==" | "!=") {
@@ -16334,6 +16334,68 @@ term Button owner omar \"A button of the interface.\"
                 "value \"x\" of attribute \"G.j\" is not of type Integer (expected a whole number)"
             )
         );
+    }
+
+    /// `claim_value_is_read_one_way_in_guard_in_list_and_rule`: a `||`
+    /// outside double quotes is a word of a `where` line wherever it stands,
+    /// no path and no value of a test, and inside double quotes it is text.
+    #[test]
+    fn claim_value_is_read_one_way_in_guard_in_list_and_rule_holds_for_a_double_pipe_between_tests()
+    {
+        // A `||` is a word, so the words on its two sides are no test.
+        for line in [
+            "where g.k == || x",
+            "where g.k ==||x",
+            "where g.k ||== x",
+            "where g.k == ||",
+            "where || == x",
+        ] {
+            assert!(where_tests(line).is_empty(), "{line}");
+        }
+        // Between two whole tests it still joins them.
+        let both = [("g.k", "x"), ("g.j", "5")];
+        for line in [
+            "where g.k == x || g.j == 5",
+            "where g.k == x||g.j == 5",
+            "where g.k == x|| g.j == 5",
+            "where g.k == x ||g.j == 5",
+            "where (g.k == x)||(g.j == 5)",
+        ] {
+            assert_eq!(where_tests(line), both, "{line}");
+        }
+        assert_eq!(
+            where_tests("where b.a == x||b.b == \"p||q\"||b.c != z"),
+            [("b.a", "x"), ("b.b", "\"p||q\""), ("b.c", "z")]
+        );
+        assert_eq!(where_tests("where g.s == \"a||b\""), [("g.s", "\"a||b\"")]);
+        // One `|` is no joint.
+        assert_eq!(where_tests("where g.k == 1|g.j"), [("g.k", "1|g.j")]);
+
+        // A whole test beside a `||` is checked on its declared attribute;
+        // the words on the two sides of a `||` are not.
+        let term = "term G owner omar \"g\"\n  attr k : Integer\n  attr j : Integer\n";
+        let spec = |guard: &str| {
+            let body = format!("  forall g : shop.G\n  where {guard}\n  must g.c == red\n");
+            format!("{GLOSSARY_HEAD}{}{term}", subject_claim("g_rule", &body))
+        };
+        for guard in [
+            "g.k == || x",
+            "g.k ==||x",
+            "g.k ||== x",
+            "g.k == 1||g.j == 5",
+        ] {
+            assert!(parse_reqspec(&spec(guard)).is_ok(), "{guard}");
+        }
+        for guard in ["g.k == x || g.j == 5", "g.k == x||g.j == 5"] {
+            assert_eq!(
+                glossary_errors(&spec(guard)),
+                one_error(
+                    13,
+                    "value \"x\" of attribute \"G.k\" is not of type Integer (expected a whole number)"
+                ),
+                "{guard}"
+            );
+        }
     }
 
     /// `claim_value_is_read_one_way_in_guard_in_list_and_rule` and
