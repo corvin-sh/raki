@@ -512,3 +512,30 @@ fn double_pipe_between_an_operator_and_a_word_gives_no_test() {
         );
     }
 }
+
+/// The bare word `or` is a joint of the `where` line in any letter case,
+/// as the solver reads it: the words on its two sides are no test, and a
+/// whole test beside it is still checked.
+#[test]
+fn or_in_any_letter_case_between_an_operator_and_a_word_gives_no_test() {
+    let attrs = ["attr k : Integer", "attr j : Integer"];
+    for or in ["OR", "Or", "oR", "or"] {
+        let guard = format!("where g.k == {or} x");
+        assert_check_ok(&single(&[&guard, "must g.c == red"], &attrs));
+    }
+    let listed = ["attr k : Integer in 1, 2", "attr j : Integer"];
+    for or in ["OR", "Or"] {
+        let guard = format!("where g.k == 1 {or} g.j == 5");
+        assert_check_ok(&single(&[&guard, "must g.c == red"], &listed));
+        let guard = format!("where g.k == 3 {or} g.j == 5");
+        let text = single(&[&guard, "must g.c == red"], &listed);
+        assert_eq!(text.lines().nth(12), Some(guard.as_str()));
+        assert_check_errors(
+            &text,
+            &[(
+                13,
+                "value \"3\" of attribute \"G.k\" is not an allowed value (allowed: 1, 2)",
+            )],
+        );
+    }
+}

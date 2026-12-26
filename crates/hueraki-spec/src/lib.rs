@@ -2922,7 +2922,8 @@ fn has_bare_parenthesis(word: &str) -> bool {
 /// the `)` it ends with are not part of it, so a test, a value or a group
 /// of tests may stand in parentheses. A test is three words in a row: a
 /// path, `==` or `!=`, a value. A joint (`and`, `or`, `&&`, `||`) is a word
-/// that is no path and no value, so `g.k == || x` is no test; a guard with
+/// that is no path and no value, so `g.k == || x` is no test; `or` counts
+/// in any letter case (`OR`, `Or`), as the solver reads it. A guard with
 /// `or` or `||`, which the solver never calls disjoint, is checked too. A
 /// test whose path or value still has a parenthesis outside quotes
 /// (`rgb(1)`) is left out, as is a test written without spaces.
@@ -2959,14 +2960,17 @@ fn where_tests(line: &str) -> Vec<(&str, &str)> {
         .map(|word| word.trim_start_matches('(').trim_end_matches(')'))
         .filter(|word| !word.is_empty())
         .collect();
-    const JOINTS: [&str; 6] = ["and", "or", "&&", "||", "==", "!="];
+    const JOINTS: [&str; 5] = ["and", "&&", "||", "==", "!="];
+    // `or` is a joint in any letter case, as the solver reads it; `and` is
+    // one in lower case only.
+    let is_joint = |word: &str| JOINTS.contains(&word) || word.eq_ignore_ascii_case("or");
     let mut tests = Vec::new();
     for index in 1..words.len().saturating_sub(1) {
         if !matches!(words[index], "==" | "!=") {
             continue;
         }
         let (path, value) = (words[index - 1], words[index + 1]);
-        let is_operand = |word: &str| !JOINTS.contains(&word) && !has_bare_parenthesis(word);
+        let is_operand = |word: &str| !is_joint(word) && !has_bare_parenthesis(word);
         if is_operand(path) && is_operand(value) {
             tests.push((path, value));
         }
@@ -16510,5 +16514,44 @@ term Button owner omar \"A button of the interface.\"
                 )
             );
         }
+    }
+
+    /// `claim_value_is_read_one_way_in_guard_in_list_and_rule`: the bare
+    /// word `or` in any letter case is a joint of a `where` line, no path
+    /// and no value of a test, as the solver reads it; a quoted `"OR"` and
+    /// a longer bare word that only holds the letters are values.
+    #[test]
+    fn where_tests_reads_or_in_any_letter_case_as_a_joint() {
+        // The words on the two sides of an `or` are no test.
+        for or in ["or", "OR", "Or", "oR"] {
+            for line in [
+                format!("where g.k == {or} x"),
+                format!("where g.k == ({or}) x"),
+                format!("where {or} == x"),
+                format!("where g.k == {or}"),
+            ] {
+                assert!(where_tests(&line).is_empty(), "{line}");
+            }
+            // Between two whole tests it still joins them.
+            let line = format!("where g.k == 1 {or} g.j == 5");
+            assert_eq!(where_tests(&line), [("g.k", "1"), ("g.j", "5")], "{line}");
+            let line = format!("where (g.k == 1) {or} (g.j != 5)");
+            assert_eq!(where_tests(&line), [("g.k", "1"), ("g.j", "5")], "{line}");
+        }
+        // A quoted `or` is a value in any letter case.
+        for value in ["\"OR\"", "\"Or\"", "\"or\""] {
+            let line = format!("where g.s == {value}");
+            assert_eq!(where_tests(&line), [("g.s", value)], "{line}");
+        }
+        // A longer bare word that only holds the letters is a value or a path.
+        for value in ["order", "ORDER", "x.OR", "OR.x", "ORx"] {
+            let line = format!("where g.s == {value}");
+            assert_eq!(where_tests(&line), [("g.s", value)], "{line}");
+            let line = format!("where {value} == 1");
+            assert_eq!(where_tests(&line), [(value, "1")], "{line}");
+        }
+        // `and` is a joint in lower case only.
+        assert!(where_tests("where g.k == and x").is_empty());
+        assert_eq!(where_tests("where g.k == AND x"), [("g.k", "AND")]);
     }
 }
