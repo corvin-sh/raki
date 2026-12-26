@@ -35328,6 +35328,24 @@ mod spec_format_tests {
                 ),
                 [owned(NAME_UNKNOWN_ATTRIBUTE, &format!("m.Button.{word}"))],
             );
+            // The same on the other line kinds: a `must_not`, a `should`, a
+            // `may` and a `post` line with such a property is an attribute
+            // line too.
+            for kind in ["must_not", "should", "may", "post"] {
+                assert_eq!(
+                    warnings(words, &format!("  {kind} {word} == 1\n")),
+                    [owned(NAME_UNKNOWN_ATTRIBUTE, word)],
+                    "`{kind} {word} == 1`, base with such a line: {words}"
+                );
+                assert_eq!(
+                    warnings(
+                        words,
+                        &format!("  subject s.b : m.Button\n  {kind} {word} == 1\n")
+                    ),
+                    [owned(NAME_UNKNOWN_ATTRIBUTE, &format!("m.Button.{word}"))],
+                    "`{kind} {word} == 1` under `m.Button`, base with such a line: {words}"
+                );
+            }
         }
         // A block whose only line is a `pre` or an `always` line, under a
         // declared term that the base uses under another full type.
@@ -35341,7 +35359,10 @@ mod spec_format_tests {
                 [owned(NAME_UNKNOWN_ENTITY, "other.Button")],
             );
         }
-        // And it is compared as one: the base uses `s.size` under `s.a`.
+        // An attribute line beside a `pre` or an `always` line gets the
+        // subject checks as before: the base uses `s.size` under `s.a`, so
+        // it is `not_under_subject` under `s.b` and `no_subject` in a block
+        // with no subject.
         assert_eq!(
             warnings(
                 false,
