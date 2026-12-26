@@ -43,7 +43,7 @@ use std::process::Output;
 const MANIFEST: &str = "manifest.txt";
 
 /// Number of rows the test asserts.
-const EXPECTED_ASSERTED: usize = 13;
+const EXPECTED_ASSERTED: usize = 15;
 
 /// Number of gap rows per closing issue (`open`: no issue closes the row).
 /// `#510 with #506` counts for `#510`.
@@ -51,8 +51,8 @@ const EXPECTED_GAPS: [(&str, usize); 5] = [
     ("#508", 0),
     ("#509", 5),
     ("#510", 2),
-    ("#511", 4),
-    ("open", 4),
+    ("#511", 0),
+    ("open", 6),
 ];
 
 /// Number of rows whose outcome depends on something that is not declared.

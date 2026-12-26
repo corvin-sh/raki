@@ -7849,7 +7849,11 @@ fn format_proposed_conflict_line(proposed: &ProposedConflict<'_>) -> String {
         "conflict {} [{}] proposed={} others={} {}",
         proposed.conflict.id,
         proposed.conflict.kind.stable_name(),
-        proposed.fragment_claims.join(","),
+        if proposed.fragment_claims.is_empty() {
+            "-".to_owned()
+        } else {
+            proposed.fragment_claims.join(",")
+        },
         if others.is_empty() {
             "-".to_owned()
         } else {
@@ -7955,6 +7959,10 @@ struct ProposeChecked {
     base_status: hueraki_solver::SolverStatus,
     /// The solver diagnostics of that base solve.
     base_diagnostics: Vec<String>,
+    /// The `undecided closed domain` diagnostics of the solve of the
+    /// candidate: its domain search stopped at the step limit (ADR-0040
+    /// section 3), so "no conflict" says nothing about the fragment.
+    candidate_undecided: Vec<String>,
     /// The name warnings of the fragment claims (issue #150, ADR-0027).
     /// Their lines are in `advisories` too.
     name_warnings: Vec<NameWarning>,
@@ -7994,9 +8002,10 @@ impl ProposeChecked {
     }
 
     /// The status of the read-only form (issue #218): as [`Self::status`],
-    /// but never `ok` on a base whose solver status is Unknown. A fragment
-    /// that shows no conflict and no claim above the cap could then not be
-    /// judged: `unknown`, exit 1.
+    /// but never `ok` on a base whose solver status is Unknown, nor when the
+    /// domain search of the candidate stopped (ADR-0040 section 3). A
+    /// fragment that shows no conflict and no claim above the cap could
+    /// then not be judged: `unknown`, exit 1.
     ///
     /// With `--strict-names` (issue #150, ADR-0027 section 4) a run with a
     /// name warning is never `ok` either: `name_warnings`, exit 1. A
@@ -8008,7 +8017,9 @@ impl ProposeChecked {
             SpecStatus::Ok if strict_names && !self.name_warnings.is_empty() => {
                 SpecStatus::NameWarnings
             }
-            SpecStatus::Ok if self.base_unknown() => SpecStatus::Unknown,
+            SpecStatus::Ok if self.base_unknown() || !self.candidate_undecided.is_empty() => {
+                SpecStatus::Unknown
+            }
             status => status,
         }
     }
@@ -8018,6 +8029,8 @@ impl ProposeChecked {
     /// `base_solver_diagnostics`. Both keys are absent for a Sat or Unsat
     /// base, so that report is unchanged. A fragment with a name warning
     /// (ADR-0027) also has `name_warnings`; the key is absent without one.
+    /// So is `candidate_solver_diagnostics`, the diagnostics of a stopped
+    /// domain search of the candidate.
     fn read_only_summary(&self) -> Vec<(&'static str, String)> {
         let mut summary = self.summary();
         if !self.name_warnings.is_empty() {
@@ -8034,20 +8047,37 @@ impl ProposeChecked {
                 json_string_array(self.base_diagnostics.iter()),
             ));
         }
+        if !self.candidate_undecided.is_empty() {
+            summary.push((
+                "candidate_solver_diagnostics",
+                json_string_array(self.candidate_undecided.iter()),
+            ));
+        }
         summary
     }
 
     /// The stdout line of the read-only text report for a base with solver
     /// status Unknown: the status and the first solver diagnostic, verbatim
     /// (`-` when the solver gave none). `None` for a Sat or Unsat base.
+    /// Then one `candidate: diagnostic=...` line for each diagnostic of a
+    /// stopped domain search of the candidate. `None` with no line.
     fn base_unknown_line(&self) -> Option<String> {
-        self.base_unknown().then(|| {
+        let base = self.base_unknown().then(|| {
             format!(
                 "base: status={:?} diagnostic={}",
                 self.base_status,
                 self.base_diagnostics.first().map_or("-", String::as_str)
             )
-        })
+        });
+        let lines: Vec<String> = base
+            .into_iter()
+            .chain(
+                self.candidate_undecided
+                    .iter()
+                    .map(|diagnostic| format!("candidate: diagnostic={diagnostic}")),
+            )
+            .collect();
+        (!lines.is_empty()).then(|| lines.join("\n"))
     }
 
     /// The verdict of the proposal record: `conflicts` or `ok`. A claim
@@ -8251,6 +8281,55 @@ fn read_fragment(fragment_arg: &str) -> (String, std::io::Result<String>) {
         open_regular_file(Path::new(fragment_arg)).and_then(read_claims_text)
     };
     (fragment_label(fragment_arg), read)
+}
+
+/// The conflicts of `candidate` that the spec does not have on its own
+/// (`base`), in their order. A conflict of the spec itself is not introduced
+/// by the fragment. A conflict between claims of the spec that the spec does
+/// not have on its own is: a declaration of the fragment made it (ADR-0040
+/// section 3).
+///
+/// Two conflicts are matched by the id without its hash, the claims, and
+/// the explanation with each assertion named by its claim only: the hash
+/// and the assertion ids depend on the lines of the assertions, which a
+/// proposal can move. The explanation tells two conflicts of one family
+/// between the same claims apart. One conflict of `base` accounts for one
+/// conflict of `candidate`.
+fn introduced_conflicts<'a>(
+    base: &[hueraki_core::Conflict],
+    candidate: &'a [hueraki_core::Conflict],
+) -> Vec<&'a hueraki_core::Conflict> {
+    let conflict_key = |conflict: &hueraki_core::Conflict| {
+        let id = conflict.id.to_string();
+        let family = id
+            .rsplit_once('_')
+            .map_or(id.as_str(), |(family, _)| family);
+        // Longest label first: a label can be the start of another.
+        let mut labels: Vec<&String> = conflict.assertion_labels.iter().collect();
+        labels.sort_by_key(|label| std::cmp::Reverse(label.len()));
+        let mut explanation = conflict.explanation.clone();
+        for label in labels {
+            let claim = label
+                .split_once("::")
+                .map_or(label.as_str(), |(claim, _)| claim);
+            explanation = explanation.replace(label.as_str(), claim);
+        }
+        (family.to_owned(), conflict.claims.clone(), explanation)
+    };
+    let mut base_conflicts: Vec<_> = base.iter().map(conflict_key).collect();
+    candidate
+        .iter()
+        .filter(|conflict| {
+            let key = conflict_key(conflict);
+            match base_conflicts.iter().position(|base| *base == key) {
+                Some(at) => {
+                    base_conflicts.swap_remove(at);
+                    false
+                }
+                None => true,
+            }
+        })
+        .collect()
 }
 
 /// The fragment checker of `raki propose` — issue #52, the agent "try
@@ -8795,7 +8874,8 @@ fn propose_check(
     // Issue #218: the base is solved on its own, without the fragment. A
     // base the solver cannot fully judge (status Unknown) makes "no
     // conflict" of the candidate say nothing about the fragment.
-    let base_result = solve_document(&base).result;
+    let base_report = solve_document(&base);
+    let base_result = base_report.result;
     let report = solve_document(&candidate);
     let inactive = inactive_claim_ids(&candidate.claims);
     let claims_map: BTreeMap<hueraki_core::ClaimId, hueraki_core::Claim> = candidate
@@ -8807,11 +8887,7 @@ fn propose_check(
     let owners = claim_owner_map(&candidate.claims);
 
     let mut conflicts: Vec<CheckedConflict> = Vec::new();
-    for conflict in &report.conflicts {
-        if conflict.claims.iter().all(|id| base_ids.contains(id)) {
-            // A conflict of the spec itself: not introduced by the fragment.
-            continue;
-        }
+    for conflict in introduced_conflicts(&base_report.conflicts, &report.conflicts) {
         let mut fragment_claims = Vec::new();
         let mut other_claims = Vec::new();
         for id in &conflict.claims {
@@ -8877,6 +8953,13 @@ fn propose_check(
         overlay,
         base_status: base_result.status,
         base_diagnostics: base_result.diagnostics,
+        candidate_undecided: report
+            .result
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.starts_with("undecided closed domain"))
+            .cloned()
+            .collect(),
         name_warnings,
     })
 }
@@ -14772,7 +14855,41 @@ fn printable_id(id: &str) -> String {
 fn solve_document(document: &hueraki_spec::ReqSpecDocument) -> hueraki_solver::SolverReport {
     let run_id = hueraki_core::SolverRunId::new(format!("solver_run_{}", document.module))
         .expect("module-derived solver run id must be valid");
-    hueraki_solver::solve_claims(&active_claims(&document.claims), run_id)
+    hueraki_solver::solve_claims_with_domains(
+        &active_claims(&document.claims),
+        &declared_domains(document),
+        run_id,
+    )
+}
+
+/// The closed domains of the declared attributes of a document, for the
+/// solver (ADR-0040 section 3): the `in` list of an `attr` line, else the
+/// values of its enum type. An attribute with neither has no domain. The
+/// document of a spec with an overlay spec or a candidate holds the
+/// declarations of every text, so every solver command reads the same ones.
+fn declared_domains(document: &hueraki_spec::ReqSpecDocument) -> hueraki_solver::DeclaredDomains {
+    let mut domains = hueraki_solver::DeclaredDomains::new();
+    for term in &document.terms {
+        for attribute in &term.attributes {
+            let values: Vec<hueraki_core::Value> = if !attribute.allowed.is_empty() {
+                attribute.allowed.clone()
+            } else if let hueraki_spec::AttributeType::Enum(name) = &attribute.ty {
+                document
+                    .enums
+                    .iter()
+                    .filter(|declared| &declared.name == name)
+                    .flat_map(|declared| &declared.values)
+                    .map(|value| hueraki_core::Value::String(value.clone()))
+                    .collect()
+            } else {
+                continue;
+            };
+            if !values.is_empty() {
+                domains.insert(&term.name, &attribute.name, values);
+            }
+        }
+    }
+    domains
 }
 
 fn print_conflicts(report: &hueraki_solver::SolverReport) {
@@ -27625,6 +27742,45 @@ mod tests {
             std::fs::create_dir_all(parent).expect("mkdir for write_file");
         }
         std::fs::write(&path, content).expect("write_file");
+    }
+
+    // ----- introduced_conflicts -----
+
+    /// One conflict of the spec accounts for one conflict of the candidate:
+    /// of two that are matched to it, the second is introduced. A conflict
+    /// whose assertions only moved is matched, one with another explanation
+    /// is not.
+    #[test]
+    fn one_conflict_of_the_base_accounts_for_one_conflict_of_the_candidate() {
+        let conflict = |line: u32, attribute: &str| {
+            let label = format!("claim_a::assertion_line_{line}");
+            hueraki_core::Conflict {
+                id: hueraki_core::ConflictId::new(format!("conflict_domain_{line:016x}"))
+                    .expect("conflict id"),
+                kind: hueraki_core::ConflictKind::HardContradiction,
+                claims: vec![hueraki_core::ClaimId::new("claim_a").expect("claim id")],
+                explanation: format!("no declared value of {attribute} is left: {label} forbids"),
+                assertion_labels: vec![label],
+                decision_required_from: Vec::new(),
+            }
+        };
+        let base = [conflict(1, "m.Arm.side")];
+        let candidate = [
+            conflict(12, "m.Arm.side"),
+            conflict(13, "m.Arm.side"),
+            conflict(14, "m.Arm.grip"),
+        ];
+        let introduced: Vec<&str> = introduced_conflicts(&base, &candidate)
+            .iter()
+            .map(|conflict| conflict.id.as_str())
+            .collect();
+        assert_eq!(
+            introduced,
+            [
+                "conflict_domain_000000000000000d",
+                "conflict_domain_000000000000000e"
+            ]
+        );
     }
 
     // ----- walk_directory -----

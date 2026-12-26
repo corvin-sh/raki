@@ -95,6 +95,11 @@ result is `Unknown`.
 Two assertions are compared when they have the same profile, the same
 attribute and overlapping subjects: see [Attribute identity](#attribute-identity).
 
+For an attribute with declared values the backend also decides closed-domain
+conflicts: rules that between them remove every declared value, such as
+`must_not a.side == left` and `must_not a.side == right` with
+`enum Hand = left, right` (see [Closed domains](#closed-domains)).
+
 ### Modality
 
 The solver reads the modality of an assertion (ADR-0005; ADR-0028 for `may`):
@@ -417,6 +422,94 @@ There is no flag that turns the rule off. A spec without a `may` line gives
 the same result and the same conflict ids as before. To find the claims of
 a spec that the rule affects, list its `may` lines
 (`grep -nE '^[[:space:]]*may[[:space:]]' <spec>`) and run `raki conflicts`.
+
+### Closed domains
+
+A declared attribute can have a **closed domain**
+([ADR-0040](adr/0040-declared-values-are-enforced.md)): the values of the
+`in` list of its `attr` line, else the values of its enum type. An attribute
+with neither has none, and neither has an attribute that no `term` declares
+or a property that is not typed by a `forall` line or a bound subject
+([reqspec.md](reqspec.md#closed-domains)).
+
+The passes above compare assertions two by two. Two rules that each forbid
+one of the two values of an enum do not contradict each other as a pair,
+and together they leave no value. The domain pass finds this:
+
+| Assertion | Removes from the domain |
+|---|---|
+| `must x == V` | every value but `V` |
+| `must x != V` | `V` |
+| `must_not x == V` | `V` |
+| `should`, `may`, `must_not x != V`, `contains`, a bound | nothing |
+
+Assertions are taken together when they have the same full attribute id and
+overlap two by two under the overlap test of the other passes: the same
+`forall` type or overlapping subjects (two bound subjects of one type are
+one), and guards that are not disjoint. A group is every largest such set.
+A rule without a guard is in a group with each guarded rule, and two rules
+with disjoint guards are never in one group.
+
+A group is a conflict when the values its `must !=` and `must_not ==`
+assertions remove are the whole domain. The conflict id starts with
+`conflict_domain_`, the kind is `hard_contradiction`, and the assertions of
+the conflict, which are its part of the unsat core, are every assertion of
+the group that removes a value and no other. Its claims and owners are
+those of these assertions.
+
+| Rules on `side`, with `enum Hand = left, right` | Result |
+|---|---|
+| `must_not a.side == left`, `must_not a.side == right` | conflict (`conflict_domain_`) |
+| `must a.side != left`, `must a.side != right` | conflict (`conflict_domain_`) |
+| the same with `enum Hand = left, right, both` | no conflict |
+| `where a.kind == x` + `must_not a.side == left`, `where a.kind == y` + `must_not a.side == right` | no conflict: disjoint guards |
+| `must a.side == left`, `must a.side == right` | conflict (`conflict_equality_`), reported once |
+
+A group that is left without a value through a `must ==` holds a pair the
+equality pass reports: two `must ==` with different values, or a `must ==`
+against an assertion that removes its value. It is not reported a second
+time. A domain conflict whose assertions are those of a conflict that is
+reported already is dropped as well.
+
+The equality pass compares the text of two values, and on a declared `Float`
+one value can have two texts: `0` and `-0.0`, or two integer literals that
+round to one float. A `must ==` with one text against a `must !=` or a
+`must_not ==` with the other is not seen by the equality pass, so the domain
+pass reports it, once: a `conflict_domain_` conflict of kind
+`hard_contradiction` with the two assertions of the pair. It is left out
+when a domain conflict of a group holds both assertions already.
+
+| Rules on `f`, with `attr f : Float in 0, 1` | Result |
+|---|---|
+| `must g.f == 0`, `must_not g.f == -0.0` | conflict (`conflict_domain_`), reported once |
+| `must g.f == -0.0`, `must_not g.f == 0` | conflict (`conflict_domain_`), reported once |
+| `must g.f == 0`, `must_not g.f == 0` | conflict (`conflict_equality_`), as before |
+| `must g.f == 0`, `must g.f == -0.0` | conflict (`conflict_equality_`), as without declarations |
+
+Groups that cannot remove every value are not searched. The search of one
+attribute takes at most 10 000 steps. When a step it still had to take is
+cut, the conflicts found until then are reported, the diagnostic
+`undecided closed domain of <attribute>: ...` is added, and the result is
+`Unknown` when no conflict is found, never Sat. A search that ends by
+itself, also on its last allowed step, adds no diagnostic. A read-only
+`raki propose` whose candidate has this diagnostic is never `ok`
+(`docs/reference/cli.md`, "Undecided closed domain").
+
+The value of a rule is matched to a declared value as the parser matches it
+to the `in` list, so every rule that `raki check` accepts takes part. The
+match is exact for a declared `Integer`, `String` or `Bool`
+(`9007199254740992` and `9007199254740993` are two values) and numeric for
+a declared `Float`: an integer literal is its float, also above 2^53, and
+`-0.0` is `0`. An infinite `Float` (`inf`, `1e999`) is a number like any
+other here: it equals itself and its sign matters, so `-inf` and `inf` are
+two values, and `must_not g.f == 1` with `must_not g.f == 1e999` on
+`Float in 1, 1e999` is a domain conflict. The numeric-bound pass does not
+read an infinite value, as before.
+
+A value that is not in the domain takes no part; the parser refuses it
+where it is written ([reqspec.md](reqspec.md#the-value-checks)). A spec
+without `term` and `enum` lines has no domain: its result and its conflict
+ids are what they were.
 
 ### Profile
 

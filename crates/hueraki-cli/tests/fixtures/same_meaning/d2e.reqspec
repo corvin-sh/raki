@@ -18,8 +18,8 @@ policy claim_a
   priority P0
   source note
 {
-  subject body.hand
-  must_not body.side == right
+  subject body.hand : Hand
+  must_not side == right
 }
 
 requirement claim_b
@@ -27,6 +27,10 @@ requirement claim_b
   priority P1
   source note
 {
-  subject body.hand
-  must_not body.side == left
+  subject body.hand : Hand
+  must_not side == left
 }
+
+enum Side = left, right
+term Hand owner sam "A hand of a body."
+  attr side : Side

@@ -493,8 +493,10 @@ enum <Name> = <value>[, <value>...]
   name of an `enum` of the spec.
 - `in` gives the allowed values of the attribute, written as in an
   assertion. Each has the type of the attribute; for an enum type each is a
-  value of the enum. `List` and `Map` take none. Allowed values are
-  validated and stored; assertions are not checked against them.
+  value of the enum. `List` and `Map` take none. A rule or a `where` test
+  that compares the attribute with `==` or `!=` must name one of them (see
+  [The value checks](#the-value-checks)), and they are the closed domain of
+  the attribute for the solver ([Closed domains](#closed-domains)).
 - A value of an `enum` is a bare word (letters, digits, `_`, `-`, `.`,
   starting with a letter or `_`) that is not a number, `true` or `false`.
   An enum has at least one value and no value twice.
@@ -589,11 +591,140 @@ declares; a `forall` type that names no term; a block with a `subject` line
 that names no term and no `forall` (see
 [A subject bound to a term](#a-subject-bound-to-a-term-subject-name--term));
 operators other than
-`==` and `!=`; the `where` guard; values of an attribute whose type is not
-an enum. Unknown names are reported by `raki propose` only
+`==` and `!=`, save for the kind of the value of a bound (next section).
+Unknown names are reported by `raki propose` only
 ([Name check](reference/cli.md#name-check-of-propose)). A
-declaration adds no claim and no assertion: `conflicts`, `resolve` and the
-conflict identity do not read it.
+declaration adds no claim and no assertion, and the conflict identity does
+not read it. The solver reads the closed domains of the declared attributes
+([Closed domains](#closed-domains)) and nothing else of a declaration.
+
+#### The value checks
+
+A declared type and a declared `in` list are enforced
+([ADR-0040](adr/0040-declared-values-are-enforced.md)). A rule with `==` or
+`!=` on a declared attribute, and a `==` or `!=` test of a `where` line on
+one, is checked in this order; the first check that fails is the error.
+
+1. **Enum.** On an attribute whose type is an enum the value is a value of
+   the enum (the section above).
+2. **Kind.** On a `Bool` attribute the value is `true` or `false`; on an
+   `Integer` attribute it is an integer literal. Both are written bare.
+3. **Allowed values.** On an attribute with an `in` list the value is one
+   of the list.
+
+A rule with a bound (`<`, `<=`, `>`, `>=`) on a `Bool` or an `Integer`
+attribute gets check 2 only. A value on a `Float`, `String`, `List` or `Map`
+attribute without an `in` list is not checked.
+
+A value is read the same way on an `attr ... in` line, in a rule and in a
+`where` test. A double-quoted value is a `String` whatever it holds: `"true"`
+is no `Bool` and `"3"` is no `Integer`. An integer literal is a `Float`
+value (`1` is `1.0`), and an infinite `Float` (`inf`, `1e999`) is accepted.
+An error names a number as it is written: `007` and `3.50`, not `7` and
+`3.5`.
+
+**Tests of a `where` line.** A test is three words: a path, `==` or `!=`,
+and a value. Parentheses around a test, a value or a group of tests are not
+part of a word, and `and`, `or` and `&&` join tests, so every one of these
+lines has the test `b.color == redd`: `where b.color == redd`,
+`where b.color == "redd"`, `where (b.color == redd)`,
+`where b.color == redd and b.size == 1`,
+`where b.color == red or b.color == redd`. Under `forall` lines the path is
+`v.<attr-name>`, and the test is checked when exactly one `forall` line of
+the block binds `v`; under a bound subject the whole path is the attribute
+name. The error is on the line of the `where`. Not read: a test written
+without spaces (`b.color==redd`), a test whose value has a parenthesis of
+its own (`rgb(1)`), and a value that is a path of a `forall` variable of the
+block (`where b.size == b.ttl`).
+
+```sh
+cat > values.reqspec <<'EOF'
+module ui
+person sam {
+  email = "sam@example.com"
+}
+priority P1 = 1
+source note = markdown("docs/ui.md") lines 1..3
+enum Color = red, green, blue
+term Button owner sam "A button of the interface."
+  attr color : Color
+  attr on : Bool
+  attr size : Integer
+  attr r : Integer in 0, 255
+requirement red_buttons
+  owner sam
+  priority P1
+  source note
+{
+  forall b : ui.Button
+  where b.color == redd
+  where b.on == "yes"
+  must b.size == "3"
+  must b.r == 300
+  must b.size <= 1.5
+}
+EOF
+raki check values.reqspec   # exit 1
+# stderr: line 19: value "redd" of attribute "Button.color" is not in enum "Color"; did you mean "red"?
+# stderr: line 20: value "yes" of attribute "Button.on" is not of type Bool (expected true or false)
+# stderr: line 21: value "3" of attribute "Button.size" is not of type Integer (a quoted value is a String; write 3)
+# stderr: line 22: value "300" of attribute "Button.r" is not an allowed value (allowed: 0, 255)
+# stderr: line 23: value "1.5" of attribute "Button.size" is not of type Integer (expected a whole number)
+```
+
+Each of these lines is a parse error, as a value outside an enum is. A spec
+that declares a type or an `in` list and passed `raki check` before these
+checks existed can be refused now: correct the value, or add it to the
+`enum` or to the `in` list.
+
+#### Closed domains
+
+An attribute with an `in` list, or with an enum type, has a **closed
+domain**: the values of the list, else the values of the enum. Rules that
+between them remove every value of the domain cannot all hold, and
+`raki conflicts` reports them as one conflict whose id starts with
+`conflict_domain_`:
+
+```sh
+cat > hand.reqspec <<'EOF'
+module body
+person sam {
+  email = "sam@example.com"
+}
+person rita {
+  email = "rita@example.com"
+}
+priority P1 = 1
+source note = markdown("docs/body.md") lines 1..3
+enum Hand = left, right
+term Arm owner sam "An arm of a body."
+  attr side : Hand
+requirement not_left
+  owner sam
+  priority P1
+  source note
+{
+  forall a : body.Arm
+  must_not a.side == left
+}
+requirement not_right
+  owner rita
+  priority P1
+  source note
+{
+  forall a : body.Arm
+  must a.side != right
+}
+EOF
+raki conflicts hand.reqspec   # exit 1
+# stdout: conflict=conflict_domain_
+# stdout: kind=hard_contradiction owners=rita@example.com,sam@example.com assertions=claim_not_left::assertion_line_19,claim_not_right::assertion_line_27
+# stdout: no declared value of body.Arm.side is left (declared: left, right)
+```
+
+With `enum Hand = left, right, both` the same two rules leave `both` and
+there is no conflict. Which rules remove a value and which rules are taken
+together is in [solver.md](solver.md#closed-domains).
 
 #### Adding attributes to a term
 
@@ -669,6 +800,13 @@ Each is a parse error on the line named (`line M: <message>`).
 | `enum` | `duplicate enum "<Name>" (first at line N)` |
 | assertion | `value "<value>" of attribute "<Term>.<attr>" is not in enum "<Enum>"; did you mean "<near>"?` |
 | assertion | `value "<value>" of attribute "<Term>.<attr>" is not in enum "<Enum>" (allowed: <values>)` |
+| assertion | `value "<value>" of attribute "<Term>.<attr>" is not of type Bool (expected true or false)` |
+| assertion | `value "<value>" of attribute "<Term>.<attr>" is not of type Integer (expected a whole number)` |
+| assertion | `value "<value>" of attribute "<Term>.<attr>" is not of type <Type> (a quoted value is a String; write <value>)` |
+| assertion | `value "<value>" of attribute "<Term>.<attr>" is not an allowed value (allowed: <values>)` |
+
+The six `assertion` messages are given for a rule on its line and for a
+test of a `where` line on the line of the `where`.
 
 When the two lines of a `duplicate term` or `duplicate attribute` message
 are in two texts, `raki propose` and `raki check --overlay-spec` name the
@@ -710,6 +848,11 @@ What a bound subject turns on:
   of the term whose type is an enum must name a value of the enum, as under
   `forall`. The declarations may stand after the claim, in the
   `--overlay-spec` file or, for `raki propose`, in the candidate.
+- **The other value checks and the closed domain.** The kind of a value on
+  a `Bool` or an `Integer` attribute, the `in` list of an attribute and the
+  closed domain of an attribute hold under a bound subject as under
+  `forall`; see [The value checks](#the-value-checks) and
+  [Closed domains](#closed-domains).
 - **The name check of `raki propose`.** An attribute the term does not
   declare gives the warning `unknown_attribute` with the term and its
   declared attributes; see
