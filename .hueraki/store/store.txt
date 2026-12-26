@@ -39706,8 +39706,8 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-565
 file: crates/hueraki-spec/src/lib.rs
-line-start: 3627
-line-end: 3634
+line-start: 3631
+line-end: 3638
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-26
 evidence-digest: 5f9513829b9c9011
@@ -49064,13 +49064,13 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-GUARD-ENUM-WORD
 file: crates/hueraki-spec/src/lib.rs
-line-start: 2926
-line-end: 2972
+line-start: 2930
+line-end: 2979
 symbol: where_tests
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-26
-evidence-digest: 0d7e72cc02642d0c
+evidence-digest: 760edd1228f1e500
 claim: claim_guard_enum_word_outside_enum_refused
 span-kind: impl
 
@@ -49375,6 +49375,19 @@ span-kind: test
 
 type: lineage
 invariant-id: REQ-INV-VALUE-READ-ONE-WAY
+file: crates/hueraki-cli/tests/value_reading.rs
+line-start: 520
+line-end: 541
+symbol: or_in_any_letter_case_between_an_operator_and_a_word_gives_no_test
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-26
+evidence-digest: 240f6d230fd1d97e
+claim: claim_value_is_read_one_way_in_guard_in_list_and_rule
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-VALUE-READ-ONE-WAY
 file: crates/hueraki-solver/src/lib.rs
 line-start: 1014
 line-end: 1160
@@ -49532,13 +49545,13 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-VALUE-READ-ONE-WAY
 file: crates/hueraki-spec/src/lib.rs
-line-start: 2926
-line-end: 2972
+line-start: 2930
+line-end: 2979
 symbol: where_tests
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-26
-evidence-digest: 0d7e72cc02642d0c
+evidence-digest: 760edd1228f1e500
 claim: claim_value_is_read_one_way_in_guard_in_list_and_rule
 span-kind: impl
 
@@ -49578,5 +49591,18 @@ anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-26
 evidence-digest: c0be5a18294e13a4
+claim: claim_value_is_read_one_way_in_guard_in_list_and_rule
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-VALUE-READ-ONE-WAY
+file: crates/hueraki-spec/src/lib.rs
+line-start: 16524
+line-end: 16556
+symbol: where_tests_reads_or_in_any_letter_case_as_a_joint
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-26
+evidence-digest: b2f4ee74233cf063
 claim: claim_value_is_read_one_way_in_guard_in_list_and_rule
 span-kind: test

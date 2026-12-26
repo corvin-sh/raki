@@ -23,6 +23,9 @@ All notable changes to this project are recorded here.
     path and no value of a test: `where g.k == || x` has no test, as with
     `&&` or `or` in that place, and is no longer refused on an `Integer`
     attribute.
+  - The word `or` on a `where` line is a joint in any letter case (`OR`,
+    `Or`), as the solver reads it: `where g.k == OR x` now has no test and
+    is no longer refused on an `Integer` attribute.
 - Declared values are enforced
   ([ADR-0040](docs/adr/0040-declared-values-are-enforced.md)). **A spec with
   `term` or `enum` lines that passed `raki check` can now be refused, and one

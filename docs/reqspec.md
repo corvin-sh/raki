@@ -636,8 +636,8 @@ allowed value as the `attr` line wrote it.
 
 **Tests of a `where` line.** A test is three words: a path, `==` or `!=`,
 and a value. Parentheses around a test, a value or a group of tests are not
-part of a word, and `and`, `or` and `&&` join tests, so every one of these
-lines has the test `b.color == redd`: `where b.color == redd`,
+part of a word, and `and`, `or`, `&&` and `||` join tests, so every one of
+these lines has the test `b.color == redd`: `where b.color == redd`,
 `where b.color == "redd"`, `where (b.color == redd)`,
 `where b.color == redd and b.size == 1`,
 `where b.color == red or b.color == redd`. Under `forall` lines the path is
@@ -657,7 +657,9 @@ double quotes it is text: `where g.s == "a&&b"` has one test, with the value
 path and no value: the words on its two sides are no test, so
 `where g.k == || x` has no test, as `where g.k == && x` and
 `where g.k == or x` have none, while `where g.k == x || g.j == 5` has the
-tests `g.k == x` and `g.j == 5`.
+tests `g.k == x` and `g.j == 5`. The word `or` is read as a joint in any
+letter case (`OR`, `Or`), as the solver reads it, so `where g.k == OR x`
+has no test either; `and` is a joint in lower case only.
 
 ```sh
 cat > values.reqspec <<'EOF'
