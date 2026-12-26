@@ -16450,6 +16450,13 @@ term Button owner omar \"A button of the interface.\"
         for body in [rule("9223372036854775808"), guard("9223372036854775808")] {
             assert_eq!(glossary_errors(&spec(&body)), one_error(13, message));
         }
+        // The hint for a quoted large whole number: the quoted text is a
+        // `String`, and the hint names the number to write in its place.
+        let message = "value \"18446744073709551615\" of attribute \"G.f\" is not of type Integer (a quoted value is a String; write 18446744073709551615)";
+        let quoted = format!("\"{LARGE}\"");
+        for body in [rule(&quoted), guard(&quoted)] {
+            assert_eq!(glossary_errors(&spec(&body)), one_error(13, message));
+        }
         // A whole number inside the range next to it is shown as before.
         let mixed = format!(
             "{GLOSSARY_HEAD}{}{}",
@@ -16485,6 +16492,12 @@ term Button owner omar \"A button of the interface.\"
         for (allowed, shown) in [
             ("7, 7", "7"),
             ("18446744073709551615, 18446744073709551615", LARGE),
+            // Two literals that are one float are a duplicate: the message
+            // shows the second one.
+            (
+                "18446744073709551615, 18446744073709551616",
+                "18446744073709551616",
+            ),
         ] {
             assert_eq!(
                 glossary_errors(&format!("{GLOSSARY_HEAD}{}", term(allowed))),
