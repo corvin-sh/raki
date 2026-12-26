@@ -6930,6 +6930,19 @@ adversarial-coverage: optional
 claim: claim_conflicts_text_names_undecided_contains_pair
 
 type: invariant
+id: REQ-INV-634
+title: lineage attach and lineage attach --remove answer a missing invariant, span or symbol with exit 1 and not_found
+seam: model
+kind: validation
+detection: manual
+confidence: 3
+upstream-ref: claim:claim_lineage_attach_missing_target_is_not_found
+enforcement-mechanism: runtime-check
+status: implemented
+adversarial-coverage: optional
+claim: claim_lineage_attach_missing_target_is_not_found
+
+type: invariant
 id: REQ-INV-BOUND-SUBJECT
 title: A subject bound to a term is checked and compared as a forall block of that type
 seam: model
@@ -47132,6 +47145,45 @@ attributed-by: solve-crew@hueraki.dev
 date: 2026-12-26
 evidence-digest: 67bdb6a09623372c
 claim: claim_conflicts_text_names_undecided_contains_pair
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-634
+file: crates/hueraki-cli/src/main.rs
+line-start: 18070
+line-end: 18582
+symbol: lineage_attach
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-26
+evidence-digest: 02ad51dba096bc59
+claim: claim_lineage_attach_missing_target_is_not_found
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-634
+file: crates/hueraki-cli/src/main.rs
+line-start: 18707
+line-end: 18924
+symbol: lineage_attach_remove
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-26
+evidence-digest: 56f930dfce694f0a
+claim: claim_lineage_attach_missing_target_is_not_found
+span-kind: impl
+
+type: lineage
+invariant-id: REQ-INV-634
+file: crates/hueraki-cli/tests/exit_codes.rs
+line-start: 1184
+line-end: 1289
+symbol: lineage_attach_and_remove_answer_not_found_with_exit_1
+anchor: symbol
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-26
+evidence-digest: 886bb24f3ff2b871
+claim: claim_lineage_attach_missing_target_is_not_found
 span-kind: test
 
 type: lineage

@@ -3370,6 +3370,10 @@ policy symbol_span_digest_is_of_definition_lines
 
 source adr0009_l56_60 = markdown("docs/adr/0009-symbol-anchored-lineage-spans.md") lines 56..60 hash "96fbd9263d58b77e"
 
+# Issue #547: "refused" in the name of this claim is the plain word of its
+# source. The run is no `refused` run of claim_exit_2_means_refused: its
+# exit code 1 is the `not_found` answer of
+# claim_lineage_attach_missing_target_is_not_found.
 policy symbol_attach_refused_without_single_definition
   owner cli_crew
   priority P0
@@ -3839,18 +3843,42 @@ policy unknown_command_prints_no_help_on_stdout
   must c.unknown_command_stdout == empty
 }
 
-source adr0011_l75_84 = markdown("docs/reference/cli.md") lines 1763..1763 hash "c94f1b986e186fe7"
+source adr0011_l75_84 = markdown("docs/reference/cli.md") lines 1763..1763 hash "6c7c4e53a20ea551"
 
 # Narrowed by issue #238: `must c.exit_2_meanings == 1` is cut. The original
 # body is claim_exit_2_means_refused_one_meaning in raki-proposals.reqspec.
+# Issue #547: the rule names its exception. A `lineage attach` or
+# `lineage attach --remove` call that names an invariant, a span or a symbol
+# that is not there is no refused run: it exits 1 with status `not_found`
+# (claim_lineage_attach_missing_target_is_not_found). The guard was
+# `c.arguments == parsed_and_command_declined`; both claims now test
+# `declined_call` and state `refusal_exit_code` of one type.
 policy exit_2_means_refused
   owner cli_crew
   priority P0
   source adr0011_l75_84
 {
   forall c : raki.RefusedCall
-  where c.arguments == parsed_and_command_declined
+  where c.declined_call == any_parsed_call_but_lineage_attach_naming_a_missing_invariant_span_or_symbol
   must c.refusal_exit_code == 2
+}
+
+# Issue #547: this is the exception that claim_exit_2_means_refused names.
+# `lineage attach` and `lineage attach --remove` answer an invariant, a span
+# or a symbol that is not there with exit 1 and status `not_found`, and write
+# nothing. The three `invariant` commands (`remove`, `rename`, `defer`
+# without `--claim`) stay under the general rule: an unknown id exits 2. Both
+# claims test `declined_call` and state `refusal_exit_code` of one type.
+policy lineage_attach_missing_target_is_not_found
+  owner cli_crew
+  priority P0
+  source adr0011_l75_84
+{
+  forall c : raki.RefusedCall
+  where c.declined_call == lineage_attach_naming_a_missing_invariant_span_or_symbol
+  must c.refusal_exit_code == 1
+  must c.declined_call_status == not_found
+  must c.declined_call_store == unchanged
 }
 
 source adr0011_l90_92 = markdown("docs/reference/cli.md") lines 101..102 hash "d081ce229f752bb9"
