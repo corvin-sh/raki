@@ -104,6 +104,9 @@ source adr0031_exit_codes = markdown("docs/adr/0031-public-surface-and-contract-
 # `other_exit_codes_are_unchanged` and `closure_error_is_outside_result_band`.
 # Every command ends with 0, 1 or 2; 141 (stdout closed by the reader) is not
 # a result of a command.
+# Issue #533: the table holds for every process, the MCP server too. The one
+# line with an exception, `closed_stdout_exit_code`, is now
+# claim_closed_stdout_ends_a_command_with_141.
 policy exit_codes_are_ok_findings_error
   owner cli_crew
   priority P0
@@ -116,8 +119,20 @@ policy exit_codes_are_ok_findings_error
   must t.exit_2_meaning == raki_error
   must t.solver_unknown_exit_code == 1
   must t.any_other_code_maps_to == 2
-  must t.closed_stdout_exit_code == 141
   must t.closed_stdout_is_a_result == no
+}
+
+# Issue #533: cut from claim_exit_codes_are_ok_findings_error. The rule names
+# its exception, the MCP server: a stdout that can no longer be written ends
+# it with 0 (claim_mcp_end_of_input_exits_0).
+policy closed_stdout_ends_a_command_with_141
+  owner cli_crew
+  priority P0
+  source adr0031_exit_codes
+{
+  forall t : raki.ExitCodeTable
+  where t.process == any_command_but_the_mcp_server
+  must t.closed_stdout_exit_code == 141
 }
 
 source adr0031_error_detail = markdown("docs/adr/0031-public-surface-and-contract-v1.md") lines 96..137 hash "54fa0527b3dbc0f6"
@@ -504,14 +519,20 @@ policy stderr_failure_never_panics
 }
 source mcp_apply_token_adr = markdown("docs/adr/0016-raki-mcp-stdio-server.md") lines 168..174
 
+# Issue #533: this is the exception that
+# claim_mcp_tool_argument_is_one_argv_item names: the approval token of
+# `apply` goes to the stdin of the child. Both claims now state
+# `mcp_tool_argument_mapping` of one type.
 policy mcp_apply_token_not_on_argv
   owner cli_crew
   priority P0
   source mcp_apply_token_adr
 {
-  forall c : raki.McpApplyChild
+  forall c : raki.McpChildProcess
+  where c.mcp_tool_argument == approval_token_of_apply
   must_not c.child_argv contains approval_token
   must_not c.child_argv contains "--token"
+  must c.mcp_tool_argument_mapping == child_stdin_and_no_argv_item
 }
 source spec_write_hardening_adr = markdown("docs/adr/0015-propose-approve-apply.md") lines 170..182
 
@@ -2841,14 +2862,19 @@ policy mcp_message_is_one_line_of_at_most_1_mib
 
 source adr0016_l54_55 = markdown("docs/adr/0016-raki-mcp-stdio-server.md") lines 54..55 hash "c3c7896d8e81666e"
 
+# Issue #533: this is the exception that
+# claim_closed_stdout_ends_a_command_with_141 names: a closed stdout ends the MCP server with 0, and every other command
+# with 141. Both claims now state `closed_stdout_exit_code` of one type.
 policy mcp_end_of_input_exits_0
   owner cli_crew
   priority P1
   source adr0016_l54_55
 {
-  forall s : raki.McpServerEnd
+  forall s : raki.ExitCodeTable
+  where s.process == the_mcp_server
   must s.mcp_end_of_input_exit_code == 0
   must s.mcp_unwritable_stdout_exit_code == 0
+  must s.closed_stdout_exit_code == 0
 }
 
 source adr0016_l59_69 = markdown("docs/adr/0016-raki-mcp-stdio-server.md") lines 59..69 hash "33451a775d814b42"
@@ -3010,14 +3036,30 @@ source adr0016_l157_167 = markdown("docs/adr/0016-raki-mcp-stdio-server.md") lin
 # one_after_another_without_timeout` are cut. The original body is
 # claim_mcp_tool_call_runs_a_child_without_shell_spawn_and_timeout in
 # raki-proposals.reqspec.
+# Issue #533: the rule holds for every child, the one of `apply` too. The one
+# line with an exception, `mcp_tool_argument_mapping`, is now
+# claim_mcp_tool_argument_is_one_argv_item.
 policy mcp_tool_call_runs_a_child_without_shell
   owner cli_crew
   priority P0
   source adr0016_l157_167
 {
   forall c : raki.McpChildProcess
-  must c.mcp_tool_argument_mapping == one_argv_item_each
   must c.mcp_child_stdout == read_by_server_and_never_copied
+}
+
+# Issue #533: cut from claim_mcp_tool_call_runs_a_child_without_shell. The
+# rule holds for the tool arguments that are not written to the stdin of the
+# child and names its exception, the approval token of `apply`, which is
+# never an argv item (claim_mcp_apply_token_not_on_argv).
+policy mcp_tool_argument_is_one_argv_item
+  owner cli_crew
+  priority P0
+  source adr0016_l157_167
+{
+  forall c : raki.McpChildProcess
+  where c.mcp_tool_argument == any_not_written_to_child_stdin
+  must c.mcp_tool_argument_mapping == one_argv_item_each
 }
 
 source adr0016_l177_181 = markdown("docs/adr/0016-raki-mcp-stdio-server.md") lines 176..180 hash "1d1eb50f7aa3cb01"
@@ -3755,13 +3797,16 @@ policy new_title_over_120_chars_is_refused
 
 source adr0011_l61_68 = markdown("docs/reference/cli.md") lines 1767..1774 hash "966fd9000fd1d505"
 
+# Issue #533: the rule now holds for the single-value flags its source lists
+# and names its exception, `--inbox` of `ingest`: given twice it warns and the
+# last value counts (claim_ingest_inbox_filters_to_one_owner).
 policy single_value_flag_given_twice_is_usage_error
   owner cli_crew
   priority P0
   source adr0011_l61_68
 {
-  forall c : raki.RepeatedFlagCall
-  where c.repeated_flag == single_value
+  forall c : raki.SingleValueFlagCall
+  where c.single_value_flag == one_the_reference_lists
   must c.repeated_flag_exit_code == 2
   must c.repeated_flag_written_files == 0
   must c.closure_repeatable_flags == claim_and_callers
@@ -3885,12 +3930,17 @@ policy store_error_path_never_writes_store
 
 source adr0011_l143_145 = markdown("docs/reference/cli.md") lines 1840..1843 hash "013e5581f998bf32"
 
+# Issue #533: this is the exception that
+# claim_invariant_subcommands_have_no_json_output names: `invariant promote`
+# is one of the store commands with `--format json`. Both claims now state
+# `json_output_lines` of one type.
 policy store_commands_accept_format_json
   owner cli_crew
   priority P1
   source adr0011_l143_145
 {
   forall c : raki.StoreCommandFormat
+  where c.store_command == one_that_accepts_format_json
   must c.format_default == text
   must c.json_output_lines == 1
   must c.json_exit_code == exit_code_of_text_mode
@@ -4581,15 +4631,19 @@ policy version_is_last_summary_key
 
 source adr0012_l138_140 = markdown("docs/adr/0012-store-write-lock-and-expect-version.md") lines 138..140 hash "66c186bb51446149"
 
+# Issue #533: the rule now names the three subcommands it holds for, so
+# `invariant promote` is its exception: promote accepts `--format json` and
+# prints one envelope line (claim_store_commands_accept_format_json).
 policy invariant_subcommands_have_no_json_output
   owner cli_crew
   priority P1
   source adr0012_l138_140
 {
-  forall c : raki.InvariantWriteCall
-  where c.invariant_subcommand != add
+  forall c : raki.StoreCommandFormat
+  where c.store_command == invariant_defer_remove_or_rename
   must c.invariant_command_json_output == none
   must c.invariant_command_printed_version == none
+  must c.json_output_lines == 0
 }
 
 source adr0012_l153_156 = markdown("docs/adr/0012-store-write-lock-and-expect-version.md") lines 153..156 hash "782f1740f2c68195"
@@ -5551,12 +5605,17 @@ policy ingest_emit_reqspec_writes_the_projection
 
 source projection_l207_220 = markdown("docs/reqspec-projection.md") lines 207..220 hash "afd5f0a3e65c4ce3"
 
+# Issue #533: this is the exception that
+# claim_single_value_flag_given_twice_is_usage_error names: a repeated
+# `--inbox` is no usage error. Both claims now state `repeated_flag_exit_code`
+# of one type.
 policy ingest_inbox_filters_to_one_owner
   owner cli_crew
   priority P1
   source projection_l207_220
 {
-  forall i : raki.IngestRun
+  forall i : raki.SingleValueFlagCall
+  where i.single_value_flag == inbox_of_ingest
   must i.ingest_inbox_token == handle_or_email_resolved_through_alignment_toml
   must i.ingest_inbox_report == findings_whose_resolved_owner_is_the_matched_owner
   must i.ingest_inbox_unknown_token_stderr == not_found_in_alignment_toml_warning
@@ -5564,6 +5623,7 @@ policy ingest_inbox_filters_to_one_owner
   must i.ingest_inbox_unknown_token_unresolved_token == the_token
   must i.ingest_inbox_unknown_token_exit_code == 0
   must i.ingest_inbox_repeated_flag == warning_then_last_value
+  must i.repeated_flag_exit_code == exit_code_of_the_last_value_alone
 }
 
 source projection_l234_236 = markdown("docs/reqspec-projection.md") lines 236..238 hash "10ec6bd95fe1e515"
