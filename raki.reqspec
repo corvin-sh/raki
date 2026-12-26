@@ -1058,7 +1058,7 @@ policy propose_warns_on_term_under_new_full_type
   must t.new_full_type_default_propose_exit_code == unchanged
 }
 
-source propose_line_without_property_adr = markdown("docs/adr/0027-fragment-name-check-and-vocabulary.md") lines 143..147 hash "9a89b11713d9d347"
+source propose_line_without_property_adr = markdown("docs/adr/0027-fragment-name-check-and-vocabulary.md") lines 143..155 hash "ab4712a9fe9f3f70"
 
 policy propose_name_check_skips_lines_without_property
   owner cli_crew

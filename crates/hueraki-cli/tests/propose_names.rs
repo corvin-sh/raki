@@ -9,8 +9,10 @@
 //! The solver compares two assertions only when they are the same attribute
 //! under overlapping subjects. A fragment written in names the spec does not
 //! use is compared with nothing, and `propose` answered `ok`. It now warns
-//! on such a name, on stderr and in `diagnostics`, without changing stdout
-//! or the exit code; `--strict-names` makes the warning a failing status.
+//! on such a name on stderr. The text output on stdout and the exit code
+//! are unchanged; `--format json` carries the warning on stdout, in
+//! `diagnostics` and `summary.name_warnings`. `--strict-names` makes the
+//! warning a failing status.
 //!
 //! Each test runs the compiled `raki` binary (`env!("CARGO_BIN_EXE_raki")`)
 //! on specs it writes to a temp directory of its own. The JSON envelope is
@@ -1583,7 +1585,7 @@ fn declared_term_rule_holds_for_a_base_with_no_claim() {
 
 /// The header and the term `Order` with one attribute, and no claim.
 fn order_header() -> String {
-    format!("{HEADER}term Order owner al \"One purchase.\"\n  attr max_items : Integer\n")
+    order_term_header(&["max_items : Integer"])
 }
 
 /// One claim on `max_items` of an `Order`: `block` is the `forall` or the
