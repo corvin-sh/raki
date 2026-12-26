@@ -7364,3 +7364,20 @@ policy approve_refuses_changed_fragment_file
   must a.changed_fragment_check_order == after_proposal_state_and_spec_version_before_by_is_read
   must_not a.changed_fragment_approve_outcome == approved
 }
+
+source undecided_contains_pair_reference = markdown("docs/solver.md") lines 509..543 hash "0801050f321c2695"
+
+policy conflicts_text_names_undecided_contains_pair
+  owner cli_crew
+  priority P1
+  source undecided_contains_pair_reference
+{
+  forall p : raki.UndecidedContainsPair
+  must p.undecided_pair_default_text_names == both_claims_and_the_attribute
+  must p.undecided_pair_hint_for_different_forall_types == write_the_attribute_with_the_forall_variable_of_each_block
+  must p.undecided_pair_first_text_line == unchanged
+  must p.undecided_pair_json_output_and_exit_code == unchanged
+  must_not p.undecided_pair_hint_without_a_forall_line == printed
+  must_not p.undecided_pair_hint_whose_spellings_still_meet == printed
+  must p.undecided_pair_control_and_unicode_format_characters_of_the_spec == printed_escaped_on_the_undecided_and_hint_lines
+}

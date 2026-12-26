@@ -97,6 +97,77 @@ pub struct SolverReport {
     pub bundle: SolverBundle,
     pub result: SolverResult,
     pub conflicts: Vec<Conflict>,
+    /// One entry for each `undecided contains` diagnostic of `result`, in
+    /// the order of the diagnostics.
+    pub undecided_pairs: Vec<UndecidedPair>,
+}
+
+/// One side of an [`UndecidedPair`]: an assertion and what its block says
+/// about the attribute.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UndecidedSide {
+    /// `<claim id>::<assertion id>`, as in the diagnostic.
+    pub label: String,
+    pub claim_id: ClaimId,
+    pub operator: AssertionOperator,
+    /// The property as written, with every segment.
+    pub property: String,
+    /// The variable and the type of the `forall` line of the block; `None`
+    /// for a block without one.
+    pub forall: Option<(String, String)>,
+    /// The condition text of the block, as the ReqSpec parser writes it.
+    pub condition: Option<String>,
+    /// Whether the attribute is written with the `forall` variable
+    /// (`v.<attribute>`), so the type of the block is part of its id.
+    pub written_with_variable: bool,
+    /// The property written with the `forall` variable, naming the same
+    /// attribute: as written when it already is; else the variable in front
+    /// of the property, in place of the type or of its namespace when the
+    /// property starts with one (`shop.Item.state` and `shop.state` under
+    /// `forall i : shop.Item` are `i.state`, ADR-0026 section 1). `None` for a block without a `forall`
+    /// line, and for a property written with the variable of a later
+    /// `forall` line of the block.
+    pub typed_property: Option<String>,
+}
+
+/// A `contains` assertion and the scalar assertion it overlaps: the pair an
+/// `undecided contains` diagnostic is about, as data.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UndecidedPair {
+    pub contains: UndecidedSide,
+    pub scalar: UndecidedSide,
+    /// The last segment of the property, as in the diagnostic.
+    pub attribute: String,
+}
+
+impl UndecidedPair {
+    /// The two properties as they have to be written to be kept apart (the
+    /// [`UndecidedSide::typed_property`] of each side, the `contains` side
+    /// first), when both blocks have a `forall` line, the two types differ,
+    /// and a side is written without its variable. `None` in every other
+    /// case, when a side has no typed property, and when the conflict search
+    /// still takes the two spellings for one attribute
+    /// ([`AttributeId::reaches`]): an attribute that ends in `requires`
+    /// (ADR-0026 section 4), or two types of which one is a prefix of the
+    /// other with the full property written in both blocks.
+    pub fn keep_apart(&self) -> Option<(String, String)> {
+        let (_, contains_type) = self.contains.forall.as_ref()?;
+        let (_, scalar_type) = self.scalar.forall.as_ref()?;
+        if contains_type == scalar_type
+            || (self.contains.written_with_variable && self.scalar.written_with_variable)
+        {
+            return None;
+        }
+        let contains = self.contains.typed_property.clone()?;
+        let scalar = self.scalar.typed_property.clone()?;
+        let id = |spelling: &str, side: &UndecidedSide| {
+            AttributeId::new(spelling, side.condition.as_deref())
+        };
+        if id(&contains, &self.contains).reaches(&id(&scalar, &self.scalar)) {
+            return None;
+        }
+        Some((contains, scalar))
+    }
 }
 
 /// Backend interface for solver adapters.
@@ -161,6 +232,7 @@ impl FiniteDomainSolver {
             .collect();
 
         let mut diagnostics = Vec::new();
+        let mut undecided_pairs = Vec::new();
         let mut conflicts = find_equality_conflicts(&atoms);
         // One contradiction is reported once: `x == 30` against `x == 7` is
         // both an equality and a numeric contradiction of the same pair of
@@ -191,6 +263,11 @@ impl FiniteDomainSolver {
                         "undecided contains for {}: overlaps {:?} assertion {} on {}",
                         atom.label, scalar.operator, scalar.label, atom.property_tail
                     ));
+                    undecided_pairs.push(UndecidedPair {
+                        contains: atom.undecided_side(),
+                        scalar: scalar.undecided_side(),
+                        attribute: atom.property_tail.clone(),
+                    });
                 }
             } else if !atom.is_supported() {
                 diagnostics.push(format!(
@@ -212,6 +289,7 @@ impl FiniteDomainSolver {
                 bundle,
                 result,
                 conflicts,
+                undecided_pairs,
             };
         }
 
@@ -229,6 +307,7 @@ impl FiniteDomainSolver {
             bundle,
             result,
             conflicts,
+            undecided_pairs,
         }
     }
 }
@@ -394,6 +473,44 @@ impl ConstraintAtom {
             hard: claim.hardness == Hardness::Hard,
             condition: assertion.condition.clone(),
             modality: modality_of(assertion.condition.as_deref()),
+        }
+    }
+
+    /// This atom as one side of an [`UndecidedPair`].
+    fn undecided_side(&self) -> UndecidedSide {
+        let forall = forall_binding(self.condition.as_deref());
+        // The rest of the property after `prefix` and a dot.
+        let after = |prefix: &str| self.property.strip_prefix(prefix)?.strip_prefix('.');
+        let written_with_variable = forall.is_some_and(|(variable, _)| after(variable).is_some());
+        let typed_property = forall.and_then(|(variable, ty)| {
+            if written_with_variable {
+                return Some(self.property.clone());
+            }
+            let other_variable = condition_parts(self.condition.as_deref()?)
+                .into_iter()
+                .filter_map(|part| part.text.strip_prefix("forall ")?.split_once(':'))
+                .any(|(other, _)| after(other.trim()).is_some());
+            if other_variable {
+                return None;
+            }
+            // The alias of `v.<rest>` is `<namespace>.<rest>`.
+            let rest = ty
+                .rsplit_once('.')
+                .and_then(|(namespace, _)| after(namespace))
+                .unwrap_or(&self.property);
+            // The id of `v.<rest>` is `<type>.<rest>`.
+            let rest = after(ty).unwrap_or(rest);
+            Some(format!("{variable}.{rest}"))
+        });
+        UndecidedSide {
+            label: self.label.clone(),
+            claim_id: self.claim_id.clone(),
+            operator: self.operator,
+            property: self.property.clone(),
+            forall: forall.map(|(variable, ty)| (variable.to_owned(), ty.to_owned())),
+            condition: self.condition.clone(),
+            written_with_variable,
+            typed_property,
         }
     }
 
@@ -2072,6 +2189,339 @@ mod tests {
         assert!(
             report.result.diagnostics[0].contains("undecided contains for claim_b::assertion_b")
         );
+    }
+
+    /// The `==` and the `contains` claim of an undecided pair on `tags`,
+    /// each with the property and the block text given.
+    fn undecided_pair_report(
+        equals: (&str, Option<&str>),
+        contains: (&str, Option<&str>),
+    ) -> SolverReport {
+        let build = |id: &str, operator, value: &str, side: (&str, Option<&str>)| {
+            let mut a = assertion(&format!("assertion_{id}"), side.0, operator, text(value));
+            a.profile = Profile::TextIntent;
+            a.condition = side.1.map(str::to_owned);
+            let mut claim = claim(
+                &format!("claim_{id}"),
+                &format!("{id}@example.com"),
+                PriorityRank::P1,
+                a,
+            );
+            claim.subject = None;
+            claim
+        };
+        let claims = vec![
+            build("doc", Op::Equals, "public", equals),
+            build("job", Op::Contains, "nightly", contains),
+        ];
+        solve_claims(&claims, SolverRunId::new("solver_run_pair").unwrap())
+    }
+
+    /// `claim_conflicts_text_names_undecided_contains_pair`: the pair of an
+    /// `undecided contains` diagnostic is on the report as data, with the
+    /// `forall` line of each block, and the diagnostic text is as before.
+    #[test]
+    fn undecided_pair_of_two_forall_types_is_reported_as_data() {
+        let report = undecided_pair_report(
+            ("tags", Some("forall d : Document")),
+            ("tags", Some("forall j : Job")),
+        );
+        assert_eq!(report.result.status, SolverStatus::Unknown);
+        assert_eq!(
+            report.result.diagnostics,
+            ["undecided contains for claim_job::assertion_job: overlaps Equals assertion claim_doc::assertion_doc on tags"]
+        );
+        assert_eq!(report.undecided_pairs.len(), 1);
+        let pair = &report.undecided_pairs[0];
+        assert_eq!(pair.contains.label, "claim_job::assertion_job");
+        assert_eq!(pair.contains.claim_id.to_string(), "claim_job");
+        assert_eq!(pair.contains.operator, Op::Contains);
+        assert_eq!(
+            pair.contains.forall,
+            Some(("j".to_owned(), "Job".to_owned()))
+        );
+        assert!(!pair.contains.written_with_variable);
+        assert_eq!(pair.scalar.label, "claim_doc::assertion_doc");
+        assert_eq!(pair.scalar.claim_id.to_string(), "claim_doc");
+        assert_eq!(pair.scalar.operator, Op::Equals);
+        assert_eq!(
+            pair.scalar.forall,
+            Some(("d".to_owned(), "Document".to_owned()))
+        );
+        assert_eq!(pair.attribute, "tags");
+        assert_eq!(
+            pair.keep_apart(),
+            Some(("j.tags".to_owned(), "d.tags".to_owned()))
+        );
+    }
+
+    /// Written with the variable of each block, the two attributes have
+    /// different full ids: the pair is not compared and nothing is undecided.
+    #[test]
+    fn undecided_pair_is_gone_when_each_side_names_its_variable() {
+        let report = undecided_pair_report(
+            ("d.tags", Some("forall d : Document")),
+            ("j.tags", Some("forall j : Job")),
+        );
+        assert_eq!(report.result.status, SolverStatus::Sat);
+        assert!(report.undecided_pairs.is_empty());
+    }
+
+    /// The properties to write keep every segment of a dotted attribute, and
+    /// a side already written with its variable stays as written.
+    #[test]
+    fn undecided_pair_keep_apart_writes_the_whole_property() {
+        let document = Some("forall d : Document");
+        let job = Some("forall j : Job");
+        for (equals, contains, expected) in [
+            ("meta.tags", "meta.tags", ("j.meta.tags", "d.meta.tags")),
+            ("d.tags", "tags", ("j.tags", "d.tags")),
+            ("tags", "j.tags", ("j.tags", "d.tags")),
+            ("d.meta.tags", "meta.tags", ("j.meta.tags", "d.meta.tags")),
+        ] {
+            let report = undecided_pair_report((equals, document), (contains, job));
+            assert_eq!(report.result.status, SolverStatus::Unknown, "{equals}");
+            assert_eq!(report.undecided_pairs.len(), 1, "{equals}");
+            assert_eq!(
+                report.undecided_pairs[0].keep_apart(),
+                Some((expected.0.to_owned(), expected.1.to_owned())),
+                "{equals} {contains}"
+            );
+            // Written that way the two are apart.
+            let apart = undecided_pair_report((expected.1, document), (expected.0, job));
+            assert_eq!(apart.result.status, SolverStatus::Sat, "{equals}");
+        }
+    }
+
+    /// Under a type with a namespace the variable stands in place of the
+    /// namespace of a property written with it: the alias of `i.state` under
+    /// `forall i : shop.Item` is `shop.state` (ADR-0026 section 1), and
+    /// `i.shop.state` is another attribute.
+    #[test]
+    fn undecided_pair_keep_apart_puts_the_variable_in_place_of_the_namespace() {
+        let order = Some("forall o : shop.Order");
+        let item = Some("forall i : shop.Item");
+        for (equals, contains, expected) in [
+            ("o.state", "shop.state", ("i.state", "o.state")),
+            ("shop.state", "i.state", ("i.state", "o.state")),
+            ("shop.state", "shop.state", ("i.state", "o.state")),
+            (
+                "shop.meta.state",
+                "i.meta.state",
+                ("i.meta.state", "o.meta.state"),
+            ),
+            ("state", "state", ("i.state", "o.state")),
+            // Written with the full type of its own block, and with the
+            // type of the other block.
+            (
+                "shop.Item.state",
+                "shop.Item.state",
+                ("i.state", "o.Item.state"),
+            ),
+        ] {
+            let report = undecided_pair_report((equals, order), (contains, item));
+            assert_eq!(report.result.status, SolverStatus::Unknown, "{equals}");
+            assert_eq!(report.undecided_pairs.len(), 1, "{equals}");
+            assert_eq!(
+                report.undecided_pairs[0].keep_apart(),
+                Some((expected.0.to_owned(), expected.1.to_owned())),
+                "{equals} {contains}"
+            );
+            // Written that way the two are apart.
+            let apart = undecided_pair_report((expected.1, order), (expected.0, item));
+            assert_eq!(apart.result.status, SolverStatus::Sat, "{equals}");
+        }
+    }
+
+    /// The namespace of a type is all of it before its last segment, and a
+    /// type without one is put aside whole.
+    #[test]
+    fn undecided_pair_keep_apart_reads_a_long_namespace_and_a_bare_type() {
+        for (order, item, equals, contains, expected) in [
+            (
+                "forall o : org.shop.Order",
+                "forall i : org.shop.Item",
+                "org.shop.state",
+                "org.shop.state",
+                ("i.state", "o.state"),
+            ),
+            (
+                "forall o : org.shop.Order",
+                "forall i : org.shop.Item",
+                "org.shop.Item.state",
+                "org.shop.Item.state",
+                ("i.state", "o.Item.state"),
+            ),
+            (
+                "forall d : Document",
+                "forall j : Job",
+                "Job.tags",
+                "Job.tags",
+                ("j.tags", "d.Job.tags"),
+            ),
+        ] {
+            let report = undecided_pair_report((equals, Some(order)), (contains, Some(item)));
+            assert_eq!(report.result.status, SolverStatus::Unknown, "{equals}");
+            assert_eq!(report.undecided_pairs.len(), 1, "{equals}");
+            assert_eq!(
+                report.undecided_pairs[0].keep_apart(),
+                Some((expected.0.to_owned(), expected.1.to_owned())),
+                "{equals} {contains}"
+            );
+            // Written that way the two are apart.
+            let apart = undecided_pair_report((expected.1, Some(order)), (expected.0, Some(item)));
+            assert_eq!(apart.result.status, SolverStatus::Sat, "{equals}");
+        }
+    }
+
+    /// A property written with the variable of a later `forall` line is not
+    /// typed by the first one, so no way to keep the pair apart is offered.
+    #[test]
+    fn undecided_pair_on_a_later_forall_variable_has_no_keep_apart() {
+        let report = undecided_pair_report(
+            ("x.tags", Some("forall a : A && forall x : Doc")),
+            ("x.tags", Some("forall b : B && forall x : Job")),
+        );
+        assert_eq!(report.result.status, SolverStatus::Unknown);
+        assert_eq!(report.undecided_pairs.len(), 1);
+        assert_eq!(report.undecided_pairs[0].contains.typed_property, None);
+        assert_eq!(report.undecided_pairs[0].keep_apart(), None);
+    }
+
+    /// Two attributes that end in `requires` are compared whatever the rest
+    /// of their ids is (ADR-0026 section 4), so the variable does not keep
+    /// them apart and no way is offered.
+    #[test]
+    fn undecided_pair_on_requires_has_no_keep_apart() {
+        let document = Some("forall d : Document");
+        let job = Some("forall j : Job");
+        for (equals, contains) in [
+            ("requires", "requires"),
+            ("d.requires", "j.requires"),
+            ("meta.requires", "requires"),
+        ] {
+            let report = undecided_pair_report((equals, document), (contains, job));
+            assert_eq!(report.result.status, SolverStatus::Unknown, "{equals}");
+            assert_eq!(report.undecided_pairs.len(), 1, "{equals}");
+            assert_eq!(report.undecided_pairs[0].keep_apart(), None, "{equals}");
+        }
+    }
+
+    /// No way to keep the pair apart is offered when a block has no `forall`
+    /// line, or when both blocks have the same type.
+    #[test]
+    fn undecided_pair_without_two_forall_types_has_no_keep_apart() {
+        for (equals, contains) in [
+            (("x.tags", None), ("x.tags", None)),
+            (("tags", Some("forall d : Document")), ("tags", None)),
+            (
+                ("tags", Some("forall d : Document")),
+                ("tags", Some("forall e : Document")),
+            ),
+            (
+                ("d.tags", Some("forall d : Document")),
+                ("e.tags", Some("forall e : Document")),
+            ),
+        ] {
+            let report = undecided_pair_report(equals, contains);
+            assert_eq!(report.result.status, SolverStatus::Unknown, "{equals:?}");
+            assert_eq!(report.undecided_pairs.len(), 1, "{equals:?}");
+            assert_eq!(report.undecided_pairs[0].keep_apart(), None, "{equals:?}");
+        }
+    }
+
+    /// When one `forall` type is a prefix of the other and both blocks write
+    /// the full property, the two spellings (`a.Item.state` and `i.state`)
+    /// have one full id: they are not kept apart, so no way is offered.
+    #[test]
+    fn undecided_pair_of_nested_forall_types_has_no_keep_apart() {
+        for (outer, inner, property) in [
+            ("forall a : shop", "forall i : shop.Item", "shop.Item.state"),
+            ("forall j : Job", "forall p : Job.Part", "Job.Part.tags"),
+            (
+                "forall i : shop.Item",
+                "forall s : shop.Item.Sub",
+                "shop.Item.Sub.state",
+            ),
+        ] {
+            for (equals, contains) in [(outer, inner), (inner, outer)] {
+                let report =
+                    undecided_pair_report((property, Some(equals)), (property, Some(contains)));
+                assert_eq!(report.result.status, SolverStatus::Unknown, "{property}");
+                assert_eq!(report.undecided_pairs.len(), 1, "{property}");
+                assert_eq!(
+                    report.undecided_pairs[0].keep_apart(),
+                    None,
+                    "{property} {contains}"
+                );
+            }
+        }
+    }
+
+    /// `claim_conflicts_text_names_undecided_contains_pair`: the two
+    /// spellings `keep_apart` returns are never one attribute for the
+    /// conflict search, each read in the block of its side.
+    #[test]
+    fn undecided_pair_keep_apart_spellings_do_not_reach_each_other() {
+        let blocks = [
+            "forall d : Document",
+            "forall j : Job",
+            "forall p : Job.Part",
+            "forall a : shop",
+            "forall i : shop.Item",
+            "forall o : shop.Order",
+            "forall s : shop.Item.Sub",
+        ];
+        let properties = [
+            "tags",
+            "meta.tags",
+            "requires",
+            "Job.tags",
+            "Job.Part.tags",
+            "shop.state",
+            "shop.Item.state",
+            "shop.Item.Sub.state",
+            "Item.state",
+        ];
+        let mut kept_apart = 0;
+        for equals in blocks {
+            for contains in blocks {
+                for property in properties {
+                    let report =
+                        undecided_pair_report((property, Some(equals)), (property, Some(contains)));
+                    assert_eq!(report.undecided_pairs.len(), 1, "{property}");
+                    let pair = &report.undecided_pairs[0];
+                    let Some((contains_spelling, equals_spelling)) = pair.keep_apart() else {
+                        continue;
+                    };
+                    kept_apart += 1;
+                    let contains_id = AttributeId::new(&contains_spelling, Some(contains));
+                    let equals_id = AttributeId::new(&equals_spelling, Some(equals));
+                    assert!(
+                        !contains_id.reaches(&equals_id) && !equals_id.reaches(&contains_id),
+                        "{property}: {contains_spelling} under {contains} and \
+                         {equals_spelling} under {equals}"
+                    );
+                    // Written that way the spec is decided.
+                    let apart = undecided_pair_report(
+                        (&equals_spelling, Some(equals)),
+                        (&contains_spelling, Some(contains)),
+                    );
+                    assert_eq!(apart.result.status, SolverStatus::Sat, "{property}");
+                }
+            }
+        }
+        assert!(kept_apart > 100, "{kept_apart}");
+    }
+
+    /// A run with `unsupported operator` diagnostics only has no pair.
+    #[test]
+    fn undecided_pair_list_is_empty_for_an_unsupported_operator() {
+        let report = modal_pair(
+            (None, Op::Matches, text("a")),
+            (None, Op::Equals, text("a")),
+        );
+        assert!(report.undecided_pairs.is_empty());
     }
 
     fn text(value: &str) -> Value {

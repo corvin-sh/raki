@@ -155,14 +155,14 @@ value. The conflict id starts with `conflict_membership_`. The kind is
 | `must x.y contains "a"`, `must_not x.y contains "a"` | conflict, `hard_contradiction` |
 | `should x.y contains "a"`, `must_not x.y contains "a"` | conflict, `soft_policy_conflict` |
 
-A `contains` assertion is never in an equality or numeric-bound conflict.
-Membership against a scalar constraint is not decided: when a `contains`
-assertion that is not a `may` overlaps an `==`, `!=` or bound assertion that
-is not a `may` on the same property, the solver adds the diagnostic
-`undecided contains for <label>: overlaps <Op> assertion <label> on <tail>`,
+A `contains` assertion is never in an equality or numeric-bound conflict. Membership against a
+scalar constraint is not decided: when a `contains` assertion that is not a `may` overlaps an
+`==`, `!=` or bound assertion that is not a `may` on the same property, the solver adds the
+diagnostic `undecided contains for <label>: overlaps <Op> assertion <label> on <tail>`,
 and the result is `Unknown` when no conflict is found. So
 `must x.y == "a"` with `must_not x.y contains "a"` is `Unknown`, not Sat and
-not a conflict.
+not a conflict. `raki conflicts` names the two claims of each such pair; see
+[an undecided `contains` pair](#an-undecided-contains-pair).
 
 `requires` is a property name, not an operator (`x.requires == "…"`), so the
 `==` rule applies: `must_not x.requires == "A"` conflicts with
@@ -503,5 +503,60 @@ fragment) whose solver status is `unknown`: a fragment that shows no conflict
 and no claim above the priority cap is `unknown` / exit 3, and the report
 names the base status and the solver diagnostic (`base_status`,
 `base_solver_diagnostics`; see `docs/reference/cli.md`).
+
+### An undecided `contains` pair
+
+For each `undecided contains` diagnostic the text output of `raki conflicts`
+prints, after the line `solver could not decide: ...`, one line that names
+the two claims and the attribute:
+
+```
+undecided: claim_job_tags (contains) and claim_doc_tags (==) both constrain tags
+```
+
+The two assertions can be in blocks whose `forall` types differ, with the
+attribute written without the `forall` variable (`must tags == "public"`
+under `forall d : Document` and `must tags contains "nightly"` under
+`forall j : Job`). An attribute written that way is not typed by the block,
+so the two are one attribute. A hint line then says how to keep them apart:
+
+```
+hint: the two blocks are about different types (Job and Document); write j.tags and d.tags to keep the attributes apart
+```
+
+Written `j.tags` and `d.tags` the two attributes have different full ids and
+the spec is decided. The hint is not printed when a block has no `forall`
+line, or when both blocks have the same type. It is printed only when the
+two spellings it gives are kept apart: the solver builds the full id of each
+spelling in its own block, and prints no hint when the conflict search takes
+the two ids for one attribute. With `--explain` the
+`diagnostic=` lines name the pair, and the hint is printed after the line
+`solver could not decide: N unsupported rule(s)`. The JSON output and the
+exit code do not change.
+
+The claim ids, the attribute, the types and the properties of both lines come
+from the spec. A control character in them (ESC, DEL) and a Unicode format
+character (category Cf: the bidirectional controls U+202A to U+202E and
+U+2066 to U+2069, the zero-width characters U+200B to U+200F, U+FEFF and the
+rest of a fixed table) are printed escaped, as `\u{1b}` and `\u{202e}`, so
+they cannot act on a terminal or reorder the line. Other text, accented and
+Cyrillic letters included, is printed as written.
+
+The hint writes the whole property: for `meta.tags` it says `j.meta.tags`
+and `d.meta.tags`, and a side already written with its variable stays as
+written. The variable stands in place of the type of its block, or of the
+namespace of that type, when the property starts with one: for
+`shop.Item.state` and for `shop.state` under `forall i : shop.Item` it says
+`i.state`, which names the same attribute (`i.Item.state` and `i.shop.state`
+would be other ones). It is
+not printed for an attribute that ends in `requires`: two such attributes
+are compared whatever their types are (ADR-0026 section 4), so the variable
+does not keep them apart. It is not printed when one `forall` type is a
+prefix of the other and both blocks write the full property
+(`shop.Item.state` under `forall a : shop` and under `forall i : shop.Item`):
+`a.Item.state` and `i.state` both have the full id `shop.Item.state`. It is
+also not printed when a property is written
+with the variable of a later `forall` line of its block: only the first
+`forall` line types a property.
 
 <!-- doc-verified: commit=598a6ef1 date=2026-06-22 anchors-checked=2 raki-ingest-exit=0 raki-backlog-findings=0 -->
