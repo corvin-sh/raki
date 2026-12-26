@@ -5573,7 +5573,7 @@ policy extract_version_error_exit_codes
   must e.extract_version_error_stdout == empty
 }
 
-source clidoc_l3028_3031 = markdown("docs/reference/cli.md") lines 2972..2974 hash "23133c76bbaebcd8"
+source clidoc_l3028_3031 = markdown("docs/reference/cli.md") lines 2981..2983 hash "4bcaf4ed877acd1c"
 
 policy ingest_presence_band_exit
   owner cli_crew
@@ -5599,7 +5599,8 @@ policy ingest_error_exit_codes
   must i.ingest_fatal_root == root_missing_or_not_a_directory
   must i.ingest_fatal_root_stdout == empty
   must i.ingest_failed_emit_reqspec_write_exit_code == 2
-  must i.ingest_failed_emit_reqspec_write_stdout == the_report
+  must i.ingest_failed_emit_reqspec_write_text_stdout == empty
+  must i.ingest_failed_emit_reqspec_write_json_stdout == one_line_io_error_envelope
 }
 
 source clidoc_l115_115 = markdown("docs/reference/cli.md") lines 118..118 hash "de82650a96ae0127"
@@ -5628,7 +5629,7 @@ policy ingest_emit_reqspec_writes_the_projection
   must i.ingest_emit_reqspec_file == reqspec_projection_of_the_report
   must i.ingest_emit_reqspec_file_parses == true
   must i.ingest_emit_reqspec_write_order == file_before_report
-  must i.ingest_emit_reqspec_stdout_and_exit_code == same_as_without_the_flag
+  must i.ingest_emit_reqspec_stdout_and_exit_code_after_successful_write == same_as_without_the_flag
 }
 
 source projection_l207_220 = markdown("docs/reqspec-projection.md") lines 207..220 hash "afd5f0a3e65c4ce3"

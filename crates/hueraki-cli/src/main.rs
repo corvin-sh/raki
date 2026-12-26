@@ -24905,9 +24905,9 @@ fn ingest_impl(args: &[String]) -> i32 {
     };
     // Issue #97: the projection file is written BEFORE the report is
     // printed. A closed stdout ends the process inside the print (exit 141),
-    // and the file must not be lost with it. On a write failure the report
-    // is still printed first, so both streams carry what they carried when
-    // the print came first.
+    // and the file must not be lost with it. A failed write prints no
+    // report: stdout stays empty in text mode, and under `--format json` the
+    // exit path prints the one-line `io_error` envelope.
     if let Some(out_path) = emit_reqspec {
         // We already rendered the projection above (shared with
         // `--solve`); take the cached copy rather than re-rendering.
@@ -24915,7 +24915,6 @@ fn ingest_impl(args: &[String]) -> i32 {
             .as_ref()
             .expect("projection rendered when --emit-reqspec is set");
         if let Err(err) = std::fs::write(&out_path, projection_str) {
-            emit_report();
             eprintln!("raki ingest: --emit-reqspec write to `{out_path}` failed: {err}");
             return fail_code(SpecStatus::IoError);
         }

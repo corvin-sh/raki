@@ -31902,14 +31902,14 @@ span-kind: impl
 type: lineage
 invariant-id: REQ-INV-469
 file: crates/hueraki-cli/src/main.rs
-line-start: 22196
-line-end: 22627
+line-start: 24500
+line-end: 24930
 symbol: ingest_impl
 anchor: symbol
-evidence: re-attach after comment-only rewording (#433)
+evidence: re-attach: a failed --emit-reqspec write prints no report
 attributed-by: solve-crew@hueraki.dev
-date: 2026-12-20
-evidence-digest: f8be9d30b83e8d75
+date: 2026-12-26
+evidence-digest: 193725c7b0572e2a
 claim: claim_ingest_presence_band_exit
 span-kind: impl
 
@@ -31970,28 +31970,42 @@ claim: claim_ingest_presence_band_exit
 type: lineage
 invariant-id: REQ-INV-470
 file: crates/hueraki-cli/src/main.rs
-line-start: 22196
-line-end: 22627
+line-start: 24500
+line-end: 24930
 symbol: ingest_impl
 anchor: symbol
-evidence: re-attach after comment-only rewording (#433)
+evidence: re-attach: a failed --emit-reqspec write prints no report
 attributed-by: solve-crew@hueraki.dev
-date: 2026-12-20
-evidence-digest: f8be9d30b83e8d75
+date: 2026-12-26
+evidence-digest: 193725c7b0572e2a
 claim: claim_ingest_error_exit_codes
 span-kind: impl
 
 type: lineage
 invariant-id: REQ-INV-470
 file: crates/hueraki-cli/tests/broken_pipe.rs
-line-start: 477
-line-end: 504
-symbol: ingest_emit_reqspec_write_failure_still_prints_report
+line-start: 522
+line-end: 528
+symbol: ingest_emit_reqspec_write_failure_prints_error_only_text
 anchor: symbol
-evidence: failed --emit-reqspec write: report printed, exit 73
+evidence: failed --emit-reqspec write, text: empty stdout, one stderr line, exit 2
 attributed-by: solve-crew@hueraki.dev
-date: 2026-12-25
-evidence-digest: fc561ca222d1f4fc
+date: 2026-12-26
+evidence-digest: 6158aa5cf1aad479
+claim: claim_ingest_error_exit_codes
+span-kind: test
+
+type: lineage
+invariant-id: REQ-INV-470
+file: crates/hueraki-cli/tests/broken_pipe.rs
+line-start: 534
+line-end: 557
+symbol: ingest_emit_reqspec_write_failure_prints_error_only_json
+anchor: symbol
+evidence: failed --emit-reqspec write, json: one-line io_error envelope, one stderr line, exit 2
+attributed-by: solve-crew@hueraki.dev
+date: 2026-12-26
+evidence-digest: 135c49320bad3492
 claim: claim_ingest_error_exit_codes
 span-kind: test
 
@@ -32039,14 +32053,14 @@ claim: claim_ingest_error_exit_codes
 type: lineage
 invariant-id: REQ-INV-471
 file: crates/hueraki-cli/src/main.rs
-line-start: 22196
-line-end: 22627
+line-start: 24500
+line-end: 24930
 symbol: ingest_impl
 anchor: symbol
-evidence: re-attach after comment-only rewording (#433)
+evidence: re-attach: a failed --emit-reqspec write prints no report
 attributed-by: solve-crew@hueraki.dev
-date: 2026-12-20
-evidence-digest: f8be9d30b83e8d75
+date: 2026-12-26
+evidence-digest: 193725c7b0572e2a
 claim: claim_ingest_table_or_single_line_json_report
 span-kind: impl
 
@@ -32109,14 +32123,14 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-472
 file: crates/hueraki-cli/src/main.rs
-line-start: 22196
-line-end: 22627
+line-start: 24500
+line-end: 24930
 symbol: ingest_impl
 anchor: symbol
-evidence: re-attach after comment-only rewording (#433)
+evidence: re-attach: a failed --emit-reqspec write prints no report
 attributed-by: solve-crew@hueraki.dev
-date: 2026-12-20
-evidence-digest: f8be9d30b83e8d75
+date: 2026-12-26
+evidence-digest: 193725c7b0572e2a
 claim: claim_ingest_emit_reqspec_writes_the_projection
 span-kind: impl
 
@@ -32179,14 +32193,14 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-473
 file: crates/hueraki-cli/src/main.rs
-line-start: 22196
-line-end: 22627
+line-start: 24500
+line-end: 24930
 symbol: ingest_impl
 anchor: symbol
-evidence: re-attach after comment-only rewording (#433)
+evidence: re-attach: a failed --emit-reqspec write prints no report
 attributed-by: solve-crew@hueraki.dev
-date: 2026-12-20
-evidence-digest: f8be9d30b83e8d75
+date: 2026-12-26
+evidence-digest: 193725c7b0572e2a
 claim: claim_ingest_inbox_filters_to_one_owner
 span-kind: impl
 
@@ -32291,14 +32305,14 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-474
 file: crates/hueraki-cli/src/main.rs
-line-start: 22196
-line-end: 22627
+line-start: 24500
+line-end: 24930
 symbol: ingest_impl
 anchor: symbol
-evidence: re-attach after comment-only rewording (#433)
+evidence: re-attach: a failed --emit-reqspec write prints no report
 attributed-by: solve-crew@hueraki.dev
-date: 2026-12-20
-evidence-digest: f8be9d30b83e8d75
+date: 2026-12-26
+evidence-digest: 193725c7b0572e2a
 claim: claim_ingest_per_owner_aggregate_section
 span-kind: impl
 
