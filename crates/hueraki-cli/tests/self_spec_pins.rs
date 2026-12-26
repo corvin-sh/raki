@@ -243,3 +243,68 @@ fn lines_past_the_end_are_reported_with_their_alias() {
     );
     assert!(problems[1].starts_with("odd: "), "{problems:?}");
 }
+
+#[test]
+fn a_range_of_several_lines_hashes_as_raki_source_hash_prints() {
+    // Lines 2..5 of the page, joined with their line ends, against the binary.
+    let root = repo_root();
+    let page = std::fs::read(root.join(CITED)).expect("read docs/reference/cli.md");
+    let lines: Vec<&[u8]> = page.split_inclusive(|b| *b == b'\n').collect();
+    assert!(lines.len() >= 5, "{CITED} has only {} lines", lines.len());
+    let cited = lines[1..5].concat();
+    assert_ne!(cited, lines[1], "the range must hold more than one line");
+    let output = raki_env::command()
+        .current_dir(&root)
+        .args(["source", "hash", CITED, "--lines", "2..5"])
+        .output()
+        .expect("spawn raki");
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        format!("{:016x}", fnv1a64(&cited))
+    );
+}
+
+#[test]
+fn a_line_range_that_starts_at_zero_is_reported_with_its_alias() {
+    let page = b"one\ntwo\nthree\n";
+    let hash = format!("{:016x}", fnv1a64(b"one\n"));
+    let spec = format!("source zero = markdown(\"{CITED}\") lines 0..1 hash \"{hash}\"\n");
+    let (found, problems) = check_pins(&spec, page);
+    assert_eq!(found, 1);
+    assert_eq!(
+        problems,
+        vec!["zero: lines 0..1 is not a range".to_string()]
+    );
+}
+
+#[test]
+fn a_reversed_line_range_is_reported_with_its_alias() {
+    // Three lines on the page, so the past-the-end guard does not answer
+    // first. The hash is the digest of no lines, which is what a reversed
+    // range would select if it were let through.
+    let page = b"one\ntwo\nthree\n";
+    let hash = format!("{:016x}", fnv1a64(b""));
+    let spec = format!("source back = markdown(\"{CITED}\") lines 3..2 hash \"{hash}\"\n");
+    let (found, problems) = check_pins(&spec, page);
+    assert_eq!(found, 1);
+    assert_eq!(
+        problems,
+        vec!["back: lines 3..2 is not a range".to_string()]
+    );
+}
+
+#[test]
+fn words_after_the_hash_are_reported_with_their_alias() {
+    // The hash is the right one for line 1, so a parser that let the extra
+    // word through would report nothing.
+    let page = b"one\ntwo\nthree\n";
+    let hash = format!("{:016x}", fnv1a64(b"one\n"));
+    let spec = format!("source extra = markdown(\"{CITED}\") lines 1..1 hash \"{hash}\" extra\n");
+    let (found, problems) = check_pins(&spec, page);
+    assert_eq!(found, 1);
+    assert_eq!(
+        problems,
+        vec!["extra: cannot read the `lines A..B hash \"H\"` clause".to_string()]
+    );
+}
