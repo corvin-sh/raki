@@ -471,36 +471,89 @@ fn ingest_emit_reqspec_writes_file_on_closed_stdout() {
     assert!(!projection.is_empty());
 }
 
-/// When the file write fails, the report is still printed and the error
-/// still ends the command with 2, as before the reordering.
-#[test]
-fn ingest_emit_reqspec_write_failure_still_prints_report() {
-    let tmp = TempDirGuard::new("ingest-emit-fail");
+/// Runs `ingest --emit-reqspec` on a path whose parent directory is missing,
+/// so the write of the projection file fails. Returns the exit code, stdout,
+/// stderr and the path that could not be written.
+fn ingest_emit_reqspec_into_missing_dir(
+    tag: &str,
+    extra: &[&str],
+) -> (Option<i32>, String, String, String) {
+    let tmp = TempDirGuard::new(tag);
     let root = tmp.path().join("root");
     write_requirements_root(&root);
-    // The first run fills the ingest cache and the report counts cache
-    // hits, so the reference report comes from a second run.
-    stdout_open(&["ingest", "--root", utf8(&root)], &[0, 1]);
-    let report = stdout_open(&["ingest", "--root", utf8(&root)], &[0, 1]);
     let missing = tmp.path().join("no-such-dir").join("projection.reqspec");
+    let mut args = vec![
+        "ingest",
+        "--root",
+        utf8(&root),
+        "--emit-reqspec",
+        utf8(&missing),
+    ];
+    args.extend_from_slice(extra);
     let output = raki_env::command()
-        .args([
-            "ingest",
-            "--root",
-            utf8(&root),
-            "--emit-reqspec",
-            utf8(&missing),
-        ])
+        .args(&args)
         .stdin(Stdio::null())
         .output()
         .expect("spawn raki");
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert_eq!(output.status.code(), Some(2), "stderr: {stderr:?}");
+    assert!(!missing.exists(), "the projection file must not exist");
+    (
+        output.status.code(),
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+        utf8(&missing).to_string(),
+    )
+}
+
+/// The one stderr line of a failed `--emit-reqspec` write: the fixed prefix
+/// with the path, then the error text of the operating system.
+fn assert_emit_reqspec_write_error_line(stderr: &str, path: &str) {
+    let prefix = format!("raki ingest: --emit-reqspec write to `{path}` failed: ");
+    assert_eq!(stderr.lines().count(), 1, "stderr: {stderr:?}");
+    assert!(stderr.ends_with('\n'), "stderr: {stderr:?}");
+    let message = stderr
+        .strip_prefix(prefix.as_str())
+        .unwrap_or_else(|| panic!("stderr does not start with {prefix:?}: {stderr:?}"));
+    assert!(!message.trim().is_empty(), "stderr: {stderr:?}");
+}
+
+/// When the file write fails in text mode, no report is printed: stdout is
+/// empty, stderr has the one error line and the command ends with 2.
+#[test]
+fn ingest_emit_reqspec_write_failure_prints_error_only_text() {
+    let (code, stdout, stderr, path) =
+        ingest_emit_reqspec_into_missing_dir("ingest-emit-fail", &[]);
+    assert_eq!(code, Some(2), "stderr: {stderr:?}");
+    assert_eq!(stdout, "", "no report on stdout");
+    assert_emit_reqspec_write_error_line(&stderr, &path);
+}
+
+/// When the file write fails under `--format json`, no report object is
+/// printed: stdout is the one-line `io_error` envelope, stderr has the one
+/// error line and the command ends with 2.
+#[test]
+fn ingest_emit_reqspec_write_failure_prints_error_only_json() {
+    let (code, stdout, stderr, path) =
+        ingest_emit_reqspec_into_missing_dir("ingest-emit-fail-json", &["--format", "json"]);
+    assert_eq!(code, Some(2), "stderr: {stderr:?}");
+    assert_emit_reqspec_write_error_line(&stderr, &path);
+    assert_eq!(stdout.lines().count(), 1, "stdout: {stdout:?}");
+    assert!(stdout.ends_with('\n'), "stdout: {stdout:?}");
     assert!(
-        stderr.contains("--emit-reqspec write to"),
-        "stderr: {stderr:?}"
+        stdout.starts_with("{\"schema\":\"raki.spec-report.v1\""),
+        "stdout: {stdout:?}"
     );
-    assert_eq!(String::from_utf8_lossy(&output.stdout), report);
+    for part in [
+        "\"status\":\"io_error\"",
+        "\"summary\":{}",
+        "\"items\":[]",
+        "\"kind\":\"io\"",
+        "--emit-reqspec write to",
+    ] {
+        assert!(stdout.contains(part), "missing {part}: {stdout:?}");
+    }
+    for part in ["\"fatal\"", "\"discovery\""] {
+        assert!(!stdout.contains(part), "report key {part}: {stdout:?}");
+    }
 }
 
 /// When `supersede` cannot write its documents, the plan is still printed

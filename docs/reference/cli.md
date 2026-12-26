@@ -2980,7 +2980,7 @@ in the envelope's `diagnostics` array even when stderr rejects the write.
 **`raki ingest`** (`crates/hueraki-cli/src/main.rs#L1695-L1712` in `print_help`):
 - 0 = no diagnostics
 - 1 = diagnostics present
-- 2 = usage error (`usage_error`); operational error (root missing / not-a-dir / IO: `io_error`)
+- 2 = usage error (`usage_error`); operational error (root missing / not-a-dir / IO: `io_error`); also a failed write of the `--emit-reqspec` file (`io_error`), which prints no report: stdout is empty, or under `--format json` the one-line error envelope, and stderr has the line ``raki ingest: --emit-reqspec write to `<path>` failed: <error>``
 
 **`raki backlog`** (`fn backlog_impl`; dispatch at `crates/hueraki-cli/src/main.rs#L973-L993`):
 - 0 = no backlog findings at or above `--severity`
