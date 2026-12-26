@@ -469,3 +469,24 @@ fn double_ampersand_between_an_operator_and_a_word_gives_no_test() {
         &["attr k : Integer"],
     ));
 }
+
+/// A `||` is a word of the `where` line too: the words on its two sides
+/// are no test, and a whole test beside it is still checked.
+#[test]
+fn double_pipe_between_an_operator_and_a_word_gives_no_test() {
+    let attrs = ["attr k : Integer", "attr j : Integer"];
+    for guard in ["where g.k == || x", "where g.k ==||x", "where g.k ||== x"] {
+        assert_check_ok(&single(&[guard, "must g.c == red"], &attrs));
+    }
+    for guard in ["where g.k == x || g.j == 5", "where g.k == x||g.j == 5"] {
+        let text = single(&[guard, "must g.c == red"], &attrs);
+        assert_eq!(text.lines().nth(12), Some(guard));
+        assert_check_errors(
+            &text,
+            &[(
+                13,
+                "value \"x\" of attribute \"G.k\" is not of type Integer (expected a whole number)",
+            )],
+        );
+    }
+}
