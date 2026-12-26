@@ -1,7 +1,7 @@
 ---
 id: "0037"
 title: "A `subject` line can name its term: `subject <name> : <Term>`"
-status: proposed
+status: accepted
 created: 2026-12-25
 updated: 2026-12-25
 deciders: ["HueRaki core team"]

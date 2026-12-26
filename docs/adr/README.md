@@ -5,6 +5,17 @@ Each file `NNNN-title.md` in this directory records one decision. An ADR with
 
 ## Records that replace a sentence of an earlier one
 
+- [ADR-0040](0040-declared-values-are-enforced.md), declared values are
+  enforced: replaces the "Stored only" rule of
+  [ADR-0029](0029-term-and-enum-declarations-in-reqspec.md) (in the list
+  "Nothing else is checked" of its section 4, the entries on the `where`
+  guard and on the value kinds and the allowed values, which "are parsed,
+  validated as a declaration and stored") and the limit "Allowed values and
+  value kinds are not checked" of
+  [ADR-0037](0037-subject-bound-to-a-term.md). A closed
+  domain that is left without a value is a `conflict_domain_` conflict, and
+  a `where` word outside its enum, a value of the wrong kind and a value
+  outside the `in` list are parse errors.
 - [ADR-0038](0038-a-proposal-with-a-term-line-is-approved-like-any-other.md),
   approval of a proposal with a `term` line: replaces sections 4 and 5 of
   [ADR-0036](0036-term-extension-and-term-owner-approval.md) and the sentence

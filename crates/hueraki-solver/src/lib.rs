@@ -198,6 +198,64 @@ pub fn solve_claims(claims: &[Claim], run_id: SolverRunId) -> SolverReport {
     FiniteDomainSolver.solve_claims(claims, run_id)
 }
 
+/// [`solve_claims`] with the closed domains of the declared attributes of
+/// the spec (ADR-0040 section 3): a group of assertions that leaves an
+/// attribute without a value of its domain is a `conflict_domain_…`
+/// conflict. With no domain it is [`solve_claims`].
+pub fn solve_claims_with_domains(
+    claims: &[Claim],
+    domains: &DeclaredDomains,
+    run_id: SolverRunId,
+) -> SolverReport {
+    FiniteDomainSolver.solve_with_domains(claims, domains, run_id)
+}
+
+/// The closed domains of the declared attributes of a spec (ADR-0040
+/// section 3): for a term and one of its attributes, the values the
+/// attribute can have. The solver depends on the core crate only, so it
+/// cannot read the `term` and `enum` lines of a spec; the caller that parsed
+/// them fills this type.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct DeclaredDomains {
+    /// `(term name, attribute name)` to the values of the domain.
+    domains: BTreeMap<(String, String), Vec<Value>>,
+}
+
+impl DeclaredDomains {
+    /// No domain: every attribute is open.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Give the attribute `attribute` of the term `term` the closed domain
+    /// `values`: its `in` list, else the values of its enum. A later call
+    /// for the same attribute replaces the domain.
+    pub fn insert(&mut self, term: &str, attribute: &str, values: Vec<Value>) {
+        self.domains
+            .insert((term.to_owned(), attribute.to_owned()), values);
+    }
+
+    /// Whether no attribute has a domain.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.domains.is_empty()
+    }
+
+    /// The domain of the attribute `attribute` of the term that the block
+    /// type `block_type` names: the term is the last segment of the type,
+    /// as the parser finds it (ADR-0029 section 4).
+    #[must_use]
+    pub fn of(&self, block_type: &str, attribute: &str) -> Option<&[Value]> {
+        let term = block_type
+            .rsplit_once('.')
+            .map_or(block_type, |(_, last)| last);
+        self.domains
+            .get(&(term.to_owned(), attribute.to_owned()))
+            .map(Vec::as_slice)
+    }
+}
+
 /// One detected conflict paired with its defeasible resolution outcome.
 ///
 /// `conflict_id` and `kind` are copied from the source [`Conflict`] so a caller
@@ -220,6 +278,17 @@ pub struct FiniteDomainSolver;
 impl FiniteDomainSolver {
     /// Solve accepted hard/soft claims and generate conflict objects.
     pub fn solve_claims(&self, claims: &[Claim], run_id: SolverRunId) -> SolverReport {
+        self.solve_with_domains(claims, &DeclaredDomains::default(), run_id)
+    }
+
+    /// [`Self::solve_claims`] with the closed domains of the declared
+    /// attributes (ADR-0040 section 3).
+    pub fn solve_with_domains(
+        &self,
+        claims: &[Claim],
+        domains: &DeclaredDomains,
+        run_id: SolverRunId,
+    ) -> SolverReport {
         let bundle = compile_claims(claims, run_id);
         let atoms: Vec<_> = claims
             .iter()
@@ -252,6 +321,19 @@ impl FiniteDomainSolver {
         // a label set with an equality or numeric conflict, because those
         // passes do not read `contains` atoms.
         conflicts.extend(find_membership_conflicts(&atoms));
+
+        // A closed domain left without a value (ADR-0040 section 3). The
+        // contradiction of one set of assertions is reported once: a domain
+        // conflict with the label set of a conflict found above is dropped.
+        let reported: BTreeSet<Vec<String>> = conflicts
+            .iter()
+            .map(|conflict| conflict.assertion_labels.clone())
+            .collect();
+        conflicts.extend(
+            find_domain_conflicts(&atoms, domains, &mut diagnostics)
+                .into_iter()
+                .filter(|conflict| !reported.contains(&conflict.assertion_labels)),
+        );
 
         for atom in &atoms {
             if atom.operator == AssertionOperator::Contains {
@@ -358,6 +440,10 @@ struct ConstraintAtom {
     operator: AssertionOperator,
     value_key: String,
     numeric_value: Option<f64>,
+    /// The number a declared `Float` value is matched by
+    /// ([`find_domain_conflicts`]): `numeric_value`, and an infinite `Float`
+    /// too, with its sign.
+    domain_number: Option<f64>,
     owner: OwnerRef,
     priority_rank: u8,
     hard: bool,
@@ -468,6 +554,7 @@ impl ConstraintAtom {
             operator: assertion.operator,
             value_key: value_key(&assertion.value),
             numeric_value: numeric_value(&assertion.value),
+            domain_number: domain_number(&assertion.value),
             owner: claim.owner.clone(),
             priority_rank: claim.priority.rank(),
             hard: claim.hardness == Hardness::Hard,
@@ -573,6 +660,9 @@ impl ConstraintAtom {
             operator,
             value_key: field("value")?.to_string(),
             numeric_value: field("value").and_then(|v| v.parse().ok()),
+            domain_number: field("value")
+                .and_then(|v| v.parse().ok())
+                .filter(|number: &f64| !number.is_nan()),
             owner: OwnerRef::new("decoded@example.com").ok()?,
             priority_rank: field("priority")?.parse().ok()?,
             hard: field("hard")?.parse().ok()?,
@@ -871,6 +961,306 @@ fn find_numeric_bound_conflicts(atoms: &[ConstraintAtom]) -> Vec<Conflict> {
         }
     }
     conflicts
+}
+
+/// How an assertion narrows the closed domain of its attribute (ADR-0040
+/// section 3).
+struct DomainRemover<'a> {
+    atom: &'a ConstraintAtom,
+    /// The index of the value of the assertion in the domain.
+    value: usize,
+    /// `must == V` keeps `V` only; `must != V` and `must_not == V` remove `V`.
+    keeps: bool,
+}
+
+/// The closed domain of the attribute of an atom and the attribute name as
+/// the declaration has it. `None` for an atom whose property is not typed by
+/// a `forall` line or a bound subject, and for an attribute without a
+/// domain.
+fn declared_domain<'a>(atom: &ConstraintAtom, domains: &'a DeclaredDomains) -> Option<&'a [Value]> {
+    // Only a typed id has an alias.
+    atom.attribute.alias()?;
+    let block_type = match BlockBinding::of(atom.condition.as_deref())? {
+        BlockBinding::Forall { ty, .. } | BlockBinding::Subject { ty } => ty,
+    };
+    let attribute = atom
+        .attribute
+        .as_str()
+        .strip_prefix(block_type)?
+        .strip_prefix('.')?;
+    domains.of(block_type, attribute)
+}
+
+/// ADR-0040 section 3: the groups of assertions that leave a declared
+/// attribute without a value of its closed domain.
+///
+/// Only a `must ==`, a `must !=` and a `must_not ==` whose value is in the
+/// domain narrow it. Assertions are grouped by full attribute id, and a
+/// group is every largest set of them that overlap two by two
+/// ([`domains_overlap`]: subjects, profile, guards that are not disjoint).
+/// A group is a conflict when its `must !=` and `must_not ==` assertions
+/// remove every value. A group that is empty only through a `must ==` holds
+/// a pair of a `must ==` and an assertion that removes the value it keeps.
+/// The equality pass reports that pair when both write the value with the
+/// same text, and it is no domain conflict then. When the texts differ, as
+/// `0` and `-0.0` or two integers that are one float do on a `Float`
+/// attribute, the equality pass does not see the pair and it is reported
+/// here, as a conflict of its two assertions, unless a group reported here
+/// holds both already.
+///
+/// When the search of an attribute stops at [`GROUP_STEP_LIMIT`], the
+/// conflicts found so far are returned and a line is added to `diagnostics`,
+/// so the result is never `Sat`.
+fn find_domain_conflicts(
+    atoms: &[ConstraintAtom],
+    domains: &DeclaredDomains,
+    diagnostics: &mut Vec<String>,
+) -> Vec<Conflict> {
+    if domains.is_empty() {
+        return Vec::new();
+    }
+    let mut by_attribute: BTreeMap<&str, (&[Value], Vec<DomainRemover<'_>>)> = BTreeMap::new();
+    for atom in atoms {
+        let keeps = match (atom.modality, atom.operator) {
+            (Modality::Must, AssertionOperator::Equals) => true,
+            (Modality::Must, AssertionOperator::NotEquals)
+            | (Modality::MustNot, AssertionOperator::Equals) => false,
+            _ => continue,
+        };
+        let Some(values) = declared_domain(atom, domains) else {
+            continue;
+        };
+        // A value outside the domain is refused by the parser; here the
+        // assertion takes no part. The value is matched as the parser
+        // matches it to the `in` list (ADR-0040 section 5): a declared
+        // `Float` by its number, so an integer literal is its float, `-0.0`
+        // is `0`, and an infinity is itself and not the one of the other
+        // sign, and `nan`, which as a number equals nothing, by its text;
+        // every other declared value by its exact text.
+        let Some(value) = values.iter().position(|value| match value {
+            Value::Float(declared) if !declared.is_nan() => atom.domain_number == Some(*declared),
+            _ => value_key(value) == atom.value_key,
+        }) else {
+            continue;
+        };
+        by_attribute
+            .entry(atom.attribute.as_str())
+            .or_insert_with(|| (values, Vec::new()))
+            .1
+            .push(DomainRemover { atom, value, keeps });
+    }
+
+    let mut conflicts: Vec<Conflict> = Vec::new();
+    for (attribute, (values, removers)) in by_attribute {
+        let overlaps: Vec<Vec<bool>> = removers
+            .iter()
+            .map(|left| {
+                removers
+                    .iter()
+                    .map(|right| domains_overlap(left.atom, right.atom))
+                    .collect()
+            })
+            .collect();
+        // Whether the `must !=` and `must_not ==` assertions of a group and
+        // of the candidates to extend it remove every value. A group that
+        // can no longer be emptied is not searched further.
+        let empties = |group: &[usize], candidates: &[usize]| {
+            let removed: BTreeSet<usize> = group
+                .iter()
+                .chain(candidates)
+                .map(|&index| &removers[index])
+                .filter(|remover| !remover.keeps)
+                .map(|remover| remover.value)
+                .collect();
+            removed.len() == values.len()
+        };
+        let (groups, complete) = maximal_groups(&overlaps, &empties);
+        if !complete {
+            diagnostics.push(format!(
+                "undecided closed domain of {attribute}: the search stopped after \
+                 {GROUP_STEP_LIMIT} steps, with assertions left to combine"
+            ));
+        }
+        for group in groups {
+            let members: Vec<&ConstraintAtom> =
+                group.iter().map(|&index| removers[index].atom).collect();
+            let declared: Vec<String> = values.iter().map(value_key).collect();
+            let removals: Vec<String> = members.iter().map(|atom| removal_text(atom)).collect();
+            let conflict = conflict_from_group(
+                "domain",
+                ConflictKind::HardContradiction,
+                &members,
+                format!(
+                    "no declared value of {attribute} is left (declared: {}): {}",
+                    declared.join(", "),
+                    removals.join(", while ")
+                ),
+            );
+            if !conflicts.iter().any(|seen| seen.id == conflict.id) {
+                conflicts.push(conflict);
+            }
+        }
+        // A `must ==` and an assertion that removes the value it keeps,
+        // written with another text: the equality pass compares the texts
+        // and does not report the pair.
+        for (left, keeper) in removers.iter().enumerate() {
+            if !keeper.keeps {
+                continue;
+            }
+            for (right, remover) in removers.iter().enumerate() {
+                if remover.keeps
+                    || remover.value != keeper.value
+                    || remover.atom.value_key == keeper.atom.value_key
+                    || !overlaps[left][right]
+                {
+                    continue;
+                }
+                let members = if left < right {
+                    [keeper.atom, remover.atom]
+                } else {
+                    [remover.atom, keeper.atom]
+                };
+                let conflict = conflict_from_group(
+                    "domain",
+                    ConflictKind::HardContradiction,
+                    &members,
+                    format!(
+                        "no declared value of {attribute} is left (declared: {}): {}",
+                        values.iter().map(value_key).collect::<Vec<_>>().join(", "),
+                        members
+                            .iter()
+                            .map(|atom| removal_text(atom))
+                            .collect::<Vec<_>>()
+                            .join(", while ")
+                    ),
+                );
+                let in_a_group = conflicts.iter().any(|seen| {
+                    conflict
+                        .assertion_labels
+                        .iter()
+                        .all(|label| seen.assertion_labels.contains(label))
+                });
+                if !in_a_group {
+                    conflicts.push(conflict);
+                }
+            }
+        }
+    }
+    conflicts
+}
+
+/// One assertion in the explanation of a domain conflict.
+fn removal_text(atom: &ConstraintAtom) -> String {
+    format!(
+        "{} {} {} {:?} {}",
+        atom.label,
+        atom.verb(),
+        atom.property,
+        atom.operator,
+        atom.value_key
+    )
+}
+
+/// The most steps [`maximal_groups`] takes. A spec has a handful of
+/// assertions on one attribute; the bound keeps a contrived one from running
+/// long, and from listing more conflicts than can be read.
+const GROUP_STEP_LIMIT: usize = 10_000;
+
+/// Every largest set of indices that overlap two by two and that `wanted`
+/// does not rule out, each in ascending order: the maximal cliques of the
+/// overlap table (Bron-Kerbosch with a pivot). `wanted(group, candidates)`
+/// is false when no set made of `group` and some of `candidates` is of
+/// interest; the search does not go on from there. The search takes at most
+/// [`GROUP_STEP_LIMIT`] steps: the flag is false when a step it still had to
+/// take was cut, and the groups are then those found so far.
+fn maximal_groups(
+    overlaps: &[Vec<bool>],
+    wanted: &dyn Fn(&[usize], &[usize]) -> bool,
+) -> (Vec<Vec<usize>>, bool) {
+    fn extend(
+        overlaps: &[Vec<bool>],
+        wanted: &dyn Fn(&[usize], &[usize]) -> bool,
+        group: &mut Vec<usize>,
+        mut candidates: Vec<usize>,
+        mut excluded: Vec<usize>,
+        steps_left: &mut Option<usize>,
+        groups: &mut Vec<Vec<usize>>,
+    ) {
+        // `None` once a step was cut: nothing more is searched.
+        let Some(left) = *steps_left else {
+            return;
+        };
+        if !wanted(group, &candidates) {
+            return;
+        }
+        *steps_left = left.checked_sub(1);
+        if left == 0 {
+            return;
+        }
+        if candidates.is_empty() {
+            if excluded.is_empty() && !group.is_empty() {
+                let mut found = group.clone();
+                found.sort_unstable();
+                groups.push(found);
+            }
+            return;
+        }
+        // The pivot is the member with the most neighbours among the
+        // candidates: only its non-neighbours need a branch of their own.
+        let neighbours = |index: usize| {
+            candidates
+                .iter()
+                .filter(|&&other| other != index && overlaps[index][other])
+                .count()
+        };
+        let pivot = candidates
+            .iter()
+            .chain(&excluded)
+            .copied()
+            .max_by_key(|&index| neighbours(index))
+            .expect("candidates are not empty");
+        let branches: Vec<usize> = candidates
+            .iter()
+            .copied()
+            .filter(|&index| index == pivot || !overlaps[pivot][index])
+            .collect();
+        for index in branches {
+            let near = |others: &[usize]| -> Vec<usize> {
+                others
+                    .iter()
+                    .copied()
+                    .filter(|&other| other != index && overlaps[index][other])
+                    .collect()
+            };
+            group.push(index);
+            extend(
+                overlaps,
+                wanted,
+                group,
+                near(&candidates),
+                near(&excluded),
+                steps_left,
+                groups,
+            );
+            group.pop();
+            candidates.retain(|&other| other != index);
+            excluded.push(index);
+        }
+    }
+
+    let mut groups = Vec::new();
+    let mut steps_left = Some(GROUP_STEP_LIMIT);
+    extend(
+        overlaps,
+        wanted,
+        &mut Vec::new(),
+        (0..overlaps.len()).collect(),
+        Vec::new(),
+        &mut steps_left,
+        &mut groups,
+    );
+    groups.sort();
+    (groups, steps_left.is_some())
 }
 
 /// `SoftPolicyConflict` when either side is a `should` assertion, else `kind`.
@@ -1740,13 +2130,24 @@ fn conflict_from_atoms(
     right: &ConstraintAtom,
     explanation: String,
 ) -> Conflict {
-    let mut claims = vec![left.claim_id.clone(), right.claim_id.clone()];
+    conflict_from_group(prefix, kind, &[left, right], explanation)
+}
+
+/// The conflict of a set of assertions: its claims, labels and owners, each
+/// sorted and once, and the id from the prefix and the sorted labels.
+fn conflict_from_group(
+    prefix: &str,
+    kind: ConflictKind,
+    atoms: &[&ConstraintAtom],
+    explanation: String,
+) -> Conflict {
+    let mut claims: Vec<_> = atoms.iter().map(|atom| atom.claim_id.clone()).collect();
     claims.sort_by_key(|id| id.to_string());
     claims.dedup();
-    let mut labels = vec![left.label.clone(), right.label.clone()];
+    let mut labels: Vec<_> = atoms.iter().map(|atom| atom.label.clone()).collect();
     labels.sort();
     labels.dedup();
-    let mut owners = vec![left.owner.clone(), right.owner.clone()];
+    let mut owners: Vec<_> = atoms.iter().map(|atom| atom.owner.clone()).collect();
     owners.sort_by_key(|owner| {
         (
             owner.email.clone(),
@@ -1840,6 +2241,17 @@ fn numeric_value(value: &Value) -> Option<f64> {
         Value::Integer(value) => Some(*value as f64),
         Value::Float(value) if value.is_finite() => Some(*value),
         _ => None,
+    }
+}
+
+/// The number a value is matched to a declared `Float` value by (ADR-0040
+/// section 5): [`numeric_value`], and an infinite `Float` as the infinity
+/// of its sign, which equals itself only. `None` for a value that is no
+/// number.
+fn domain_number(value: &Value) -> Option<f64> {
+    match value {
+        Value::Float(value) if value.is_infinite() => Some(*value),
+        _ => numeric_value(value),
     }
 }
 
@@ -5955,5 +6367,902 @@ mod tests {
             result.diagnostics,
             vec!["could not decode formula for x::y"]
         );
+    }
+
+    /// `enum Hand = left, right` on `Arm.side`, and the values `0, 255` of
+    /// `Button.r`.
+    fn hand_domains(values: &[&str]) -> DeclaredDomains {
+        let mut domains = DeclaredDomains::new();
+        domains.insert(
+            "Arm",
+            "side",
+            values.iter().map(|value| text(value)).collect(),
+        );
+        domains.insert("Button", "r", vec![Value::Integer(0), Value::Integer(255)]);
+        domains
+    }
+
+    /// One claim `claim_<id>` of `<id>@example.com` with one assertion under
+    /// the block text `scope`, with the modality `modality` (`None`: `must`).
+    fn domain_claim(
+        id: &str,
+        scope: &str,
+        modality: Option<&str>,
+        property: &str,
+        operator: AssertionOperator,
+        value: Value,
+    ) -> Claim {
+        let condition = match modality {
+            Some(name) => format!("modality={name} && {scope}"),
+            None => scope.to_owned(),
+        };
+        identity_claim(id, Some(&condition), None, property, operator, value)
+    }
+
+    fn domain_report(claims: &[Claim], domains: &DeclaredDomains) -> SolverReport {
+        solve_claims_with_domains(claims, domains, SolverRunId::new("run_domain").unwrap())
+    }
+
+    const ARM: &str = "forall a : m.Arm";
+
+    /// `claim_closed_domain_without_a_value_is_a_conflict`: two claims that
+    /// each forbid one of the two values of an enum are one conflict with
+    /// the prefix `conflict_domain_`; with a third value they are none.
+    #[test]
+    fn claim_closed_domain_without_a_value_is_a_conflict_holds_for_two_exclusions() {
+        for (modality, operator) in [(Some("MustNot"), Op::Equals), (None, Op::NotEquals)] {
+            let claims = [
+                domain_claim("a", ARM, modality, "a.side", operator, text("left")),
+                domain_claim("b", ARM, modality, "a.side", operator, text("right")),
+            ];
+            let report = domain_report(&claims, &hand_domains(&["left", "right"]));
+            assert_eq!(report.result.status, SolverStatus::Unsat);
+            assert_eq!(report.conflicts.len(), 1);
+            let conflict = &report.conflicts[0];
+            assert!(conflict.id.to_string().starts_with("conflict_domain_"));
+            assert_eq!(conflict.kind, ConflictKind::HardContradiction);
+            let labels = [
+                "claim_a::assertion_a".to_owned(),
+                "claim_b::assertion_b".to_owned(),
+            ];
+            assert_eq!(conflict.assertion_labels, labels);
+            assert_eq!(report.result.unsat_core, labels);
+            assert_eq!(
+                conflict.id.to_string(),
+                format!(
+                    "conflict_domain_{}",
+                    deterministic_suffix("claim_a::assertion_a|claim_b::assertion_b")
+                )
+            );
+            assert!(
+                conflict.explanation.starts_with(
+                    "no declared value of m.Arm.side is left (declared: left, right): "
+                ),
+                "{}",
+                conflict.explanation
+            );
+
+            // A third value is left.
+            let report = domain_report(&claims, &hand_domains(&["left", "right", "both"]));
+            assert_eq!(report.result.status, SolverStatus::Sat);
+            assert!(report.conflicts.is_empty());
+            // Without a domain the solver says what it said.
+            assert_eq!(identity_report(&claims).result.status, SolverStatus::Sat);
+            assert_eq!(
+                domain_report(&claims, &DeclaredDomains::new()),
+                identity_report_named(&claims, "run_domain")
+            );
+        }
+    }
+
+    fn identity_report_named(claims: &[Claim], run: &str) -> SolverReport {
+        solve_claims(claims, SolverRunId::new(run).unwrap())
+    }
+
+    /// The core of a domain conflict is every assertion that removed a value
+    /// and no other, and the conflict names their claims and owners.
+    #[test]
+    fn domain_conflict_lists_every_assertion_that_removed_a_value_and_no_other() {
+        let must_not = Some("MustNot");
+        let claims = [
+            domain_claim("a", ARM, must_not, "a.side", Op::Equals, text("left")),
+            domain_claim("b", ARM, None, "a.side", Op::NotEquals, text("right")),
+            domain_claim("c", ARM, must_not, "a.side", Op::Equals, text("both")),
+            // These remove nothing.
+            domain_claim(
+                "d",
+                ARM,
+                Some("Should"),
+                "a.side",
+                Op::NotEquals,
+                text("left"),
+            ),
+            domain_claim("e", ARM, Some("May"), "a.side", Op::Equals, text("left")),
+            domain_claim("f", ARM, None, "a.length", Op::Equals, text("left")),
+            // A second assertion on a value that is removed already.
+            domain_claim("g", ARM, None, "a.side", Op::NotEquals, text("left")),
+        ];
+        let report = domain_report(&claims, &hand_domains(&["left", "right", "both"]));
+        let domain: Vec<&Conflict> = report
+            .conflicts
+            .iter()
+            .filter(|conflict| conflict.id.to_string().starts_with("conflict_domain_"))
+            .collect();
+        assert_eq!(domain.len(), 1, "{:?}", report.conflicts);
+        let labels: Vec<String> = ["a", "b", "c", "g"]
+            .iter()
+            .map(|id| format!("claim_{id}::assertion_{id}"))
+            .collect();
+        assert_eq!(domain[0].assertion_labels, labels);
+        assert_eq!(
+            domain[0].claims,
+            ["a", "b", "c", "g"].map(|id| ClaimId::new(format!("claim_{id}")).unwrap())
+        );
+        let owners: Vec<&str> = domain[0]
+            .decision_required_from
+            .iter()
+            .map(|owner| owner.email.as_str())
+            .collect();
+        assert_eq!(
+            owners,
+            [
+                "a@example.com",
+                "b@example.com",
+                "c@example.com",
+                "g@example.com"
+            ]
+        );
+        for label in &labels {
+            assert!(report.result.unsat_core.contains(label), "{label}");
+        }
+        // Two of the three values removed: no conflict.
+        let report = domain_report(&claims[..2], &hand_domains(&["left", "right", "both"]));
+        assert_eq!(report.result.status, SolverStatus::Sat);
+    }
+
+    /// Only `must ==`, `must !=` and `must_not ==` remove a value: a
+    /// `should`, a `may`, a `contains` and a bound remove none, and an
+    /// attribute without a domain, or one that no block types, has none.
+    #[test]
+    fn only_must_and_must_not_equalities_remove_a_value_of_a_domain() {
+        let domains = hand_domains(&["left", "right"]);
+        let left = domain_claim(
+            "a",
+            ARM,
+            Some("MustNot"),
+            "a.side",
+            Op::Equals,
+            text("left"),
+        );
+        let others = [
+            (Some("Should"), Op::NotEquals, text("right")),
+            (Some("May"), Op::NotEquals, text("right")),
+            (Some("MustNot"), Op::NotEquals, text("left")),
+            (Some("MustNot"), Op::Contains, text("right")),
+            (None, Op::LessThan, text("right")),
+        ];
+        for (modality, operator, value) in others {
+            let right = domain_claim("b", ARM, modality, "a.side", operator, value);
+            let report = domain_report(&[left.clone(), right], &domains);
+            assert!(
+                !report
+                    .conflicts
+                    .iter()
+                    .any(|conflict| conflict.id.to_string().starts_with("conflict_domain_")),
+                "{modality:?} {operator:?}: {:?}",
+                report.conflicts
+            );
+        }
+        let pair = |scope: &str, property: &str| {
+            [
+                domain_claim(
+                    "a",
+                    scope,
+                    Some("MustNot"),
+                    property,
+                    Op::Equals,
+                    text("left"),
+                ),
+                domain_claim(
+                    "b",
+                    scope,
+                    Some("MustNot"),
+                    property,
+                    Op::Equals,
+                    text("right"),
+                ),
+            ]
+        };
+        // An attribute without a domain, a type that names another term, a
+        // property that the `forall` variable does not type.
+        for (scope, property) in [
+            (ARM, "a.grip"),
+            ("forall a : m.Leg", "a.side"),
+            ("forall a : m.Arm.Part", "a.side"),
+            (ARM, "x.side"),
+        ] {
+            let report = domain_report(&pair(scope, property), &domains);
+            assert_eq!(
+                report.result.status,
+                SolverStatus::Sat,
+                "{scope} {property}"
+            );
+        }
+        // The last segment of the type names the term, as in the parser.
+        for scope in [
+            ARM,
+            "forall a : Arm",
+            "forall limb : shop.body.Arm",
+            "subject : Arm",
+        ] {
+            let property = if scope.starts_with("subject") {
+                "side"
+            } else {
+                scope_property(scope)
+            };
+            let report = domain_report(&pair(scope, property), &domains);
+            assert_eq!(report.conflicts.len(), 1, "{scope}");
+        }
+        // The `in` list of an Integer attribute is a domain as well, and a
+        // value outside the domain takes no part.
+        let numbers = |values: [i64; 2]| {
+            let scope = "forall b : Button";
+            [
+                domain_claim(
+                    "a",
+                    scope,
+                    Some("MustNot"),
+                    "b.r",
+                    Op::Equals,
+                    Value::Integer(values[0]),
+                ),
+                domain_claim(
+                    "b",
+                    scope,
+                    None,
+                    "b.r",
+                    Op::NotEquals,
+                    Value::Integer(values[1]),
+                ),
+            ]
+        };
+        assert_eq!(
+            domain_report(&numbers([0, 255]), &domains).conflicts.len(),
+            1
+        );
+        assert!(domain_report(&numbers([0, 300]), &domains)
+            .conflicts
+            .is_empty());
+        // A float domain is met by the integer literal of the same number.
+        let mut floats = DeclaredDomains::new();
+        floats.insert("Button", "r", vec![Value::Float(0.0), Value::Float(255.0)]);
+        assert_eq!(
+            domain_report(&numbers([0, 255]), &floats).conflicts.len(),
+            1
+        );
+    }
+
+    /// The property `<variable>.side` of a `forall <variable> : T` block.
+    fn scope_property(scope: &str) -> &'static str {
+        if scope.starts_with("forall limb ") {
+            "limb.side"
+        } else {
+            "a.side"
+        }
+    }
+
+    /// Values are intersected only among assertions that overlap two by two:
+    /// disjoint guards are not combined, bound subjects of one type are, and
+    /// two types as written are two attributes.
+    #[test]
+    fn domain_values_are_intersected_only_among_overlapping_assertions() {
+        let domains = hand_domains(&["left", "right"]);
+        let must_not = Some("MustNot");
+        let guarded = |id: &str, guard: Option<&str>, value: &str| {
+            let scope = match guard {
+                Some(guard) => format!("{ARM} && where {guard}"),
+                None => ARM.to_owned(),
+            };
+            domain_claim(id, &scope, must_not, "a.side", Op::Equals, text(value))
+        };
+        // Disjoint guards: the two rules are about different arms.
+        let disjoint = [
+            guarded("a", Some("a.kind == x"), "left"),
+            guarded("b", Some("a.kind == y"), "right"),
+        ];
+        let report = domain_report(&disjoint, &domains);
+        assert_eq!(report.result.status, SolverStatus::Sat);
+        // Guards that can both hold, and one side without a guard.
+        for (left, right) in [
+            (Some("a.kind == x"), Some("a.kind == x")),
+            (Some("a.kind == x"), Some("a.size == 1")),
+            (Some("a.kind == x"), None),
+        ] {
+            let claims = [guarded("a", left, "left"), guarded("b", right, "right")];
+            assert_eq!(domain_report(&claims, &domains).conflicts.len(), 1);
+        }
+        // A rule without a guard is in a group with each guarded rule: only
+        // the group that loses every value is a conflict.
+        let mixed = [
+            guarded("a", Some("a.kind == x"), "left"),
+            guarded("b", Some("a.kind == y"), "right"),
+            guarded("c", None, "left"),
+        ];
+        let report = domain_report(&mixed, &domains);
+        assert_eq!(report.conflicts.len(), 1);
+        assert_eq!(
+            report.conflicts[0].assertion_labels,
+            ["claim_b::assertion_b", "claim_c::assertion_c"]
+        );
+
+        let subject = |id: &str, name: &str, ty: Option<&str>, property: &str, value: &str| {
+            let scope = ty.map(|ty| format!("modality=MustNot && subject : {ty}"));
+            let scope = scope.unwrap_or_else(|| "modality=MustNot".to_owned());
+            identity_claim(
+                id,
+                Some(&scope),
+                Some(name),
+                property,
+                Op::Equals,
+                text(value),
+            )
+        };
+        // Two bound subjects of one type are one thing, whatever their names.
+        let bound = [
+            subject("a", "body.left_arm", Some("Arm"), "side", "left"),
+            subject("b", "body.right_arm", Some("Arm"), "side", "right"),
+        ];
+        assert_eq!(domain_report(&bound, &domains).conflicts.len(), 1);
+        // A bound subject and a `forall` block of the same type.
+        let with_forall = [
+            subject("a", "body.left_arm", Some("Arm"), "side", "left"),
+            domain_claim(
+                "b",
+                "forall a : Arm",
+                must_not,
+                "a.side",
+                Op::Equals,
+                text("right"),
+            ),
+        ];
+        assert_eq!(domain_report(&with_forall, &domains).conflicts.len(), 1);
+        // `Arm` and `m.Arm` are two types as written, and an unbound subject
+        // has no declared attribute.
+        let two_types = [
+            subject("a", "body.left_arm", Some("Arm"), "side", "left"),
+            subject("b", "body.right_arm", Some("m.Arm"), "side", "right"),
+        ];
+        assert!(domain_report(&two_types, &domains).conflicts.is_empty());
+        let unbound = [
+            subject("a", "body.arm", None, "side", "left"),
+            subject("b", "body.arm", None, "side", "right"),
+        ];
+        assert!(domain_report(&unbound, &domains).conflicts.is_empty());
+    }
+
+    /// A set of assertions that is an equality conflict already is not
+    /// reported a second time as a domain conflict, and the ids of the other
+    /// conflicts do not depend on the domains.
+    #[test]
+    fn domain_conflict_is_not_a_second_report_of_an_equality_conflict() {
+        let ids = |report: &SolverReport| -> Vec<String> {
+            report
+                .conflicts
+                .iter()
+                .map(|conflict| conflict.id.to_string())
+                .collect()
+        };
+        let must_not = Some("MustNot");
+        for (values, claims) in [
+            (
+                vec!["left", "right"],
+                vec![
+                    domain_claim("a", ARM, None, "a.side", Op::Equals, text("left")),
+                    domain_claim("b", ARM, None, "a.side", Op::Equals, text("right")),
+                ],
+            ),
+            (
+                vec!["left"],
+                vec![
+                    domain_claim("a", ARM, None, "a.side", Op::Equals, text("left")),
+                    domain_claim("b", ARM, must_not, "a.side", Op::Equals, text("left")),
+                ],
+            ),
+            (
+                vec!["left", "right", "both"],
+                vec![
+                    domain_claim("a", ARM, None, "a.side", Op::Equals, text("left")),
+                    domain_claim("b", ARM, None, "a.side", Op::Equals, text("right")),
+                    domain_claim("c", ARM, None, "a.side", Op::NotEquals, text("both")),
+                ],
+            ),
+        ] {
+            let with = domain_report(&claims, &hand_domains(&values));
+            let without = identity_report_named(&claims, "run_domain");
+            assert_eq!(with, without, "{values:?}");
+            assert_eq!(with.conflicts.len(), 1, "{values:?}");
+            assert!(
+                ids(&with)[0].starts_with("conflict_equality_"),
+                "{values:?}"
+            );
+        }
+        // Next to an equality conflict, the exclusions that empty the domain
+        // on their own are their own conflict; the equality id stays.
+        let claims = [
+            domain_claim("a", ARM, None, "a.side", Op::Equals, text("left")),
+            domain_claim("b", ARM, must_not, "a.side", Op::Equals, text("left")),
+            domain_claim("c", ARM, must_not, "a.side", Op::Equals, text("right")),
+        ];
+        let with = domain_report(&claims, &hand_domains(&["left", "right"]));
+        let without = identity_report_named(&claims, "run_domain");
+        assert_eq!(without.conflicts.len(), 1);
+        assert_eq!(with.conflicts.len(), 2);
+        assert_eq!(ids(&with)[0], ids(&without)[0]);
+        assert!(ids(&with)[1].starts_with("conflict_domain_"));
+        assert_eq!(with.conflicts[1].assertion_labels.len(), 3);
+    }
+
+    #[test]
+    fn maximal_groups_are_the_largest_sets_that_overlap_two_by_two() {
+        let table = |size: usize, pairs: &[(usize, usize)]| -> Vec<Vec<bool>> {
+            let mut rows = vec![vec![false; size]; size];
+            for &(left, right) in pairs {
+                rows[left][right] = true;
+                rows[right][left] = true;
+            }
+            rows
+        };
+        let groups = |overlaps: &[Vec<bool>]| {
+            let (groups, complete) = maximal_groups(overlaps, &|_, _| true);
+            assert!(complete);
+            groups
+        };
+        assert!(groups(&[]).is_empty());
+        assert_eq!(groups(&table(1, &[])), [[0]]);
+        assert_eq!(groups(&table(3, &[])), [[0], [1], [2]]);
+        assert_eq!(groups(&table(3, &[(0, 1), (0, 2), (1, 2)])), [[0, 1, 2]]);
+        // 0 and 1 do not overlap; 2 overlaps both.
+        assert_eq!(
+            groups(&table(3, &[(0, 2), (1, 2)])),
+            [vec![0, 2], vec![1, 2]]
+        );
+        assert_eq!(
+            groups(&table(4, &[(0, 1), (1, 2), (2, 3), (3, 0)])),
+            [[0, 1], [0, 3], [1, 2], [2, 3]]
+        );
+    }
+
+    /// Twelve guard attributes with three values each: the rules of one
+    /// attribute are disjoint, so there are 3^12 largest groups.
+    fn guarded_exclusions(side_of: impl Fn(usize, &str) -> &'static str) -> Vec<Claim> {
+        let mut claims = Vec::new();
+        for attribute in 0..12 {
+            for guard in ["x", "y", "z"] {
+                claims.push(domain_claim(
+                    &format!("k{attribute}{guard}"),
+                    &format!("{ARM} && where a.k{attribute} == {guard}"),
+                    Some("MustNot"),
+                    "a.side",
+                    Op::Equals,
+                    text(side_of(attribute, guard)),
+                ));
+            }
+        }
+        claims
+    }
+
+    /// The one group that empties the domain is found among 3^12 groups
+    /// without reaching the step limit: a group that cannot remove every
+    /// value is not searched.
+    #[test]
+    fn domain_conflict_is_found_among_many_guarded_groups() {
+        let mut claims = guarded_exclusions(|_, _| "left");
+        let all_z: Vec<String> = (0..12).map(|k| format!("a.k{k} == z")).collect();
+        claims.push(domain_claim(
+            "r",
+            &format!("{ARM} && where {}", all_z.join(" and ")),
+            Some("MustNot"),
+            "a.side",
+            Op::Equals,
+            text("right"),
+        ));
+        let report = domain_report(&claims, &hand_domains(&["left", "right"]));
+        assert_eq!(report.result.status, SolverStatus::Unsat);
+        assert!(report.result.diagnostics.is_empty());
+        assert_eq!(report.conflicts.len(), 1);
+        assert!(report.conflicts[0]
+            .id
+            .to_string()
+            .starts_with("conflict_domain_"));
+        // The rule on `right` and the twelve `z` rules.
+        assert_eq!(report.conflicts[0].assertion_labels.len(), 13);
+
+        // Without the rule on `right` nothing is searched.
+        claims.pop();
+        let report = domain_report(&claims, &hand_domains(&["left", "right"]));
+        assert_eq!(report.result.status, SolverStatus::Sat);
+    }
+
+    /// A search that reaches the step limit is not silent: the conflicts
+    /// found so far are reported and a diagnostic names the attribute.
+    #[test]
+    fn domain_search_that_reaches_the_step_limit_adds_a_diagnostic() {
+        // One rule removes `right`; it is in 3^11 groups that are emptied.
+        let claims = guarded_exclusions(|attribute, guard| {
+            if (attribute, guard) == (11, "z") {
+                "right"
+            } else {
+                "left"
+            }
+        });
+        let report = domain_report(&claims, &hand_domains(&["left", "right"]));
+        assert_eq!(report.result.status, SolverStatus::Unsat);
+        assert!(!report.conflicts.is_empty());
+        assert!(report.conflicts.len() < GROUP_STEP_LIMIT);
+        assert_eq!(
+            report.result.diagnostics,
+            [format!(
+                "undecided closed domain of m.Arm.side: the search stopped after \
+                 {GROUP_STEP_LIMIT} steps, with assertions left to combine"
+            )]
+        );
+
+        // The flag of the search itself: 3^9 groups are more than the limit.
+        let size = 27;
+        let overlaps: Vec<Vec<bool>> = (0..size)
+            .map(|left| (0..size).map(|right| left / 3 != right / 3).collect())
+            .collect();
+        let (groups, complete) = maximal_groups(&overlaps, &|_, _| true);
+        assert!(!complete);
+        assert!(!groups.is_empty());
+        // Nothing wanted: no step is taken and the search is complete.
+        assert_eq!(maximal_groups(&overlaps, &|_, _| false), (Vec::new(), true));
+    }
+
+    /// Two whole numbers above 2^53 that are one `f64` are two values of an
+    /// `in` list: excluding both empties the domain, excluding one does not.
+    #[test]
+    fn domain_values_above_two_to_the_53_are_told_apart() {
+        let (low, high) = (9_007_199_254_740_992_i64, 9_007_199_254_740_993_i64);
+        let mut domains = DeclaredDomains::new();
+        domains.insert(
+            "Arm",
+            "side",
+            vec![Value::Integer(low), Value::Integer(high)],
+        );
+        let exclusion = |id: &str, value: i64| {
+            domain_claim(
+                id,
+                ARM,
+                Some("MustNot"),
+                "a.side",
+                Op::Equals,
+                Value::Integer(value),
+            )
+        };
+        let both = [exclusion("a", low), exclusion("b", high)];
+        let report = domain_report(&both, &domains);
+        assert_eq!(report.conflicts.len(), 1);
+        assert!(report.conflicts[0]
+            .id
+            .to_string()
+            .starts_with("conflict_domain_"));
+        let one = [exclusion("a", high), exclusion("b", high)];
+        assert!(domain_report(&one, &domains).conflicts.is_empty());
+    }
+
+    /// A declared `Float` value is matched by its number, as the parser
+    /// matches a rule value to the `in` list: an integer literal is its
+    /// float, also above 2^53, and `-0.0` is `0`.
+    #[test]
+    fn domain_value_of_a_float_attribute_is_matched_by_its_number() {
+        let exclusion = |id: &str, value: Value| {
+            domain_claim(id, ARM, Some("MustNot"), "a.side", Op::Equals, value)
+        };
+        #[allow(clippy::cast_precision_loss)]
+        let big = 9_007_199_254_740_993_i64 as f64;
+        for (declared, first, second) in [
+            (
+                [1.0, big],
+                Value::Integer(1),
+                Value::Integer(9_007_199_254_740_993),
+            ),
+            ([0.0, 1.0], Value::Float(-0.0), Value::Integer(1)),
+            ([1.5, big], Value::Float(1.5), Value::Float(big)),
+        ] {
+            let mut domains = DeclaredDomains::new();
+            domains.insert("Arm", "side", declared.map(Value::Float).to_vec());
+            let both = [exclusion("a", first.clone()), exclusion("b", second)];
+            let report = domain_report(&both, &domains);
+            assert_eq!(report.conflicts.len(), 1, "{declared:?}");
+            assert!(report.conflicts[0]
+                .id
+                .to_string()
+                .starts_with("conflict_domain_"));
+            assert!(report.result.diagnostics.is_empty());
+            let one = [exclusion("a", first.clone()), exclusion("b", first)];
+            assert!(domain_report(&one, &domains).conflicts.is_empty());
+        }
+    }
+
+    /// The domain `values` of `Arm.side`, as `Float` values.
+    fn float_domains(values: &[f64]) -> DeclaredDomains {
+        let mut domains = DeclaredDomains::new();
+        domains.insert(
+            "Arm",
+            "side",
+            values.iter().copied().map(Value::Float).collect(),
+        );
+        domains
+    }
+
+    /// The conflicts of the claim `a`, `must a.side == <kept>`, with the
+    /// claim `b`, `must_not a.side == <removed>` or `must a.side != <removed>`.
+    fn kept_and_removed(
+        domains: &DeclaredDomains,
+        kept: Value,
+        removed: Value,
+        not_equal: bool,
+    ) -> Vec<Conflict> {
+        let (modality, operator) = if not_equal {
+            (None, Op::NotEquals)
+        } else {
+            (Some("MustNot"), Op::Equals)
+        };
+        let claims = [
+            domain_claim("a", ARM, None, "a.side", Op::Equals, kept),
+            domain_claim("b", ARM, modality, "a.side", operator, removed),
+        ];
+        domain_report(&claims, domains).conflicts
+    }
+
+    /// On a `Float` attribute a `must ==` and an assertion that removes the
+    /// same number written with another text (`0` and `-0.0`, or two
+    /// integers that round to one float) leave no value. The equality pass
+    /// compares the texts and does not see the pair, so the domain pass
+    /// reports it: exactly one conflict, of the two assertions. Written
+    /// with one text, the pair stays the equality conflict it was.
+    #[test]
+    fn must_equal_and_a_removal_of_one_float_written_in_two_ways_are_one_conflict() {
+        let (low, high) = (9_007_199_254_740_992_i64, 9_007_199_254_740_993_i64);
+        #[allow(clippy::cast_precision_loss)]
+        let big = float_domains(&[low as f64, 1.0]);
+        let zero = float_domains(&[0.0, 1.0]);
+        let labels = ["claim_a::assertion_a", "claim_b::assertion_b"];
+        for (domains, kept, removed) in [
+            (&big, Value::Integer(high), Value::Integer(low)),
+            (&big, Value::Integer(low), Value::Integer(high)),
+            (&zero, Value::Integer(0), Value::Float(-0.0)),
+            (&zero, Value::Float(-0.0), Value::Integer(0)),
+            (&zero, Value::Float(-0.0), Value::Float(0.0)),
+        ] {
+            for not_equal in [false, true] {
+                let conflicts = kept_and_removed(domains, kept.clone(), removed.clone(), not_equal);
+                assert_eq!(conflicts.len(), 1, "{kept:?} {removed:?}: {conflicts:?}");
+                let conflict = &conflicts[0];
+                assert!(
+                    conflict.id.to_string().starts_with("conflict_domain_"),
+                    "{kept:?} {removed:?}: {}",
+                    conflict.id
+                );
+                assert_eq!(conflict.kind, ConflictKind::HardContradiction);
+                assert_eq!(conflict.assertion_labels, labels);
+                // The same assertions in the other order are the same one
+                // conflict.
+                let claims = [
+                    domain_claim(
+                        "b",
+                        ARM,
+                        Some("MustNot"),
+                        "a.side",
+                        Op::Equals,
+                        removed.clone(),
+                    ),
+                    domain_claim("a", ARM, None, "a.side", Op::Equals, kept.clone()),
+                ];
+                let swapped = domain_report(&claims, domains).conflicts;
+                assert_eq!(swapped.len(), 1, "{kept:?} {removed:?}");
+                assert_eq!(swapped[0].id, conflict.id);
+            }
+        }
+        // One text: the equality conflict, with the id it has without the
+        // domains, and no second report.
+        for (domains, value) in [(&big, Value::Integer(high)), (&zero, Value::Integer(0))] {
+            let claims = [
+                domain_claim("a", ARM, None, "a.side", Op::Equals, value.clone()),
+                domain_claim("b", ARM, Some("MustNot"), "a.side", Op::Equals, value),
+            ];
+            let with = domain_report(&claims, domains);
+            let without = identity_report_named(&claims, "run_domain");
+            assert_eq!(with, without);
+            assert_eq!(with.conflicts.len(), 1);
+            assert!(with.conflicts[0]
+                .id
+                .to_string()
+                .starts_with("conflict_equality_"));
+        }
+        // Another value removed, or disjoint guards: a value is left.
+        assert!(kept_and_removed(&zero, Value::Integer(0), Value::Integer(1), false).is_empty());
+        let claims = [
+            domain_claim(
+                "a",
+                "forall a : m.Arm && where a.k == x",
+                None,
+                "a.side",
+                Op::Equals,
+                Value::Integer(0),
+            ),
+            domain_claim(
+                "b",
+                "forall a : m.Arm && where a.k == y",
+                Some("MustNot"),
+                "a.side",
+                Op::Equals,
+                Value::Float(-0.0),
+            ),
+        ];
+        assert!(domain_report(&claims, &zero).conflicts.is_empty());
+        // Inside a group whose exclusions empty the domain on their own the
+        // pair is part of that one conflict.
+        let claims = [
+            domain_claim("a", ARM, None, "a.side", Op::Equals, Value::Integer(0)),
+            domain_claim(
+                "b",
+                ARM,
+                Some("MustNot"),
+                "a.side",
+                Op::Equals,
+                Value::Float(-0.0),
+            ),
+            domain_claim(
+                "c",
+                ARM,
+                Some("MustNot"),
+                "a.side",
+                Op::Equals,
+                Value::Integer(1),
+            ),
+        ];
+        let conflicts = domain_report(&claims, &zero).conflicts;
+        assert_eq!(conflicts.len(), 1, "{conflicts:?}");
+        assert_eq!(conflicts[0].assertion_labels.len(), 3);
+    }
+
+    /// An infinite `Float` is a value of its domain like any other number:
+    /// it equals itself, and the infinity of the other sign is another
+    /// value. The numeric-bound pass does not read it, as before.
+    #[test]
+    fn infinite_float_is_matched_by_its_number_and_its_sign() {
+        let (minus, plus) = (f64::NEG_INFINITY, f64::INFINITY);
+        let exclusion = |id: &str, value: f64| {
+            domain_claim(
+                id,
+                ARM,
+                Some("MustNot"),
+                "a.side",
+                Op::Equals,
+                Value::Float(value),
+            )
+        };
+        let one_and_plus = float_domains(&[1.0, plus]);
+        let both = [exclusion("a", 1.0), exclusion("b", plus)];
+        let report = domain_report(&both, &one_and_plus);
+        assert_eq!(report.conflicts.len(), 1);
+        assert!(report.conflicts[0]
+            .id
+            .to_string()
+            .starts_with("conflict_domain_"));
+        // `-inf` is no value of this domain and removes none.
+        let other_sign = [exclusion("a", 1.0), exclusion("b", minus)];
+        assert!(domain_report(&other_sign, &one_and_plus)
+            .conflicts
+            .is_empty());
+
+        let signs = float_domains(&[minus, plus]);
+        let report = domain_report(&[exclusion("a", minus), exclusion("b", plus)], &signs);
+        assert_eq!(report.conflicts.len(), 1);
+        for value in [minus, plus] {
+            let twice = [exclusion("a", value), exclusion("b", value)];
+            assert!(domain_report(&twice, &signs).conflicts.is_empty());
+        }
+        // `must == inf` keeps `inf`: removing `-inf` leaves it, and the pair
+        // is no conflict of any pass.
+        for (kept, removed) in [(plus, minus), (minus, plus)] {
+            let conflicts =
+                kept_and_removed(&signs, Value::Float(kept), Value::Float(removed), false);
+            assert!(conflicts.is_empty(), "{kept} {removed}: {conflicts:?}");
+        }
+        assert_eq!(domain_number(&Value::Float(plus)), Some(plus));
+        assert_eq!(domain_number(&Value::Float(minus)), Some(minus));
+        assert_ne!(
+            domain_number(&Value::Float(minus)),
+            domain_number(&Value::Float(plus))
+        );
+        assert_eq!(domain_number(&Value::Float(f64::NAN)), None);
+        assert_eq!(numeric_value(&Value::Float(plus)), None);
+    }
+
+    /// A search that is cut before it found a conflict is Unknown, never
+    /// Sat: the diagnostic is added whether or not a group was found.
+    #[test]
+    fn domain_search_that_stops_with_no_conflict_found_is_unknown() {
+        // Every group has one rule of attribute 0, so it removes `left` and
+        // one of `right` and `both`: no group empties the domain.
+        let claims = guarded_exclusions(|attribute, guard| match (attribute, guard) {
+            (0, "x") => "right",
+            (0, "y") => "both",
+            _ => "left",
+        });
+        let report = domain_report(&claims, &hand_domains(&["left", "right", "both"]));
+        assert!(report.conflicts.is_empty());
+        assert_eq!(report.result.status, SolverStatus::Unknown);
+        assert_eq!(
+            report.result.diagnostics,
+            [format!(
+                "undecided closed domain of m.Arm.side: the search stopped after \
+                 {GROUP_STEP_LIMIT} steps, with assertions left to combine"
+            )]
+        );
+    }
+
+    /// A search that ends by itself on its last allowed step is complete;
+    /// one that has a step left to take there is not.
+    #[test]
+    fn domain_search_that_ends_on_its_last_allowed_step_is_complete() {
+        // Guard attributes whose rules are disjoint: a group has one rule
+        // of each, and the search takes one step for each choice made.
+        let table = |sizes: &[usize]| -> Vec<Vec<bool>> {
+            let part: Vec<usize> = sizes
+                .iter()
+                .enumerate()
+                .flat_map(|(part, &size)| vec![part; size])
+                .collect();
+            part.iter()
+                .map(|left| part.iter().map(|right| left != right).collect())
+                .collect()
+        };
+        // 1 + 9 + 90 + 900 + 9000 steps.
+        assert_eq!(GROUP_STEP_LIMIT, 10_000);
+        let (groups, complete) = maximal_groups(&table(&[9, 10, 10, 10]), &|_, _| true);
+        assert!(complete);
+        assert_eq!(groups.len(), 9_000);
+        let (groups, complete) = maximal_groups(&table(&[10, 10, 10, 10]), &|_, _| true);
+        assert!(!complete);
+        assert!(groups.len() < 10_000);
+
+        // The same through the solver: every group empties the one-value
+        // domain, and no diagnostic is added.
+        let mut claims = Vec::new();
+        for (attribute, size) in [9, 10, 10, 10].into_iter().enumerate() {
+            for guard in 0..size {
+                claims.push(domain_claim(
+                    &format!("k{attribute}v{guard}"),
+                    &format!("{ARM} && where a.k{attribute} == v{guard}"),
+                    Some("MustNot"),
+                    "a.side",
+                    Op::Equals,
+                    text("left"),
+                ));
+            }
+        }
+        let report = domain_report(&claims, &hand_domains(&["left"]));
+        assert_eq!(report.result.status, SolverStatus::Unsat);
+        assert_eq!(report.conflicts.len(), 9_000);
+        assert!(report.result.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn declared_domains_find_a_term_by_the_last_segment_of_the_type() {
+        let mut domains = DeclaredDomains::new();
+        assert!(domains.is_empty());
+        domains.insert("Arm", "side", vec![text("left")]);
+        domains.insert("Arm", "side", vec![text("left"), text("right")]);
+        assert!(!domains.is_empty());
+        let both = [text("left"), text("right")];
+        assert_eq!(domains.of("Arm", "side"), Some(&both[..]));
+        assert_eq!(domains.of("shop.Arm", "side"), Some(&both[..]));
+        assert_eq!(domains.of("Arm.Part", "side"), None);
+        assert_eq!(domains.of("Arm", "grip"), None);
+        assert_eq!(domains.of("Leg", "side"), None);
     }
 }

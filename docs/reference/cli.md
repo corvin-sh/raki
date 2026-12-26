@@ -322,9 +322,9 @@ spec and reports what writing it would do. `propose` uses the statuses `ok`,
   text would continue that block, so the candidate would be absorbed into a
   declaration of the spec instead of being evaluated on its own.
 - An introduced conflict is a solver conflict of the candidate document that
-  involves at least one candidate claim. A conflict the spec already has
-  without the candidate is not reported as introduced and does not change the
-  exit code; it is only counted in `existing_conflicts`.
+  the spec does not have without the candidate, also one between two claims of
+  the spec that a declaration of the candidate makes. A conflict the spec has
+  on its own does not change the exit code: see `existing_conflicts`.
 - Each introduced conflict carries its precedence outcome, computed by
   `hueraki_core::resolve_conflict_weighted` over the candidate document.
 - Conflict ids and assertion labels are those the spec would have with the
@@ -353,6 +353,18 @@ spec and reports what writing it would do. `propose` uses the statuses `ok`,
   has no `exit_code` key. `propose --record` (and so the MCP `propose` tool)
   is not changed by this rule: it stores the proposal with the verdict `ok`
   or `conflicts` and has no `base_status` key.
+- **Undecided closed domain.** When the domain search of the candidate (the
+  base with the fragment) stopped at its step limit
+  ([Closed domains](../solver.md#closed-domains)), "no conflict" says
+  nothing about the fragment either. A read-only `propose` is then never
+  `ok`, whether the base is `Sat`, `Unsat` or `Unknown`: with no introduced
+  conflict and no claim above the cap the status is `unknown` and the exit
+  code is 1. In text, stdout gains one line before the closing line for each
+  such diagnostic, `candidate: diagnostic=undecided closed domain of
+  <attribute>: ...`, after the `base:` line when there is one. In JSON
+  `summary` gains `candidate_solver_diagnostics` (array of strings). The
+  line and the key are absent when the search of the candidate was not
+  stopped. `propose --record` is not changed by this rule.
 - **Name check.** A candidate name that reaches no
   claim of the spec is reported as a name warning, on stderr and in
   `diagnostics`; `summary` gains `name_warnings`. The status and the exit
@@ -374,6 +386,8 @@ proposal changes the winner between two claims that stay; see
 [Retiring a claim](#retiring-a-claim-propose---supersede).
 `base_status` and `base_solver_diagnostics` are present only when the base
 has solver status `Unknown` (see "Unknown base" above).
+`candidate_solver_diagnostics` is present only when the domain search of the
+candidate stopped (see "Undecided closed domain" above).
 `name_warnings` (array of objects) is present only when the candidate has a
 name warning; see [Name check](#name-check-of-propose).
 `items`: one object per introduced conflict, in solver order:
@@ -3940,7 +3954,7 @@ Values are not part of the vocabulary. A value outside the enum of an
 enum-typed attribute of a declared term is a parse error of the candidate
 with its did-you-mean (exit 1, see
 [Terms and enums in `raki check`](#terms-and-enums-in-raki-check)); the
-value a `where` guard compares with is not checked.
+value a `where` guard compares with is checked the same way.
 
 ### Name warnings
 
@@ -4230,8 +4244,8 @@ raki check shop.reqspec --format json   # exit 0
 {"schema":"raki.spec-report.v1","command":"check","status":"ok","summary":{"module":"shop","people":1,"sources":1,"segments":1,"claims":1,"terms":1,"enums":1,"term_declarations":[{"name":"Order","owner":"omar","definition":"A customer's request to buy the items of one cart.","attributes":[{"name":"state","type":"OrderState","allowed":[]},{"name":"currency","type":"String","allowed":["EUR","USD"]}]}],"enum_declarations":[{"name":"OrderState","values":["placed","paid","shipped"]}],"spec_hash":"8c5d5fda52ab2e73"},"items":[],"diagnostics":[]}
 ```
 
-A declaration error, and an assertion that compares an enum-typed attribute
-with a value outside the enum, are parse errors like any other: `check`,
+A declaration error, and a rule or a `where` test that fails a value check ([The value checks](../reqspec.md#the-value-checks): a value outside the enum, of the wrong kind or outside the `in` list of its attribute),
+are parse errors like any other: `check`,
 `conflicts`, `rank`, `show` and `propose` print
 `line M: <message>` on stderr and exit 1 with the status `parse_error`
 (an empty `summary`, the lines in `diagnostics`), and
@@ -4250,10 +4264,10 @@ candidate a name that two of the texts declare is an `overlay-collision`.
 The exception is a `term` line that the later text repeats unchanged to add
 `attr` lines; see the next section.
 
-The solver commands do not read the declarations. The name check of
+The solver commands read the closed domains of the declarations ([Closed domains](../solver.md#closed-domains)) and nothing else of them. The name check of
 `propose` ([Name check of `propose`](#name-check-of-propose)) and
 `raki show --names` ([The names of a spec: `--names`](#the-names-of-a-spec---names))
-read them.
+read the declarations too.
 
 ## Adding attributes to a term: `propose`, `approve` and `apply`
 

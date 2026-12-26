@@ -4,6 +4,50 @@ All notable changes to this project are recorded here.
 
 ## Unreleased
 
+- Declared values are enforced
+  ([ADR-0040](docs/adr/0040-declared-values-are-enforced.md)). **A spec with
+  `term` or `enum` lines that passed `raki check` can now be refused, and one
+  that had `no conflicts` can now report a conflict.** A spec without
+  declarations gives the same output and the same conflict ids as before.
+  - **Closed domains.** An attribute with an `in` list, or with an enum
+    type, has a closed domain. Rules that between them remove every value of
+    it (`must_not a.side == left` and `must_not a.side == right` with
+    `enum Hand = left, right`) are one conflict whose id starts with
+    `conflict_domain_`, of kind `hard_contradiction`. Its assertions are
+    every rule that removes a value. Only `must ==`, `must !=` and
+    `must_not ==` remove a value; rules with disjoint `where` guards are not
+    taken together. `conflicts`, `propose`, `inbox` and `lineage` read the
+    declarations of the spec, of the overlay spec and of the candidate.
+    A rule value is matched to a declared value as the parser matches it to
+    the `in` list: exactly for an `Integer`, a `String` or a `Bool`, by its
+    number for a `Float` (an integer literal is its float, `-0.0` is `0`).
+    An infinite `Float` (`inf`, `1e999`) is accepted as before and is a
+    value like any other number: it equals itself and its sign matters.
+    On a `Float` attribute a `must ==` against a `must !=` or a
+    `must_not ==` of the same number written with another text (`0` and
+    `-0.0`, or two integers that are one float) is one `conflict_domain_`
+    conflict of the two rules; written with one text the pair stays the
+    `conflict_equality_` conflict it was.
+    A domain search that is cut at its step limit adds the diagnostic
+    `undecided closed domain of <attribute>`: the result is then never Sat,
+    and a read-only `raki propose` whose candidate has it is `unknown`, exit
+    1, never `ok`, and shows the diagnostic.
+  - **Words in a `where` guard.** A `==` or `!=` test of a `where` line on an
+    enum-typed attribute must name a value of the enum, as a rule must. The
+    error is on the line of the `where`, with the same did-you-mean, also
+    when the value is quoted, the test stands in parentheses or next to
+    `and` or `or`. Before, `where b.color == redd` passed and was disjoint
+    from the guard with `red`, which hid a conflict.
+  - **Value kind and allowed values.** On a declared `Bool` attribute a
+    value other than a bare `true` or `false`, and on a declared `Integer`
+    attribute a value other than a bare integer, is a parse error on its
+    line, in a rule and in a `where` test: `"yes"`, `1`, `"1 hour"`, `1.5`.
+    A double-quoted value is a `String`, so `"true"` and `"3"` are refused
+    with the hint to write them bare. A value outside the `in` list of its
+    attribute (`300` with `in 0, 255`) is refused the same way. The message
+    names a number as it is written (`007`, `3.50`). An
+    `attr ... in` line, a rule and a `where` test read a value with the same
+    code.
 - A `where` guard that joins tests with `or` or `||` is never called disjoint
   from another guard, however the join is written. Two spellings were read
   as a guard without the joined test, so `raki conflicts` printed

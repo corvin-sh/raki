@@ -1097,7 +1097,7 @@ fn guard_attribute_of_a_declared_term_is_checked_against_the_declared_attributes
         "reset_link_is_short",
         &[
             "forall l : accounts.ResetLink",
-            "where l.kind == reset and l.valid_minutes != \"see l.other\"",
+            "where l.kind == reset and l.kind != \"see l.other\"",
             "must l.valid_minutes <= 30",
         ],
     );
@@ -1234,7 +1234,7 @@ fn listed_names_written_without_a_forall_give_no_warning() {
 /// A value outside the enum of an enum-typed declared attribute stays the
 /// parse error it was, with its did-you-mean, for an enum the spec
 /// declares and for one the fragment declares. The value of a `where`
-/// guard is not checked.
+/// test is checked as the value of a rule is.
 #[test]
 fn value_outside_a_declared_enum_stays_a_parse_error_with_did_you_mean() {
     let glossary = "enum LinkKind = reset, invite\n";
@@ -1276,7 +1276,8 @@ fn value_outside_a_declared_enum_stays_a_parse_error_with_did_you_mean() {
         run.stderr
     );
 
-    // A guard value outside the enum is not checked.
+    // A guard value outside the enum is the same parse error, on the line
+    // of the `where`.
     let guarded = accounts_claim(
         "reset_link_is_short",
         &[
@@ -1286,8 +1287,9 @@ fn value_outside_a_declared_enum_stays_a_parse_error_with_did_you_mean() {
         ],
     );
     let run = fixture(&spec, &guarded).propose(&["--strict-names"]);
-    assert_eq!(run.code, Some(0), "stderr: {}", run.stderr);
-    assert!(run.stderr.is_empty(), "stderr: {}", run.stderr);
+    assert_eq!(run.code, Some(1), "stderr: {}", run.stderr);
+    assert!(run.stderr.contains(expected), "stderr: {}", run.stderr);
+    assert!(warning_lines(&run.stderr).is_empty());
 }
 
 /// `--strict-names` with an undeclared attribute of a declared term: status

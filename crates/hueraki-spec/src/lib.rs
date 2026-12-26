@@ -169,7 +169,9 @@ pub struct TermAttribute {
     pub name: String,
     pub ty: AttributeType,
     /// The allowed values after `in`, in the order written; empty when the
-    /// line has no `in`. Stored only: no assertion is checked against them.
+    /// line has no `in`. A rule and a `where` test with `==` or `!=` on the
+    /// attribute must name one of them, and they are the closed domain of
+    /// the attribute for the solver (ADR-0040).
     pub allowed: Vec<Value>,
 }
 
@@ -586,9 +588,9 @@ struct Parser<'a> {
     /// The names of the `enum` lines that are in error: an attribute of such
     /// a type is not reported as an unknown type as well.
     broken_enums: Vec<String>,
-    /// Every `==` / `!=` assertion on a `forall` variable or under a bound
-    /// subject, for the enum value check that runs after the whole text is
-    /// parsed.
+    /// Every `==` / `!=` assertion, bound and `where` test on a `forall`
+    /// variable or under a bound subject, for the value checks that run
+    /// after the whole text is parsed (ADR-0029 section 4, ADR-0040).
     enum_uses: Vec<EnumUse>,
 }
 
@@ -612,12 +614,20 @@ struct AttrDraft {
 
 /// One `v.<attribute> ==|!= <value>` assertion of a block with
 /// `forall v : <block_type>`, or one `<attribute> ==|!= <value>` assertion of
-/// a block with `subject <name> : <block_type>` (ADR-0037 section 5).
+/// a block with `subject <name> : <block_type>` (ADR-0037 section 5); the
+/// same for a bound (`<`, `<=`, `>`, `>=`) and for a `==` / `!=` test of a
+/// `where` line of the block (ADR-0040 sections 4 and 5).
 struct EnumUse {
+    /// The line of the rule, or of the `where`.
     line: usize,
     block_type: String,
     attribute: String,
     value: Value,
+    /// The value as written, which the messages show for a `Float` and an
+    /// `Integer`: `3.50`, `007`.
+    written: String,
+    /// The operator is a bound: only the kind of the value is checked.
+    bound: bool,
 }
 
 /// The text of the `expected ...` diagnostic of a malformed `term` line.
@@ -1201,10 +1211,19 @@ impl<'a> Parser<'a> {
         terms
     }
 
-    /// ADR-0029 section 4 and ADR-0037 section 5: an `==` / `!=` assertion
-    /// on an enum-typed attribute of the term that the `forall` type of its
-    /// block, or the type of its bound subject, names must name a value of
-    /// the enum. Every other assertion is not checked.
+    /// The value checks of a rule and of a `where` test on a declared
+    /// attribute: the attribute of the term that the `forall` type of the
+    /// block, or the type of its bound subject, names. In this order, and
+    /// the first one that fails gives the error (ADR-0040 section 5):
+    ///
+    /// 1. ADR-0029 section 4 and ADR-0037 section 5: with `==` / `!=` on an
+    ///    enum-typed attribute the value is a value of the enum;
+    /// 2. on a `Bool` or an `Integer` attribute the value is of that kind,
+    ///    as [`value_of_type`] reads it;
+    /// 3. with `==` / `!=` on an attribute with an `in` list the value is
+    ///    one of the allowed values.
+    ///
+    /// Every other rule and test is not checked.
     fn check_enum_values(&mut self, terms: &[TermDeclaration]) {
         let uses = std::mem::take(&mut self.enum_uses);
         if terms.is_empty() {
@@ -1218,42 +1237,85 @@ impl<'a> Parser<'a> {
             let Some(term) = terms.iter().find(|term| term.name == term_name) else {
                 continue;
             };
-            let enum_name = term
+            let Some(attr) = term
                 .attributes
                 .iter()
                 .find(|attr| attr.name == used.attribute)
-                .and_then(|attr| match &attr.ty {
-                    AttributeType::Enum(name) => Some(name),
-                    _ => None,
-                });
-            let Some(declared) =
-                enum_name.and_then(|name| self.enums.iter().find(|e| &e.name == name))
             else {
                 continue;
             };
             let written = match &used.value {
-                Value::String(text) => {
-                    if declared.values.contains(text) {
-                        continue;
-                    }
-                    text.clone()
-                }
-                Value::Integer(number) => number.to_string(),
-                Value::Float(number) => number.to_string(),
-                Value::Bool(flag) => flag.to_string(),
-                Value::Null | Value::List(_) | Value::Map(_) => String::new(),
+                // As it was written: `3.0`, not `3`, `3.50`, not `3.5`, and
+                // `007`, not `7`.
+                Value::Float(_) | Value::Integer(_) => used.written.clone(),
+                value => shown_value(value),
             };
-            let hint = match nearest_enum_value(&written, &declared.values) {
-                Some(near) => format!("; did you mean {near:?}?"),
-                None => format!(" (allowed: {})", declared.values.join(", ")),
-            };
-            self.error(
-                used.line,
-                format!(
-                    "value {written:?} of attribute \"{}.{}\" is not in enum {:?}{hint}",
-                    term.name, used.attribute, declared.name
-                ),
+            let here = format!(
+                "value {written:?} of attribute \"{}.{}\"",
+                term.name, used.attribute
             );
+            let declared = match &attr.ty {
+                AttributeType::Enum(name) => self.enums.iter().find(|e| &e.name == name),
+                _ => None,
+            };
+            if let (Some(declared), false) = (declared, used.bound) {
+                let in_enum =
+                    matches!(&used.value, Value::String(text) if declared.values.contains(text));
+                if !in_enum {
+                    let hint = match nearest_enum_value(&written, &declared.values) {
+                        Some(near) => format!("; did you mean {near:?}?"),
+                        None => format!(" (allowed: {})", declared.values.join(", ")),
+                    };
+                    self.error(
+                        used.line,
+                        format!("{here} is not in enum {:?}{hint}", declared.name),
+                    );
+                    continue;
+                }
+            }
+            let read = value_of_type(&attr.ty, used.value.clone());
+            // A whole number too large for the `Integer` of a value is a
+            // whole number all the same: it is of the kind, and in no `in`
+            // list.
+            let large_whole = attr.ty == AttributeType::Integer
+                && matches!(used.value, Value::Float(_))
+                && written
+                    .strip_prefix(['-', '+'])
+                    .unwrap_or(&written)
+                    .bytes()
+                    .all(|digit| digit.is_ascii_digit());
+            if matches!(attr.ty, AttributeType::Bool | AttributeType::Integer)
+                && read.is_none()
+                && !large_whole
+            {
+                let hint = match &used.value {
+                    // Only a quoted text gives a `String` that reads as a
+                    // number or a boolean.
+                    Value::String(text) if value_of_type(&attr.ty, parse_value(text)).is_some() => {
+                        format!("a quoted value is a String; write {text}")
+                    }
+                    _ if attr.ty == AttributeType::Bool => "expected true or false".to_owned(),
+                    _ => "expected a whole number".to_owned(),
+                };
+                self.error(
+                    used.line,
+                    format!("{here} is not of type {} ({hint})", attr.ty.name()),
+                );
+                continue;
+            }
+            if used.bound || attr.allowed.is_empty() {
+                continue;
+            }
+            if !read.is_some_and(|value| is_allowed(&attr.allowed, &value)) {
+                let allowed: Vec<String> = attr.allowed.iter().map(shown_value).collect();
+                self.error(
+                    used.line,
+                    format!(
+                        "{here} is not an allowed value (allowed: {})",
+                        allowed.join(", ")
+                    ),
+                );
+            }
         }
     }
 
@@ -1938,7 +2000,9 @@ impl<'a> Parser<'a> {
         }
 
         // The file line of each assertion of `draft.assertions`.
-        let mut assertion_lines: Vec<usize> = Vec::new();
+        // The line of each assertion and the last word of it: for a number,
+        // the value as written.
+        let mut assertion_lines: Vec<(usize, String)> = Vec::new();
         let mut where_lines: Vec<usize> = Vec::new();
         let mut forall_lines: Vec<usize> = Vec::new();
         // Lines that parse but do not say what they seem to say.
@@ -1988,7 +2052,8 @@ impl<'a> Parser<'a> {
                         if let Some(warning) = not_in_name_warning(line, &assertion.property) {
                             rule_warnings.push((line_no, warning));
                         }
-                        assertion_lines.push(line_no);
+                        let last_word = line.split_whitespace().next_back().unwrap_or("");
+                        assertion_lines.push((line_no, last_word.to_owned()));
                         draft.assertions.push(assertion);
                     }
                     Err(diag) => self.diagnostics.push(diag),
@@ -2024,7 +2089,7 @@ impl<'a> Parser<'a> {
                 }
             }
         }
-        self.note_enum_uses(&draft, &assertion_lines);
+        self.note_enum_uses(&draft, &assertion_lines, &where_lines);
         if draft.forall_binding().is_none() {
             let warning = where_without_forall_warning(draft.subject_text.is_some());
             rule_warnings.extend(where_lines.iter().map(|line| (*line, warning.clone())));
@@ -2056,22 +2121,34 @@ impl<'a> Parser<'a> {
     /// `forall v : T`, for [`Parser::check_enum_values`]. The `forall` line
     /// is the first one of the block, as the solver reads it (ADR-0026
     /// section 1). In the block of a bound subject every property is an
-    /// attribute of the type of the subject (ADR-0037 section 3). Nothing of
-    /// the claim is changed.
-    fn note_enum_uses(&mut self, draft: &ClaimDraft, assertion_lines: &[usize]) {
+    /// attribute of the type of the subject (ADR-0037 section 3). An
+    /// assertion with a bound is remembered for the kind check, and so are
+    /// the `==` / `!=` tests of the `where` lines of the block, each with the
+    /// line of its `where` (ADR-0040 section 4). `where_lines` holds the line
+    /// of each `where` line of `draft.conditions`, in the order written.
+    /// Nothing of the claim is changed.
+    fn note_enum_uses(
+        &mut self,
+        draft: &ClaimDraft,
+        assertion_lines: &[(usize, String)],
+        where_lines: &[usize],
+    ) {
         // The variable is `None` under a bound subject, which has none.
         let (variable, block_type) = match (&draft.subject_type, draft.forall_binding()) {
             (Some(subject_type), _) => (None, subject_type.as_str()),
             (None, Some((variable, forall_type))) => (Some(variable), forall_type),
             (None, None) => return,
         };
-        for (assertion, &line) in draft.assertions.iter().zip(assertion_lines) {
-            if !matches!(
-                assertion.operator,
-                AssertionOperator::Equals | AssertionOperator::NotEquals
-            ) {
-                continue;
-            }
+        for (assertion, (line, written)) in draft.assertions.iter().zip(assertion_lines) {
+            let line = *line;
+            let bound = match assertion.operator {
+                AssertionOperator::Equals | AssertionOperator::NotEquals => false,
+                AssertionOperator::GreaterThan
+                | AssertionOperator::GreaterThanOrEqual
+                | AssertionOperator::LessThan
+                | AssertionOperator::LessThanOrEqual => true,
+                _ => continue,
+            };
             let attribute = match variable {
                 Some(variable) => assertion
                     .property
@@ -2085,6 +2162,58 @@ impl<'a> Parser<'a> {
                     block_type: block_type.to_owned(),
                     attribute: attribute.to_owned(),
                     value: assertion.value.clone(),
+                    written: written.clone(),
+                    bound,
+                });
+            }
+        }
+
+        // A test of a `where` line is on the variable its path starts with,
+        // when exactly one `forall` line of the block binds that name: this
+        // is how the solver finds the variable of a guard test.
+        let bindings = draft.forall_bindings();
+        let type_of = |name: &str| {
+            let mut types = bindings
+                .iter()
+                .filter(|(variable, _)| *variable == name)
+                .map(|(_, ty)| *ty);
+            let ty = types.next()?;
+            types.next().is_none().then_some(ty)
+        };
+        let guards = draft
+            .conditions
+            .iter()
+            .filter(|condition| condition.starts_with("where "));
+        for (guard, &line) in guards.zip(where_lines) {
+            for (path, written) in where_tests(guard) {
+                let (test_type, attribute) = match &draft.subject_type {
+                    Some(subject_type) => (subject_type.as_str(), path),
+                    None => {
+                        let Some((name, attribute)) = path.split_once('.') else {
+                            continue;
+                        };
+                        let Some(ty) = type_of(name) else {
+                            continue;
+                        };
+                        // A value that is a path of a variable of the block
+                        // names another attribute, not a value.
+                        let names_attribute = !written.starts_with('"')
+                            && written
+                                .split_once('.')
+                                .is_some_and(|(name, _)| type_of(name).is_some());
+                        if names_attribute {
+                            continue;
+                        }
+                        (ty, attribute)
+                    }
+                };
+                self.enum_uses.push(EnumUse {
+                    line,
+                    block_type: test_type.to_owned(),
+                    attribute: attribute.to_owned(),
+                    value: parse_value(written),
+                    written: written.to_owned(),
+                    bound: false,
                 });
             }
         }
@@ -2224,6 +2353,19 @@ impl ClaimDraft {
             let (variable, ty) = (variable.trim(), ty.trim());
             (!variable.is_empty() && !ty.is_empty()).then_some((variable, ty))
         })
+    }
+
+    /// The variable and the type of every `forall v : T` line of the block,
+    /// in the order written.
+    fn forall_bindings(&self) -> Vec<(&str, &str)> {
+        self.conditions
+            .iter()
+            .filter_map(|condition| {
+                let (variable, ty) = condition.strip_prefix("forall ")?.split_once(':')?;
+                let (variable, ty) = (variable.trim(), ty.trim());
+                (!variable.is_empty() && !ty.is_empty()).then_some((variable, ty))
+            })
+            .collect()
     }
 
     fn from_header(header: &str) -> Option<Self> {
@@ -2659,35 +2801,28 @@ fn resolve_attr(
             .strip_prefix('"')
             .and_then(|inner| inner.strip_suffix('"'))
             .unwrap_or(written);
-        let value = match (&ty, parse_value(written)) {
-            (AttributeType::Bool, value @ Value::Bool(_))
-            | (AttributeType::Integer, value @ Value::Integer(_))
-            | (AttributeType::Float, value @ Value::Float(_))
-            | (AttributeType::String, value @ Value::String(_)) => value,
-            // An integer literal is a float value (`in 1, 2.5`).
-            #[allow(clippy::cast_precision_loss)]
-            (AttributeType::Float, Value::Integer(number)) => Value::Float(number as f64),
-            (AttributeType::Enum(enum_name), Value::String(text)) => {
-                if declared.is_some_and(|e| !e.values.contains(&text)) {
-                    return Err(format!(
-                        "{here}: allowed value {shown:?} is not in enum {enum_name:?}"
-                    ));
-                }
-                Value::String(text)
-            }
-            (AttributeType::Enum(enum_name), _) => {
+        let value = match (&ty, value_of_type(&ty, parse_value(written))) {
+            (AttributeType::Enum(enum_name), Some(Value::String(text)))
+                if declared.is_some_and(|e| !e.values.contains(&text)) =>
+            {
                 return Err(format!(
                     "{here}: allowed value {shown:?} is not in enum {enum_name:?}"
                 ));
             }
-            _ => {
+            (_, Some(value)) => value,
+            (AttributeType::Enum(enum_name), None) => {
+                return Err(format!(
+                    "{here}: allowed value {shown:?} is not in enum {enum_name:?}"
+                ));
+            }
+            (_, None) => {
                 return Err(format!(
                     "{here}: allowed value {shown:?} is not of type {}",
                     ty.name()
                 ));
             }
         };
-        if allowed.contains(&value) {
+        if is_allowed(&allowed, &value) {
             return Err(format!("{here}: duplicate allowed value {shown:?}"));
         }
         allowed.push(value);
@@ -2697,6 +2832,111 @@ fn resolve_attr(
         ty,
         allowed,
     })
+}
+
+/// ADR-0040 section 5: `value` read as a value of the type `ty`; `None` when
+/// it is not one. It is the one reading of a value against a declared type:
+/// the `in` list of an `attr` line, a rule and a `where` test all go through
+/// it, so they accept the same values.
+///
+/// A `Bool` is `true` or `false` and an `Integer` is an integer literal,
+/// both written bare. An integer literal is a `Float` value (`in 1, 2.5`).
+/// A double-quoted text is a `String` whatever it holds, so `"true"` is no
+/// `Bool` and `"3"` is no `Integer`. For an enum type every `String` is
+/// returned: the caller looks the word up in the enum. `List` and `Map`
+/// take no value.
+fn value_of_type(ty: &AttributeType, value: Value) -> Option<Value> {
+    match (ty, value) {
+        (AttributeType::Bool, value @ Value::Bool(_))
+        | (AttributeType::Integer, value @ Value::Integer(_))
+        | (AttributeType::Float, value @ Value::Float(_))
+        | (AttributeType::String | AttributeType::Enum(_), value @ Value::String(_)) => Some(value),
+        #[allow(clippy::cast_precision_loss)]
+        (AttributeType::Float, Value::Integer(number)) => Some(Value::Float(number as f64)),
+        _ => None,
+    }
+}
+
+/// Whether `value` is one of the `allowed` values of an `in` list. `nan` is
+/// the value `nan` there, though as a number it equals nothing.
+fn is_allowed(allowed: &[Value], value: &Value) -> bool {
+    let is_nan = |value: &Value| matches!(value, Value::Float(number) if number.is_nan());
+    allowed
+        .iter()
+        .any(|one| one == value || (is_nan(one) && is_nan(value)))
+}
+
+/// A value as the messages of the value checks show it: a text without its
+/// quotes, a number and a boolean as written.
+fn shown_value(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        Value::Integer(number) => number.to_string(),
+        Value::Float(number) => number.to_string(),
+        Value::Bool(flag) => flag.to_string(),
+        Value::Null | Value::List(_) | Value::Map(_) => String::new(),
+    }
+}
+
+/// Whether a word of a `where` line has a parenthesis outside double quotes.
+fn has_bare_parenthesis(word: &str) -> bool {
+    word.split('"')
+        .step_by(2)
+        .any(|outside| outside.contains(['(', ')']))
+}
+
+/// The `==` and `!=` tests of one `where` line, as `(path, value)` with the
+/// value as written, quotes included (ADR-0040 section 4).
+///
+/// The line is cut into words at the whitespace and at every `||` outside
+/// double quotes, so a `||` written without spaces joins two tests. The
+/// `(` a word starts with and the `)` it ends with are not part of it, so a
+/// test, a value or a group of tests may stand in parentheses. A test is
+/// three words in a row: a path, `==` or `!=`, a value. Whatever joins the
+/// tests (`and`, `or`, `&&`) is not read, so a guard with `or`, which the
+/// solver never calls disjoint, is checked too. A test whose path or value
+/// still has a parenthesis outside quotes (`rgb(1)`) is left out, as the
+/// solver does not read it, and so is a test written without spaces.
+fn where_tests(line: &str) -> Vec<(&str, &str)> {
+    let text = line.strip_prefix("where ").unwrap_or(line);
+    let mut words: Vec<&str> = Vec::new();
+    let (mut start, mut quoted) = (None, false);
+    for (index, character) in text.char_indices() {
+        // A `|` next to another one: both characters of a `||`.
+        let pipe = character == '|'
+            && (text[index + 1..].starts_with('|') || text[..index].ends_with('|'));
+        if !quoted && (character.is_whitespace() || pipe) {
+            if let Some(from) = start.take() {
+                words.push(&text[from..index]);
+            }
+            continue;
+        }
+        if character == '"' {
+            quoted = !quoted;
+        }
+        start.get_or_insert(index);
+    }
+    if let Some(from) = start {
+        words.push(&text[from..]);
+    }
+    let words: Vec<&str> = words
+        .into_iter()
+        .map(|word| word.trim_start_matches('(').trim_end_matches(')'))
+        .filter(|word| !word.is_empty())
+        .collect();
+    const JOINTS: [&str; 5] = ["and", "or", "&&", "==", "!="];
+    let mut tests = Vec::new();
+    for index in 1..words.len().saturating_sub(1) {
+        if !matches!(words[index], "==" | "!=") {
+            continue;
+        }
+        let (path, value) = (words[index - 1], words[index + 1]);
+        let is_operand = |word: &str| !JOINTS.contains(&word) && !has_bare_parenthesis(word);
+        if is_operand(path) && is_operand(value) {
+            tests.push((path, value));
+        }
+    }
+    tests
 }
 
 /// The edit distance of two words (insert, delete or replace one
@@ -14437,8 +14677,8 @@ term Order owner omar \"A customer's request to buy the items of one cart.\"
                 body("  forall o : shop.Order\n  must o.colour == shiped\n"),
             ),
             (
-                "an attribute of a value-kind type",
-                body("  forall o : shop.Order\n  must o.total_cents == many\n"),
+                "a value of the kind of its attribute",
+                body("  forall o : shop.Order\n  must o.total_cents == 3\n  must o.total_cents >= 0\n"),
             ),
             (
                 "a forall type that names no term",
@@ -14461,8 +14701,12 @@ term Order owner omar \"A customer's request to buy the items of one cart.\"
                 body("  forall o : shop.Order\n  must o.state contains shiped\n  must o.state >= 3\n"),
             ),
             (
-                "the where guard",
-                body("  forall o : shop.Order\n  where o.state == shiped\n  must o.total_cents >= 0\n"),
+                "a where test with a value of the enum",
+                body("  forall o : shop.Order\n  where o.state == shipped\n  must o.total_cents >= 0\n"),
+            ),
+            (
+                "a where test on an attribute the term does not declare",
+                body("  forall o : shop.Order\n  where o.colour == shiped\n  must o.total_cents >= 0\n"),
             ),
         ] {
             let spec = format!("{GLOSSARY_HEAD}{ORDER_GLOSSARY}{claim}");
@@ -15555,8 +15799,8 @@ term Button owner omar \"A button of the interface.\"
                 "  subject a.x : Button\n  must ui.color == redd\n",
             ),
             (
-                "an attribute of a value-kind type",
-                "  subject a.x : Button\n  must r == many\n",
+                "a value of the kind and of the allowed values of its attribute",
+                "  subject a.x : Button\n  must r == 255\n  must r <= 300\n",
             ),
             (
                 "a type that names no term",
@@ -15635,5 +15879,376 @@ term Button owner omar \"A button of the interface.\"
         assert_eq!(profiles("subject ui.banner : Button"), expected);
         // The unbound block of the same lines has the same profiles.
         assert_eq!(profiles("subject ui.banner"), expected);
+    }
+
+    /// The declarations of the value checks of ADR-0040. They stand after
+    /// the claim in every spec of these tests, so the first body line of the
+    /// claim is line 12 and the second is line 13.
+    const VALUE_GLOSSARY: &str = "\
+enum Color = red, green, blue
+term Button owner omar \"A button of the interface.\"
+  attr color : Color
+  attr tone : Color in red, green
+  attr on : Bool
+  attr size : Integer
+  attr ttl : Integer
+  attr r : Integer in 0, 255
+  attr ratio : Float in 1, 2.5
+  attr label : String
+  attr unit : String in \"px\", \"em\"
+";
+
+    /// The errors of a claim with these body lines, the declarations after
+    /// it.
+    fn value_errors(lines: &str) -> Vec<(usize, String)> {
+        let claim = subject_claim("button_rule", lines);
+        match parse_reqspec(&format!("{GLOSSARY_HEAD}{claim}{VALUE_GLOSSARY}")) {
+            Ok(_) => Vec::new(),
+            Err(errors) => errors.into_iter().map(|d| (d.line, d.message)).collect(),
+        }
+    }
+
+    const REDD: &str =
+        "value \"redd\" of attribute \"Button.color\" is not in enum \"Color\"; did you mean \"red\"?";
+
+    /// `claim_guard_enum_word_outside_enum_refused`: an enum word in a
+    /// `where` test is checked like one in a rule, on the line of the
+    /// `where`, in every form of the guard.
+    #[test]
+    fn claim_guard_enum_word_outside_enum_refused_holds_in_every_guard_form() {
+        for guard in [
+            "where b.color == redd",
+            "where b.color == \"redd\"",
+            "where (b.color == redd)",
+            "where ( b.color == redd )",
+            "where b.color == (redd)",
+            "where b.color != redd",
+            "where b.color == redd and b.size == 1",
+            "where b.size == 1 and b.color == redd",
+            "where b.color == red or b.color == redd",
+            "where (b.color == red) or (b.color == redd)",
+            "where b.size == 1 && b.color == redd",
+        ] {
+            let lines = format!("  forall b : shop.Button\n  {guard}\n  must b.size == 1\n");
+            assert_eq!(value_errors(&lines), one_error(13, REDD), "{guard}");
+        }
+        // The hint without a near value lists the enum, as in a rule.
+        assert_eq!(
+            value_errors("  forall b : Button\n  where b.color == 7\n  must b.size == 1\n"),
+            one_error(
+                13,
+                "value \"7\" of attribute \"Button.color\" is not in enum \"Color\" (allowed: red, green, blue)"
+            )
+        );
+        // Each `where` line has its own line number, and each wrong test
+        // its own error.
+        assert_eq!(
+            value_errors(
+                "  forall b : Button\n  where b.color == red\n  where b.color == redd or b.color == gren\n  must b.size == 1\n"
+            ),
+            vec![
+                (14, REDD.to_owned()),
+                (
+                    14,
+                    "value \"gren\" of attribute \"Button.color\" is not in enum \"Color\"; did you mean \"green\"?"
+                        .to_owned()
+                ),
+            ]
+        );
+    }
+
+    /// A `where` test with a value of the enum is accepted in every form,
+    /// and a test that is not on a declared attribute is not checked.
+    #[test]
+    fn guard_tests_with_declared_values_and_on_undeclared_names_are_accepted() {
+        for guard in [
+            "where b.color == red",
+            "where b.color == \"red\"",
+            "where (b.color == red)",
+            "where b.color == (red)",
+            "where b.color != blue",
+            "where b.color == red and b.size == 1",
+            "where b.color == red or b.color == green",
+            "where b.on == true and b.r == 255 and b.ratio == 1",
+            "where b.label == anything and b.unit == \"px\"",
+            // An attribute the term does not declare.
+            "where b.colour == redd",
+            // A path that no `forall` variable of the block starts.
+            "where x.color == redd",
+            "where color == redd",
+            // The value is an attribute of a variable of the block.
+            "where b.size == b.ttl",
+            // Not a test of three words, as for the solver.
+            "where b.color==redd",
+            "where b.color == rgb(1)",
+            // Inside a quoted value nothing is a test.
+            "where b.label == \"b.color == redd\"",
+            // An operator other than `==` and `!=`.
+            "where b.size >= 1",
+        ] {
+            let lines = format!("  forall b : shop.Button\n  {guard}\n  must b.size == 1\n");
+            assert_eq!(value_errors(&lines), Vec::new(), "{guard}");
+        }
+        // A type that names no term, and a spec without declarations.
+        assert_eq!(
+            value_errors("  forall b : shop.Link\n  where b.color == redd\n  must b.size == x\n"),
+            Vec::new()
+        );
+        let claim = subject_claim(
+            "button_rule",
+            "  forall b : shop.Button\n  where b.color == redd and b.on == \"yes\"\n  must b.size == \"3\"\n",
+        );
+        assert!(parse_reqspec(&format!("{GLOSSARY_HEAD}{claim}")).is_ok());
+    }
+
+    /// A test is on the variable its path starts with. With several `forall`
+    /// lines it is checked when exactly one line binds that name.
+    #[test]
+    fn guard_test_is_checked_against_the_type_of_its_own_forall_variable() {
+        let two = "  forall p : shop.Panel\n  forall b : shop.Button\n";
+        assert_eq!(
+            value_errors(&format!(
+                "{two}  where b.color == redd\n  must p.size == 1\n"
+            )),
+            one_error(14, REDD)
+        );
+        // `p` is a Panel, which is no declared term.
+        assert_eq!(
+            value_errors(&format!(
+                "{two}  where p.color == redd\n  must p.size == 1\n"
+            )),
+            Vec::new()
+        );
+        // Two lines bind `b`: the test is of neither.
+        assert_eq!(
+            value_errors(
+                "  forall b : shop.Button\n  forall b : shop.Panel\n  where b.color == redd\n  must b.size == 1\n"
+            ),
+            Vec::new()
+        );
+    }
+
+    /// `claim_value_of_wrong_kind_or_outside_allowed_refused`: a value of the
+    /// wrong kind on a `Bool` or an `Integer` attribute, and a value outside
+    /// an `in` list, are refused on the line of the rule or of the `where`.
+    #[test]
+    fn claim_value_of_wrong_kind_or_outside_allowed_refused_holds_in_a_rule_and_a_where_test() {
+        let not_bool = |value: &str| {
+            format!("value {value:?} of attribute \"Button.on\" is not of type Bool (expected true or false)")
+        };
+        let not_integer = |attr: &str, value: &str| {
+            format!(
+                "value {value:?} of attribute \"Button.{attr}\" is not of type Integer (expected a whole number)"
+            )
+        };
+        let quoted = |attr: &str, ty: &str, value: &str| {
+            format!(
+                "value {value:?} of attribute \"Button.{attr}\" is not of type {ty} (a quoted value is a String; write {value})"
+            )
+        };
+        let not_allowed = |attr: &str, value: &str, allowed: &str| {
+            format!(
+                "value {value:?} of attribute \"Button.{attr}\" is not an allowed value (allowed: {allowed})"
+            )
+        };
+        for (test, message) in [
+            ("b.on == \"yes\"", not_bool("yes")),
+            ("b.on == yes", not_bool("yes")),
+            ("b.on == 1", not_bool("1")),
+            ("b.on != 0", not_bool("0")),
+            ("b.on == \"true\"", quoted("on", "Bool", "true")),
+            ("b.ttl == \"1 hour\"", not_integer("ttl", "1 hour")),
+            ("b.size == \"3\"", quoted("size", "Integer", "3")),
+            ("b.size == 1.5", not_integer("size", "1.5")),
+            ("b.size == 3.0", not_integer("size", "3.0")),
+            // A number is named as it was written.
+            ("b.size == 3.50", not_integer("size", "3.50")),
+            ("b.size == 1e3", not_integer("size", "1e3")),
+            ("b.size != true", not_integer("size", "true")),
+            // An integer literal too: `007`, not `7`.
+            ("b.on == 007", not_bool("007")),
+            ("b.r == 007", not_allowed("r", "007", "0, 255")),
+            ("b.r != +1", not_allowed("r", "+1", "0, 255")),
+            ("b.r == 300", not_allowed("r", "300", "0, 255")),
+            ("b.r != 1", not_allowed("r", "1", "0, 255")),
+            // The kind is checked before the allowed values.
+            ("b.r == \"0\"", quoted("r", "Integer", "0")),
+            ("b.ratio == 3", not_allowed("ratio", "3", "1, 2.5")),
+            ("b.ratio == fast", not_allowed("ratio", "fast", "1, 2.5")),
+            ("b.unit == pt", not_allowed("unit", "pt", "px, em")),
+            // In the enum, and not in the `in` list of the attribute.
+            ("b.tone == blue", not_allowed("tone", "blue", "red, green")),
+        ] {
+            // In a rule, for every modality.
+            for modality in ["must", "should", "may", "must_not"] {
+                let lines = format!("  forall b : shop.Button\n  {modality} {test}\n");
+                assert_eq!(
+                    value_errors(&lines),
+                    one_error(13, &message),
+                    "{modality} {test}"
+                );
+            }
+            // In a `where` test, in the forms of the enum check.
+            for guard in [
+                format!("where {test}"),
+                format!("where ({test})"),
+                format!("where b.color == red and {test}"),
+                format!("where {test} or b.color == red"),
+            ] {
+                let lines = format!("  forall b : shop.Button\n  {guard}\n  must b.label == x\n");
+                assert_eq!(value_errors(&lines), one_error(13, &message), "{guard}");
+            }
+            // Under a bound subject every path is an attribute of the type.
+            let bare = test.strip_prefix("b.").unwrap();
+            for line in [format!("must {bare}"), format!("where {bare}")] {
+                let lines = format!("  subject ui.banner : Button\n  {line}\n  must label == x\n");
+                assert_eq!(value_errors(&lines), one_error(13, &message), "{line}");
+            }
+        }
+        // An enum word outside the enum keeps the message of the enum check.
+        assert_eq!(
+            value_errors("  forall b : Button\n  must b.tone == redd\n"),
+            one_error(
+                13,
+                "value \"redd\" of attribute \"Button.tone\" is not in enum \"Color\"; did you mean \"red\"?"
+            )
+        );
+        // A bound on a `Bool` or an `Integer` attribute gets the kind check
+        // only.
+        assert_eq!(
+            value_errors("  forall b : Button\n  must b.ttl <= \"1 hour\"\n"),
+            one_error(13, &not_integer("ttl", "1 hour"))
+        );
+        assert_eq!(
+            value_errors("  forall b : Button\n  must b.size > 1.5\n"),
+            one_error(13, &not_integer("size", "1.5"))
+        );
+    }
+
+    #[test]
+    fn values_of_the_declared_kind_and_of_the_allowed_list_are_accepted() {
+        for rule in [
+            "must b.on == true",
+            "must_not b.on == false",
+            "must b.size == 3",
+            "must b.size != -1",
+            "must b.size <= 10",
+            "must b.r == 255",
+            "must b.r != 0",
+            // A bound is not compared with the allowed values.
+            "must b.r <= 300",
+            "must b.ratio == 1",
+            "must b.ratio == 1.0",
+            "must b.ratio == 2.5",
+            "must b.unit == px",
+            "must b.unit == \"em\"",
+            "must b.tone == green",
+            // `Float` and `String` without an `in` list are not checked.
+            "must b.label == 3",
+            "must b.label == true",
+            // Operators the checks do not read.
+            "must b.size contains x",
+        ] {
+            let lines = format!("  forall b : shop.Button\n  {rule}\n");
+            assert_eq!(value_errors(&lines), Vec::new(), "{rule}");
+        }
+    }
+
+    /// The reading of a value that ADR-0040 section 5 states: a quoted value
+    /// is a `String`, so `"true"` is no `Bool` and `"3"` is no `Integer`.
+    /// The `in` list of an `attr` line, a rule and a `where` test read a
+    /// value through the same function.
+    #[test]
+    fn quoted_value_is_a_string_for_the_in_list_a_rule_and_a_where_test() {
+        use AttributeType as T;
+        let read = |ty: &T, written: &str| value_of_type(ty, parse_value(written));
+        assert_eq!(read(&T::Bool, "true"), Some(Value::Bool(true)));
+        assert_eq!(read(&T::Bool, "\"true\""), None);
+        assert_eq!(read(&T::Bool, "yes"), None);
+        assert_eq!(read(&T::Bool, "1"), None);
+        assert_eq!(read(&T::Integer, "3"), Some(Value::Integer(3)));
+        assert_eq!(read(&T::Integer, "-3"), Some(Value::Integer(-3)));
+        assert_eq!(read(&T::Integer, "\"3\""), None);
+        assert_eq!(read(&T::Integer, "1.5"), None);
+        assert_eq!(read(&T::Integer, "true"), None);
+        assert_eq!(read(&T::Float, "1"), Some(Value::Float(1.0)));
+        assert_eq!(read(&T::Float, "2.5"), Some(Value::Float(2.5)));
+        assert_eq!(read(&T::Float, "\"1\""), None);
+        assert_eq!(
+            read(&T::String, "\"3\""),
+            Some(Value::String("3".to_owned()))
+        );
+        assert_eq!(read(&T::String, "px"), Some(Value::String("px".to_owned())));
+        assert_eq!(read(&T::String, "3"), None);
+        assert_eq!(
+            read(&T::Enum("Color".to_owned()), "\"red\""),
+            Some(Value::String("red".to_owned()))
+        );
+        assert_eq!(read(&T::Enum("Color".to_owned()), "3"), None);
+        assert_eq!(read(&T::List, "x"), None);
+        assert_eq!(read(&T::Map, "x"), None);
+
+        // The three places agree on `"true"` and on `"3"`.
+        for (ty, written, shown) in [("Bool", "\"true\"", "true"), ("Integer", "\"3\"", "3")] {
+            let term =
+                format!("term Knob owner omar \"A knob.\"\n  attr level : {ty} in {written}\n");
+            assert_eq!(
+                glossary_errors(&format!("{GLOSSARY_HEAD}{term}")),
+                one_error(
+                    8,
+                    &format!(
+                        "attr \"level\" in term \"Knob\": allowed value {shown:?} is not of type {ty}"
+                    )
+                )
+            );
+            let term = format!("term Knob owner omar \"A knob.\"\n  attr level : {ty}\n");
+            let message = format!(
+                "value {shown:?} of attribute \"Knob.level\" is not of type {ty} (a quoted value is a String; write {shown})"
+            );
+            for body in [
+                format!("  forall k : Knob\n  must k.level == {written}\n"),
+                format!("  forall k : Knob\n  where k.level == {written}\n  must k.x == 1\n"),
+            ] {
+                let claim = subject_claim("knob_rule", &body);
+                assert_eq!(
+                    glossary_errors(&format!("{GLOSSARY_HEAD}{claim}{term}")),
+                    one_error(13, &message)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn where_tests_reads_the_equality_tests_of_a_guard_line() {
+        assert_eq!(where_tests("where b.color == red"), [("b.color", "red")]);
+        assert_eq!(
+            where_tests("where (b.color == \"a b\") and ( b.size != (1) )"),
+            [("b.color", "\"a b\""), ("b.size", "1")]
+        );
+        assert_eq!(
+            where_tests("where b.a == x or b.b == y && b.c != z"),
+            [("b.a", "x"), ("b.b", "y"), ("b.c", "z")]
+        );
+        assert_eq!(where_tests("where b.a == \"x)\""), [("b.a", "\"x)\"")]);
+        assert_eq!(
+            where_tests("where b.a == x||b.b == \"p||q\"||b.c != z"),
+            [("b.a", "x"), ("b.b", "\"p||q\""), ("b.c", "z")]
+        );
+        for unread in [
+            "where b.a",
+            "where b.a ==",
+            "where == x",
+            "where b.a==x",
+            "where b.a == rgb(1)",
+            "where b.a == and",
+            "where b.a >= 1",
+            "where b.l == \"b.a == x\"",
+        ] {
+            assert_eq!(
+                where_tests(unread).len(),
+                usize::from(unread.contains('"')),
+                "{unread}"
+            );
+        }
     }
 }
