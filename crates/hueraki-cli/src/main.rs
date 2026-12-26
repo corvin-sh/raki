@@ -5145,6 +5145,11 @@ fn conflicts(path: Option<String>, overlay_spec: Option<&str>, format: SpecForma
                 "solver could not decide: {unsupported} unsupported rule(s); run 'raki conflicts --explain'"
             );
         }
+        // With --explain the `diagnostic=` lines above name each pair.
+        print!(
+            "{}",
+            undecided_pair_lines(&report.undecided_pairs, !explain)
+        );
         process_exit(1);
     }
     if report.conflicts.is_empty() {
@@ -5157,6 +5162,68 @@ fn conflicts(path: Option<String>, overlay_spec: Option<&str>, format: SpecForma
         print_conflicts(&report);
     }
     process_exit(1);
+}
+
+/// The lines `raki conflicts` prints for the undecided `contains` pairs of a
+/// run the solver could not decide, each ending in a newline.
+///
+/// With `name_pairs`, one `undecided:` line for each pair, naming both claims
+/// and the attribute. After it, or alone without `name_pairs`, one `hint:`
+/// line when the two blocks have `forall` lines of different types and the
+/// attribute is written without the variable: written with the variable of
+/// each block the two attributes have different full ids (ADR-0026) and are
+/// not compared. The `forall` types come from the solver
+/// ([`hueraki_solver::UndecidedPair`]), not from the diagnostic text.
+/// The names in both lines come from the spec, so their control and Unicode
+/// format characters are escaped ([`printable_title`]).
+fn undecided_pair_lines(pairs: &[hueraki_solver::UndecidedPair], name_pairs: bool) -> String {
+    let mut text = String::new();
+    for pair in pairs {
+        if name_pairs {
+            text.push_str(&printable_title(&format!(
+                "undecided: {} ({}) and {} ({}) both constrain {}",
+                pair.contains.claim_id,
+                operator_as_written(pair.contains.operator),
+                pair.scalar.claim_id,
+                operator_as_written(pair.scalar.operator),
+                pair.attribute
+            )));
+            text.push('\n');
+        }
+        let (
+            Some((contains_written, scalar_written)),
+            Some((_, contains_type)),
+            Some((_, scalar_type)),
+        ) = (
+            pair.keep_apart(),
+            pair.contains.forall.as_ref(),
+            pair.scalar.forall.as_ref(),
+        )
+        else {
+            continue;
+        };
+        text.push_str(&printable_title(&format!(
+            "hint: the two blocks are about different types ({contains_type} and {scalar_type}); \
+             write {contains_written} and {scalar_written} to keep the attributes apart"
+        )));
+        text.push('\n');
+    }
+    text
+}
+
+/// An operator the way a rule line of a spec writes it, for the operators of
+/// an undecided `contains` pair; the stable name for any other.
+fn operator_as_written(operator: hueraki_core::AssertionOperator) -> &'static str {
+    use hueraki_core::AssertionOperator as Op;
+    match operator {
+        Op::Equals => "==",
+        Op::NotEquals => "!=",
+        Op::GreaterThan => ">",
+        Op::GreaterThanOrEqual => ">=",
+        Op::LessThan => "<",
+        Op::LessThanOrEqual => "<=",
+        other => other.stable_name(),
+    }
 }
 
 /// Every claim a defeat defeated, comma-separated, in the order of
@@ -6782,17 +6849,57 @@ fn inbox_command(args: Vec<String>) {
 
 /// Text mode: a title comes from the spec, so its control characters (ESC,
 /// DEL and the rest) are escaped and cannot act on a terminal (issue #168).
+/// A Unicode format character ([`is_format_character`]) is escaped the same
+/// way: it is invisible and can reorder what the terminal shows.
 fn printable_title(title: &str) -> String {
     title
         .chars()
         .map(|c| {
-            if c.is_control() {
+            if c.is_control() || is_format_character(c) {
                 format!("\\u{{{:x}}}", c as u32)
             } else {
                 c.to_string()
             }
         })
         .collect()
+}
+
+/// The Unicode format characters (general category Cf), as inclusive ranges
+/// in code point order: the soft hyphen, the Arabic and Syriac format marks,
+/// the zero-width characters, the bidirectional controls, the invisible
+/// operators, the byte order mark, the annotation and shorthand controls, the
+/// Egyptian hieroglyph and musical format controls, and the tag characters.
+const FORMAT_CHARACTER_RANGES: [(u32, u32); 21] = [
+    (0x00AD, 0x00AD),
+    (0x0600, 0x0605),
+    (0x061C, 0x061C),
+    (0x06DD, 0x06DD),
+    (0x070F, 0x070F),
+    (0x0890, 0x0891),
+    (0x08E2, 0x08E2),
+    (0x180E, 0x180E),
+    (0x200B, 0x200F),
+    (0x202A, 0x202E),
+    (0x2060, 0x2064),
+    (0x2066, 0x206F),
+    (0xFEFF, 0xFEFF),
+    (0xFFF9, 0xFFFB),
+    (0x110BD, 0x110BD),
+    (0x110CD, 0x110CD),
+    (0x13430, 0x1343F),
+    (0x1BCA0, 0x1BCA3),
+    (0x1D173, 0x1D17A),
+    (0xE0001, 0xE0001),
+    (0xE0020, 0xE007F),
+];
+
+/// Whether `c` is a Unicode format character of the fixed table
+/// [`FORMAT_CHARACTER_RANGES`].
+fn is_format_character(c: char) -> bool {
+    let code = c as u32;
+    FORMAT_CHARACTER_RANGES
+        .iter()
+        .any(|&(first, last)| (first..=last).contains(&code))
 }
 
 fn inbox_owner_view(path: Option<String>, email: Option<String>, format: SpecFormat) {
@@ -38322,5 +38429,72 @@ mod overlay_spec_tests {
         }
         // `--write` is not a flag of `repin`.
         assert!(parse_source_repair_args(&args(&["a", "--write"]), &["--spec"], false).is_err());
+    }
+
+    /// `claim_conflicts_text_names_undecided_contains_pair`: every range of
+    /// the format character table comes out as `\u{...}` in lowercase hex,
+    /// at its first and its last code point, and the characters next to a
+    /// range are printed as written.
+    #[test]
+    fn printable_title_escapes_unicode_format_characters() {
+        for (code, escaped) in [
+            ('\u{202e}', "\\u{202e}"),
+            ('\u{2066}', "\\u{2066}"),
+            ('\u{2067}', "\\u{2067}"),
+            ('\u{2068}', "\\u{2068}"),
+            ('\u{2069}', "\\u{2069}"),
+            ('\u{200b}', "\\u{200b}"),
+            ('\u{feff}', "\\u{feff}"),
+            ('\u{ad}', "\\u{ad}"),
+            ('\u{61c}', "\\u{61c}"),
+            ('\u{180e}', "\\u{180e}"),
+            ('\u{200f}', "\\u{200f}"),
+            ('\u{202a}', "\\u{202a}"),
+            ('\u{2060}', "\\u{2060}"),
+            ('\u{2064}', "\\u{2064}"),
+            ('\u{206f}', "\\u{206f}"),
+            ('\u{fff9}', "\\u{fff9}"),
+            ('\u{fffb}', "\\u{fffb}"),
+            ('\u{e0001}', "\\u{e0001}"),
+            ('\u{e0020}', "\\u{e0020}"),
+            ('\u{e007f}', "\\u{e007f}"),
+        ] {
+            assert_eq!(
+                printable_title(&format!("ta{code}gs")),
+                format!("ta{escaped}gs")
+            );
+        }
+        for &(first, last) in &FORMAT_CHARACTER_RANGES {
+            for code in [first, last] {
+                let c = char::from_u32(code).expect("a scalar value");
+                assert_eq!(printable_title(&c.to_string()), format!("\\u{{{code:x}}}"));
+            }
+            for code in [first - 1, last + 1] {
+                let c = char::from_u32(code).expect("a scalar value");
+                let in_table = FORMAT_CHARACTER_RANGES
+                    .iter()
+                    .any(|&(a, b)| (a..=b).contains(&code));
+                if !c.is_control() && !in_table {
+                    assert_eq!(printable_title(&c.to_string()), c.to_string());
+                }
+            }
+        }
+        // A control character is escaped as before.
+        assert_eq!(printable_title("a\u{1b}[2Kb\u{7f}"), "a\\u{1b}[2Kb\\u{7f}");
+    }
+
+    /// Ordinary text is printed as written: accented Latin, Cyrillic, Greek,
+    /// CJK, an emoji, a combining accent and the no-break space.
+    #[test]
+    fn printable_title_keeps_ordinary_non_ascii_text() {
+        for text in [
+            "caf\u{e9} na\u{ef}ve \u{fc}ber",
+            "\u{43f}\u{440}\u{438}\u{432}\u{435}\u{442} \u{416}",
+            "\u{3b1}\u{3b2} \u{6f22}\u{5b57} \u{1f600}",
+            "e\u{301} a\u{a0}b \u{2014} \u{2026}",
+            "plain ASCII: a-b_c.d (==) \"x\"",
+        ] {
+            assert_eq!(printable_title(text), text);
+        }
     }
 }
