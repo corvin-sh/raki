@@ -51,8 +51,9 @@ fn dry_run(args: &[&str]) -> String {
     make(&all)
 }
 
-/// What `make <args>` prints in the repository root.
-fn make(args: &[&str]) -> String {
+/// `make <args>` in the repository root, not yet run: a cleared environment
+/// with the made-up `HOME`, and `PATH` passed on when it is set.
+fn make_command(args: &[&str]) -> Command {
     let mut command = Command::new("make");
     command
         .current_dir(repo_root())
@@ -62,7 +63,12 @@ fn make(args: &[&str]) -> String {
     if let Some(path) = std::env::var_os("PATH") {
         command.env("PATH", path);
     }
-    let output = command.output().expect("spawn make");
+    command
+}
+
+/// What `make <args>` prints in the repository root.
+fn make(args: &[&str]) -> String {
+    let output = make_command(args).output().expect("spawn make");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(
         output.status.code(),
@@ -71,6 +77,16 @@ fn make(args: &[&str]) -> String {
     );
     String::from_utf8(output.stdout).expect("stdout utf8")
 }
+
+/// `PREFIX` values with a single quote, each with the shell word the
+/// Makefile has to print for it: the quote of `PREFIX` is the four bytes
+/// quote, backslash, quote, quote, and `{}` is where the rest of the word
+/// (`/bin`, `/bin/raki` or nothing) goes. The second value would end the
+/// word and start a command of its own if the quote were copied as it is.
+const SINGLE_QUOTE_PREFIXES: [(&str, &str); 2] = [
+    ("/opt/it's", "'/opt/it'\\''s{}'"),
+    ("/opt/a'; echo INJ; '", "'/opt/a'\\''; echo INJ; '\\''{}'"),
+];
 
 #[test]
 fn make_install_builds_the_checkout_and_downloads_nothing() {
@@ -165,6 +181,35 @@ fn make_uninstall_uses_prefix_as_the_cargo_root() {
     );
 }
 
+/// A single quote in `PREFIX` stays text of the one word on both lines of
+/// `make uninstall`. A dry run only: the real target runs `rm`.
+#[test]
+fn make_uninstall_keeps_a_single_quote_in_prefix_inside_the_word() {
+    assert_eq!(
+        dry_run(&["uninstall", "PREFIX=/opt/it's"]),
+        "cargo uninstall hueraki-cli --root '/opt/it'\\''s'\nrm -f '/opt/it'\\''s/bin/raki'\n"
+    );
+
+    let plain = dry_run(&["uninstall", "PREFIX=/opt/raki-check"]);
+    for (prefix, word) in SINGLE_QUOTE_PREFIXES {
+        let out = dry_run(&["uninstall", &format!("PREFIX={prefix}")]);
+        assert_eq!(
+            out,
+            format!(
+                "cargo uninstall hueraki-cli --root {}\nrm -f {}\n",
+                word.replace("{}", ""),
+                word.replace("{}", "/bin/raki")
+            ),
+            "prefix {prefix:?}"
+        );
+        assert_eq!(
+            out.lines().count(),
+            plain.lines().count(),
+            "prefix {prefix:?} adds no line: {out}"
+        );
+    }
+}
+
 /// The help lines of the install targets say what the targets do.
 #[test]
 fn make_help_describes_the_install_targets() {
@@ -243,6 +288,45 @@ fn make_install_bin_still_downloads_a_release_and_nothing_calls_it() {
         assert!(out.contains(&expected), "{expected:?} in {out}");
     }
     assert_eq!(out.matches("INJ").count(), 3, "{out}");
+
+    // A single quote too: it is printed as quote, backslash, quote, quote.
+    let out = dry_run(&["install-bin", "PREFIX=/opt/it's"]);
+    for expected in [
+        "\nmkdir -p \".release-bin\" '/opt/it'\\''s/bin'\n",
+        "\ninstall -m 0755 \".release-bin/raki\" '/opt/it'\\''s/bin/raki'\n",
+        "\nprintf 'Installed %s to %s\\n' raki '/opt/it'\\''s/bin'\n",
+    ] {
+        assert!(out.contains(expected), "{expected:?} in {out}");
+    }
+
+    // With the quote escaped, PREFIX changes those three lines and no
+    // other, and adds none: the dry run is the one of a plain PREFIX with
+    // the plain word replaced.
+    let plain = dry_run(&["install-bin", "PREFIX=/opt/raki-check"]);
+    for (prefix, word) in SINGLE_QUOTE_PREFIXES {
+        let out = dry_run(&["install-bin", &format!("PREFIX={prefix}")]);
+        let bin = word.replace("{}", "/bin");
+        let raki = word.replace("{}", "/bin/raki");
+        for expected in [
+            format!("\nmkdir -p \".release-bin\" {bin}\n"),
+            format!("\ninstall -m 0755 \".release-bin/raki\" {raki}\n"),
+            format!("\nprintf 'Installed %s to %s\\n' raki {bin}\n"),
+        ] {
+            assert!(out.contains(&expected), "{expected:?} in {out}");
+        }
+        assert_eq!(
+            out.lines().count(),
+            plain.lines().count(),
+            "prefix {prefix:?} adds no line: {out}"
+        );
+        assert_eq!(
+            out,
+            plain
+                .replace("'/opt/raki-check/bin/raki'", &raki)
+                .replace("'/opt/raki-check/bin'", &bin),
+            "prefix {prefix:?}"
+        );
+    }
 
     // In the Makefile the name stands in `.PHONY`, in its own rule header,
     // in comments and in help lines, and nowhere else: not as a
@@ -348,16 +432,9 @@ fn the_crate_make_install_builds_has_the_raki_binary() {
 #[test]
 fn make_refuses_a_newline_in_prefix() {
     for target in ["install", "install-source", "install-bin", "uninstall"] {
-        let mut command = Command::new("make");
-        command
-            .current_dir(repo_root())
-            .env_clear()
-            .env("HOME", HOME)
-            .args(["-n", target, "PREFIX=/opt/a\necho INJ #"]);
-        if let Some(path) = std::env::var_os("PATH") {
-            command.env("PATH", path);
-        }
-        let output = command.output().expect("spawn make");
+        let output = make_command(&["-n", target, "PREFIX=/opt/a\necho INJ #"])
+            .output()
+            .expect("spawn make");
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(2), "{target}: {stderr}");
