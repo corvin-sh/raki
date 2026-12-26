@@ -424,6 +424,28 @@ fn large_allowed_value_keeps_its_digits_in_the_json_of_check() {
     );
 }
 
+/// The `+` strip in the JSON of `check`: a large allowed value written with
+/// a leading `+` and zeros is given with its digits alone, as a JSON number.
+#[test]
+fn large_allowed_value_written_with_a_plus_keeps_its_digits_in_the_json_of_check() {
+    let dir = TempDir::new();
+    let path = dir.0.join("m.reqspec");
+    let attr = format!("attr f : Integer in +00{LARGE}, 7");
+    std::fs::write(&path, single(&["must g.f == 7"], &[&attr])).expect("write spec");
+    let output = raki_env::command()
+        .args(["check", "--format", "json"])
+        .arg(&path)
+        .current_dir(&dir.0)
+        .output()
+        .expect("run raki");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(output.status.code(), Some(0), "{stdout}");
+    assert!(
+        stdout.contains(&format!("\"allowed\":[{LARGE},7]")),
+        "{stdout}"
+    );
+}
+
 /// The largest 64-bit integer and the whole number after it are two values
 /// of an `in` list for the solver, in either order: rules that remove both
 /// leave no value.

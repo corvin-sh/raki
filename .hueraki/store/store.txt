@@ -10139,12 +10139,12 @@ type: lineage
 invariant-id: REQ-INV-040
 file: crates/hueraki-solver/src/lib.rs
 line-start: 7426
-line-end: 7499
+line-end: 7510
 symbol: claim_value_is_read_one_way_in_guard_in_list_and_rule_holds_for_two_spellings_of_a_number
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-26
-evidence-digest: 7361d698585be30f
+evidence-digest: a5495df0624ca186
 claim: claim_disjoint_guards_do_not_conflict
 span-kind: test
 
@@ -48789,13 +48789,13 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-DECLARED-VALUE-KIND
 file: crates/hueraki-spec/src/lib.rs
-line-start: 16344
-line-end: 16435
+line-start: 16406
+line-end: 16510
 symbol: claim_value_is_read_one_way_in_guard_in_list_and_rule_holds_for_a_large_whole_number
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-26
-evidence-digest: 888dbb734f3cf902
+evidence-digest: c0be5a18294e13a4
 claim: claim_value_of_wrong_kind_or_outside_allowed_refused
 span-kind: test
 
@@ -49455,12 +49455,12 @@ type: lineage
 invariant-id: REQ-INV-VALUE-READ-ONE-WAY
 file: crates/hueraki-solver/src/lib.rs
 line-start: 7426
-line-end: 7499
+line-end: 7510
 symbol: claim_value_is_read_one_way_in_guard_in_list_and_rule_holds_for_two_spellings_of_a_number
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-26
-evidence-digest: 7361d698585be30f
+evidence-digest: a5495df0624ca186
 claim: claim_value_is_read_one_way_in_guard_in_list_and_rule
 span-kind: test
 
@@ -49571,12 +49571,12 @@ span-kind: test
 type: lineage
 invariant-id: REQ-INV-VALUE-READ-ONE-WAY
 file: crates/hueraki-spec/src/lib.rs
-line-start: 16344
-line-end: 16435
+line-start: 16406
+line-end: 16510
 symbol: claim_value_is_read_one_way_in_guard_in_list_and_rule_holds_for_a_large_whole_number
 anchor: symbol
 attributed-by: solve-crew@hueraki.dev
 date: 2026-12-26
-evidence-digest: 888dbb734f3cf902
+evidence-digest: c0be5a18294e13a4
 claim: claim_value_is_read_one_way_in_guard_in_list_and_rule
 span-kind: test

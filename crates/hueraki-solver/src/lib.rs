@@ -7483,6 +7483,17 @@ mod tests {
             where_conflicts("x.k == 1 and x.j == a", "x.k == 1.0 and x.j == a"),
             1
         );
+        // The numeric comparison of guards with one `forall` line: next to
+        // a test of the same attribute that both guards have, the guards
+        // are one, as two guards that are written the same.
+        assert_eq!(
+            where_conflicts("x.k == 1 and x.k == 2", "x.k == 1.0 and x.k == 2"),
+            1
+        );
+        assert_eq!(
+            where_conflicts("x.k == 1 and x.k == 2", "x.k == 1 and x.k == 2"),
+            1
+        );
         // With several `forall` lines the values are compared the same way.
         let two =
             |guard: &str| format!("forall p : m.Panel && forall b : m.Button && where {guard}");
