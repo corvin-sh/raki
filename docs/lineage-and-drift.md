@@ -44,7 +44,7 @@ cargo run -q -p hueraki-cli -- lineage docs/examples/checkout.reqspec claim:clai
 Drift detection compares two snapshots:
 
 - source artifact URI plus content hash;
-- claim IDs and assertion fingerprints;
+- claim IDs and the content of each claim, without its line numbers;
 - oracle coverage edges.
 
 It emits routeable drift events:
@@ -65,6 +65,45 @@ cargo run -q -p hueraki-cli -- drift --from docs/examples/checkout.reqspec --to 
 gate. (`raki drift` with two positional files is a usage error, exit 2 (`usage_error`): that
 name now takes `--upstream` and `--target`; the positional form was renamed
 `drift --from A --to B`.)
+
+### What counts as a changed rule
+
+A claim that is in both files is reported once, as `ClaimAssertionsChanged`,
+when any part of the rule changed. The `explanation` of the event names each
+part that changed, in this order:
+
+| Part | Changed when |
+|---|---|
+| `kind`, `status`, `hardness` | The claim header says another kind (`requirement`, `policy`, ...), another `status`, or gained or lost `soft`. |
+| `modality` | A line went from one of `must`, `must_not`, `should`, `may` to another. |
+| `priority` | The label stands for another rank. |
+| `owner` | The owner is another person, told by the email. |
+| `source` | The claim cites another source alias. |
+| `subject` | The `subject` line changed, its type included. |
+| `condition` | A `forall` or `where` line changed. |
+| `assertions` | A line was added or removed, or its profile, property, operator or value changed. A quoted `"72"` and a bare `72` are two values. |
+| `number of declarations` | One claim name is declared more often or less often than before. |
+
+A moved line is not a change. Blank lines, comment lines, indentation, the
+order of the claims and the order of the assertion lines in one claim are not
+compared, and neither are assertion ids, which hold line numbers. An
+assertion line that stands twice counts twice, so removing one of the two is
+a change.
+
+The tests that `and` joins on one `where` line may stand in any order when
+each is a path with a dot (`x.late`) or a path, one of `==`, `!=`, `<`, `<=`,
+`>`, `>=`, and one value, with spaces between them. The value is in double
+quotes or has only letters, digits and `_ . - / : @ % + * # $ ? ~ , = &`. A line with anything
+else, such as `or`, `||`, `xor`, `not`, `between` or a parenthesis, is compared
+in the order written: `a and b or c` is not `c and b or a`. The order of the
+`forall` and `where` lines themselves counts.
+
+Not compared:
+
+- **`term` and `enum` declarations.** A reworded term or an added enum value
+  gives no event.
+- The `forall` and `where` lines of a claim without an assertion line, which
+  limit nothing.
 
 ### What the content hash of a source is
 

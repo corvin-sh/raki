@@ -24,7 +24,7 @@ BAN_WORDS='corvin|desirability|fragment|attested|closure|snapshot|assertion|anch
 # `assertion` words of the conflicts and drift output; #372 only adds this gate). Each entry is an extended
 # regex removed from a line before the ban is applied. This list MUST be
 # empty when the vocabulary-rename issue merges. No other hit may be added.
-ALLOW='--fragment|fragment:|attested=|closure-satisfied|assertions=|assertion_line_[0-9]+|Assertion:|ClaimAssertionsChanged|assertion set changed'
+ALLOW='--fragment|fragment:|attested=|closure-satisfied|assertions=|assertion_line_[0-9]+|Assertion:|ClaimAssertionsChanged|resolution: ([a-z]+, )*assertions'
 
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT

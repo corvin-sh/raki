@@ -875,6 +875,22 @@ impl Assertion {
         })
     }
 
+    /// What the assertion says, without its id, its condition and its spans:
+    /// `"{profile}|{subject}|{property}|{operator}|{value kind}:{value_key}"`,
+    /// escaped. It is the first part of the line of the assertion in
+    /// [`Claim::semantic_fingerprint`].
+    #[must_use]
+    pub fn content_key(&self) -> String {
+        format!(
+            "{}|{}|{}|{}|{}",
+            self.profile.stable_name(),
+            subject_key(self.subject.as_ref()),
+            escape_fingerprint_field(&self.property),
+            self.operator.stable_name(),
+            kind_and_value_key(&self.value)
+        )
+    }
+
     /// Attach assertion-specific source span.
     pub fn add_source_span(&mut self, span: SourceSpan) {
         self.source_spans.push(span);
@@ -998,44 +1014,263 @@ impl Claim {
         Ok(())
     }
 
-    /// Order-independent semantic fingerprint of this claim's assertions.
+    /// Semantic fingerprint of this claim: it changes when anything the rule
+    /// says changes, and not when the rule only moves in its file.
     ///
-    /// Each assertion is formatted as
-    /// `"{id}|{profile}|{property}|{operator}|{value_key}"` using
-    /// [`Profile::stable_name`] and [`AssertionOperator::stable_name`] —
-    /// **never** `Debug` — so the fingerprint is stable across compiler
-    /// versions, variant reorderings, and enum renames that preserve
-    /// `stable_name`.
+    /// The first line holds the fields of the claim itself:
+    /// `"{kind}|{status}|{hardness}|{modality}|{priority}|{owner email}|{subject}|{sources}"`.
+    /// Then follows one line per assertion:
+    /// `"{profile}|{subject}|{property}|{operator}|{value kind}:{value_key}|{condition}"`.
+    /// The lines of the assertions are sorted, so their order does not count,
+    /// and equal lines are all kept, so removing one of two equal assertions
+    /// changes the fingerprint. A claim with no assertion has the first line
+    /// only.
     ///
-    /// User-supplied fields (`assertion.id`, `assertion.property`, and the
-    /// stringified `value_key` for `Value::String`/`Value::List`/`Value::Map`)
-    /// are escaped via [`escape_fingerprint_field`] before interpolation, so
-    /// no payload can inject a delimiter (`|`, `\n`, `,`, `:`) and collide
-    /// with a structurally different claim. `profile.stable_name()` and
-    /// `operator.stable_name()` are constrained to lowercase ASCII identifiers
-    /// and are not escaped.
+    /// Left out on purpose:
     ///
-    /// Lines are collected into a [`BTreeSet`] (dedupes + sorts) and joined
-    /// with `"\n"`. Two claims whose `assertions` `Vec` differs only in order
-    /// produce the same fingerprint.
+    /// - the assertion ids, which the ReqSpec parser makes from line numbers;
+    /// - the claim id and the title, which is the claim name;
+    /// - the scope, which repeats the source alias or names the module;
+    /// - `rationale`, `supersedes`, and the spans and the confidence of an
+    ///   assertion: the parser writes none of them, or copies the span of the
+    ///   claim.
     ///
-    /// A claim with zero assertions returns the empty string.
+    /// Enums are written by their `stable_name`, **never** by `Debug`, so the
+    /// fingerprint is stable across compiler versions and enum renames. Every
+    /// user-supplied field is escaped via [`escape_fingerprint_field`], so no
+    /// payload can stand in for a delimiter. The kind of a value is written
+    /// before its [`value_key`], so the string `"72"` is not the integer `72`.
+    /// The condition is written as its [`condition_key`]; no condition and an
+    /// empty one are both the empty string.
     pub fn semantic_fingerprint(&self) -> String {
-        let lines: BTreeSet<String> = self
-            .assertions
+        let mut sources: Vec<String> = self
+            .source_spans
             .iter()
-            .map(|assertion| {
+            .map(|span| {
                 format!(
-                    "{}|{}|{}|{}|{}",
-                    escape_fingerprint_field(&assertion.id.to_string()),
-                    assertion.profile.stable_name(),
-                    escape_fingerprint_field(&assertion.property),
-                    assertion.operator.stable_name(),
-                    value_key(&assertion.value)
+                    "{}:{}",
+                    escape_fingerprint_field(&span.artifact_id.to_string()),
+                    escape_fingerprint_field(&span.segment_id.to_string())
                 )
             })
             .collect();
-        lines.into_iter().collect::<Vec<_>>().join("\n")
+        sources.sort();
+        let header = format!(
+            "{}|{}|{}|{}|{}|{}|{}|{}",
+            self.kind.stable_name(),
+            self.status.stable_name(),
+            self.hardness.stable_name(),
+            self.modality.stable_name(),
+            self.priority,
+            escape_fingerprint_field(&self.owner.email),
+            subject_key(self.subject.as_ref()),
+            sources.join(",")
+        );
+        let mut lines: Vec<String> = self
+            .assertions
+            .iter()
+            .map(|assertion| {
+                let condition = assertion.condition.as_deref().map(condition_key);
+                format!(
+                    "{}|{}",
+                    assertion.content_key(),
+                    escape_fingerprint_field(&condition.unwrap_or_default())
+                )
+            })
+            .collect();
+        lines.sort();
+        lines.insert(0, header);
+        lines.join("\n")
+    }
+}
+
+/// The subject of a claim or an assertion in a fingerprint: the entity type,
+/// then `{key:value,...}`, also when the selector is empty; the empty string
+/// for no subject.
+fn subject_key(subject: Option<&Subject>) -> String {
+    let Some(subject) = subject else {
+        return String::new();
+    };
+    let selector: Vec<String> = subject
+        .selector
+        .iter()
+        .map(|(key, value)| {
+            format!(
+                "{}:{}",
+                escape_fingerprint_field(key),
+                escape_fingerprint_field(value)
+            )
+        })
+        .collect();
+    format!(
+        "{}{{{}}}",
+        escape_fingerprint_field(&subject.entity_type),
+        selector.join(",")
+    )
+}
+
+/// A value in a fingerprint: its kind, a `:` and its [`value_key`]. The items
+/// of a list and of a map have their kind too, and their number stands before
+/// the bracket, because a bracket inside a string is not escaped.
+fn kind_and_value_key(value: &Value) -> String {
+    let kind = match value {
+        Value::Null => "null",
+        Value::Bool(_) => "bool",
+        Value::Integer(_) => "integer",
+        Value::Float(_) => "float",
+        Value::String(_) => "string",
+        Value::List(values) => {
+            let items: Vec<String> = values.iter().map(kind_and_value_key).collect();
+            return format!("list:{}[{}]", items.len(), items.join(","));
+        }
+        Value::Map(values) => {
+            let items: Vec<String> = values
+                .iter()
+                .map(|(key, value)| {
+                    format!(
+                        "{}:{}",
+                        escape_fingerprint_field(key),
+                        kind_and_value_key(value)
+                    )
+                })
+                .collect();
+            return format!("map:{}{{{}}}", items.len(), items.join(","));
+        }
+    };
+    format!("{kind}:{}", value_key(value))
+}
+
+/// The text of [`Assertion::condition`] in the form two conditions are
+/// compared in: equal for two texts that differ only in the whitespace
+/// outside double quotes or in the order of the tests that the bare word
+/// `and` joins on one `where` line.
+///
+/// The result is the condition itself, reordered, so two conditions that say
+/// different things never have one key. Three rules keep that true:
+///
+/// - Text inside double quotes is never cut, as in the solver.
+/// - A `where` line is reordered only when every test on it has a form known
+///   to be one test ([`is_one_test`]). A line with anything else, such as
+///   `or`, `xor`, `between` or a parenthesis, keeps its order: `a and b or c`
+///   is not `c and b or a`.
+/// - Tests change places only between two `&&`. The solver reads the text
+///   after a bare `&&` on a `where` line in another way than the text before.
+#[must_use]
+pub fn condition_key(condition: &str) -> String {
+    // Lines, each of parts joined by `&&`, each of words. The parser joins
+    // the lines of a block with ` && ` too, so a line starts at a part whose
+    // first word is `where` or `forall`.
+    let mut lines: Vec<Vec<Vec<&str>>> = vec![vec![Vec::new()]];
+    let mut on_where_line = false;
+    for word in words_outside_quotes(condition) {
+        // `a==1&&b==2` is cut on a `where` line only, as the solver does it.
+        let pieces = if on_where_line {
+            cut_at_bare_joint(word)
+        } else {
+            vec![word]
+        };
+        for piece in pieces {
+            let line = lines.last_mut().expect("there is always a line");
+            if piece == "&&" {
+                line.push(Vec::new());
+                continue;
+            }
+            let part = line.last_mut().expect("a line always has a part");
+            if part.is_empty() && matches!(piece, "where" | "forall") {
+                on_where_line = piece == "where";
+                if line.len() > 1 {
+                    line.pop();
+                    lines.push(vec![vec![piece]]);
+                    continue;
+                }
+            }
+            let line = lines.last_mut().expect("there is always a line");
+            line.last_mut()
+                .expect("a line always has a part")
+                .push(piece);
+        }
+    }
+    let lines: Vec<String> = lines
+        .iter()
+        .map(|line| {
+            let sorted: Option<Vec<String>> = if line[0].first() == Some(&"where") {
+                line.iter().map(|part| sorted_tests(part)).collect()
+            } else {
+                None
+            };
+            sorted
+                .unwrap_or_else(|| line.iter().map(|part| part.join(" ")).collect())
+                .join(" && ")
+        })
+        .collect();
+    lines.join(" && ")
+}
+
+/// The words of a condition: cut at the whitespace outside double quotes,
+/// quotes included.
+fn words_outside_quotes(text: &str) -> Vec<&str> {
+    let mut quoted = false;
+    text.split(|c: char| {
+        if c == '"' {
+            quoted = !quoted;
+        }
+        !quoted && c.is_whitespace()
+    })
+    .filter(|word| !word.is_empty())
+    .collect()
+}
+
+/// A word cut at every `&&` outside double quotes; each `&&` is a piece of
+/// its own.
+fn cut_at_bare_joint(word: &str) -> Vec<&str> {
+    let mut pieces = Vec::new();
+    let (mut start, mut quoted) = (0, false);
+    for (index, character) in word.char_indices() {
+        if character == '"' {
+            quoted = !quoted;
+        } else if !quoted && index >= start && word[index..].starts_with("&&") {
+            pieces.push(&word[start..index]);
+            pieces.push(&word[index..index + 2]);
+            start = index + 2;
+        }
+    }
+    pieces.push(&word[start..]);
+    pieces.retain(|piece| !piece.is_empty());
+    pieces
+}
+
+/// The tests of one part of a `where` line, sorted and joined with `and`;
+/// `None` when a test has no form of [`is_one_test`].
+fn sorted_tests(part: &[&str]) -> Option<String> {
+    let (keyword, words) = match part.split_first() {
+        Some((&"where", rest)) => ("where ", rest),
+        _ => ("", part),
+    };
+    let mut tests: Vec<&[&str]> = words.split(|word| *word == "and").collect();
+    if !tests.iter().all(|test| is_one_test(test)) {
+        return None;
+    }
+    tests.sort();
+    let tests: Vec<String> = tests.iter().map(|test| test.join(" ")).collect();
+    Some(format!("{keyword}{}", tests.join(" and ")))
+}
+
+/// Whether the words between two `and` are one test and nothing else: a path
+/// with a `.`, or a path, a comparison and one value. Outside double quotes a
+/// path or a value has only letters, digits, `_`, `.`, `-` and the signs of file
+/// paths, URLs and emails (`/`, `:`, `@`, `%`, `+`, `*`, `#`, `$`,
+/// `?`, `~`, `,`, `=`, `&`), so a word with another connective (`b=>x.c`, `p||q`) is none.
+fn is_one_test(words: &[&str]) -> bool {
+    let is_plain = |word: &str| {
+        word.split('"').step_by(2).all(|bare| {
+            bare.chars()
+                .all(|c| c.is_alphanumeric() || "_.-".contains(c) || "/:@%+*#$?~,=&".contains(c))
+        })
+    };
+    match words {
+        [path] => path.contains('.') && is_plain(path),
+        [path, "==" | "!=" | "<" | "<=" | ">" | ">=", value] => is_plain(path) && is_plain(value),
+        _ => false,
     }
 }
 
@@ -1050,8 +1285,10 @@ impl Claim {
 /// - `\` (escape character itself)
 /// - `\n` (line separator in `semantic_fingerprint`)
 /// - `|` (field separator in `semantic_fingerprint`)
-/// - `,` (list-item separator in `value_key`'s `List` and `Map` arms)
-/// - `:` (key/value separator in `value_key`'s `Map` arm)
+/// - `,` (list-item separator in `value_key`'s `List` and `Map` arms, and
+///   between the sources of a claim)
+/// - `:` (key/value separator in `value_key`'s `Map` arm, and after the kind
+///   of a value)
 ///
 /// This is module-private; the only legitimate callers live in this file.
 fn escape_fingerprint_field(s: &str) -> String {
@@ -3149,6 +3386,9 @@ mod tests {
         .unwrap()
     }
 
+    /// The first line of the fingerprint of every [`fp_claim`].
+    const FP_HEADER: &str = "requirement|proposed|hard|must|P1|alice@example.com||";
+
     fn fp_claim(assertions: Vec<Assertion>) -> Claim {
         let mut claim = Claim::new(
             id("claim_fp"),
@@ -3243,6 +3483,205 @@ mod tests {
         assert_eq!(
             forward.semantic_fingerprint(),
             reversed.semantic_fingerprint()
+        );
+    }
+
+    #[test]
+    fn semantic_fingerprint_changes_with_every_field_of_the_rule() {
+        let base = fp_claim(vec![assertion_with(
+            "a",
+            Profile::TextIntent,
+            "hours",
+            AssertionOperator::Equals,
+            Value::Integer(72),
+        )]);
+        let edits: [fn(&mut Claim); 13] = [
+            |c| c.kind = ClaimKind::Policy,
+            |c| c.status = ClaimStatus::Accepted,
+            |c| c.hardness = Hardness::Soft,
+            |c| c.modality = Modality::Should,
+            |c| c.priority = PriorityRank::P2,
+            |c| c.owner = OwnerRef::new("bob@example.com").unwrap(),
+            |c| c.subject = Some(Subject::new("door").unwrap()),
+            |c| c.add_source_span(span()),
+            |c| c.assertions[0].profile = Profile::DesignUi,
+            |c| c.assertions[0].subject = Some(Subject::new("door").unwrap()),
+            |c| c.assertions[0].condition = Some("where a.b == c".to_owned()),
+            // A quoted number is another value than the bare one.
+            |c| c.assertions[0].value = Value::String("72".to_owned()),
+            |c| c.assertions[0].value = Value::List(vec![Value::String("72".to_owned())]),
+        ];
+        let mut seen = BTreeSet::from([base.semantic_fingerprint()]);
+        for (index, edit) in edits.iter().enumerate() {
+            let mut claim = base.clone();
+            edit(&mut claim);
+            assert!(seen.insert(claim.semantic_fingerprint()), "edit {index}");
+        }
+        let mut list = base.clone();
+        list.assertions[0].value = Value::List(vec![Value::Integer(72)]);
+        assert!(seen.insert(list.semantic_fingerprint()));
+    }
+
+    /// No text of a value or a condition can stand in for a separator.
+    #[test]
+    fn semantic_fingerprint_does_not_collide_on_value_or_condition_text() {
+        let rule = |value: &str, condition: Option<&str>| {
+            let mut assertion = assertion_with(
+                "a",
+                Profile::TextIntent,
+                "x",
+                AssertionOperator::Equals,
+                Value::String(value.to_owned()),
+            );
+            assertion.condition = condition.map(str::to_owned);
+            assertion
+        };
+        let claims = [
+            vec![rule("v|where a.b == c", None)],
+            vec![rule("v", Some("where a.b == c"))],
+            vec![rule("v|", Some("where a.b == c"))],
+            vec![rule("v", Some("where a.b == \"c|d\""))],
+            vec![rule("v", Some("where a.b == \"c\\|d\""))],
+            vec![rule("v\\n", None)],
+            vec![rule("v\n", None)],
+            vec![rule("v\ntext_intent||x|equals|string:v|", None)],
+            vec![rule("v", None), rule("v", None)],
+            vec![rule("v", Some("where a.b == \"c && where a.d == e\""))],
+            vec![rule("v", Some("where a.b == c && where a.d == e"))],
+            vec![rule("v", Some("where a.b == \"c and a.d == e\""))],
+            vec![rule("v", Some("where a.b == c and a.d == e"))],
+        ];
+        let mut seen = BTreeSet::new();
+        for assertions in claims {
+            let fingerprint = fp_claim(assertions).semantic_fingerprint();
+            assert!(seen.insert(fingerprint.clone()), "{fingerprint}");
+        }
+    }
+
+    #[test]
+    fn condition_key_ignores_the_order_of_bare_and_tests_only() {
+        let same = [
+            ("where v.a and v.b", "where v.b and v.a"),
+            ("where  v.a  ==  1", "where v.a == 1"),
+            (
+                "where a != 1 and b < 2 and c <= 3 and d > -4 and e >= 5.5",
+                "where e >= 5.5 and d > -4 and c <= 3 and b < 2 and a != 1",
+            ),
+            (
+                "modality=Should && forall x : T && where v.b and v.a && where v.d and v.c",
+                "modality=Should && forall x : T && where v.a and v.b && where v.c and v.d",
+            ),
+            (
+                "where v.a == \"p and q\" and v.b",
+                "where v.b and v.a == \"p and q\"",
+            ),
+            // A `&&` inside double quotes cuts nothing.
+            (
+                "where v.a == \"p&&q\" and v.b == 1",
+                "where v.b == 1 and v.a == \"p&&q\"",
+            ),
+            ("where v.b and v.a&&v.c", "where v.a and v.b && v.c"),
+            // A line with `or` does not fix the order of another line.
+            (
+                "where v.a or v.b && where v.c and v.d",
+                "where v.a or v.b && where v.d and v.c",
+            ),
+        ];
+        for (left, right) in same {
+            assert_eq!(condition_key(left), condition_key(right), "{left}");
+        }
+        for sign in "_.-/:@%+*#$?~,=&".chars() {
+            assert_eq!(
+                condition_key(&format!("where v.a == p{sign}q and v.b == 2")),
+                condition_key(&format!("where v.b == 2 and v.a == p{sign}q")),
+                "{sign}"
+            );
+        }
+        for joint in [
+            "or", "OR", "||", "xor", "implies", "unless", "except", "=>", "->",
+        ] {
+            let line = |first: &str, last: &str| format!("where {first} and v.b {joint} {last}");
+            assert_ne!(
+                condition_key(&line("v.a", "v.c")),
+                condition_key(&line("v.c", "v.a")),
+                "{joint}"
+            );
+        }
+        let different = [
+            (
+                "where v.a and v.p||v.q and v.b",
+                "where v.b and v.p||v.q and v.a",
+            ),
+            (
+                "where v.a and v.p||v.q == 1 and v.b",
+                "where v.b and v.p||v.q == 1 and v.a",
+            ),
+            (
+                "where v.a and v.p == 1=>v.q and v.b",
+                "where v.b and v.p == 1=>v.q and v.a",
+            ),
+            ("where (v.a and v.b) and v.c", "where v.c and (v.a and v.b)"),
+            ("where not v.a and v.b", "where v.b and not v.a"),
+            (
+                "where v.x between 1 and 5 and v.y between 2 and 6",
+                "where v.x between 1 and 6 and v.y between 2 and 5",
+            ),
+            // `or` after a bare `&&` is on the same line.
+            (
+                "where v.a and v.b && v.c or v.d",
+                "where v.b and v.a && v.c or v.d",
+            ),
+            ("where v.a and v.b && v.c", "where v.a && v.b and v.c"),
+            ("where v.a == \"p and q\"", "where v.a == \"q and p\""),
+            ("where v.a == \"p  q\"", "where v.a == \"p q\""),
+            ("where v.a == \"p&&q\"", "where v.a == \"p && q\""),
+            ("where v.a and v.a", "where v.a"),
+            ("where v.a AND v.b", "where v.b AND v.a"),
+            ("forall v.a and v.b : T", "forall v.b and v.a : T"),
+            ("where v.a and v.b", "where v.a or v.b"),
+            ("where v.a and and v.b", "where v.b and and v.a"),
+        ];
+        for (left, right) in different {
+            assert_ne!(condition_key(left), condition_key(right), "{left}");
+        }
+    }
+
+    /// A bracket in a string is no bracket of a list.
+    #[test]
+    fn content_key_tells_nested_lists_and_maps_with_brackets_in_strings_apart() {
+        let key = |value| {
+            assertion_with(
+                "a",
+                Profile::TextIntent,
+                "x",
+                AssertionOperator::Equals,
+                value,
+            )
+            .content_key()
+        };
+        let text = |text: &str| Value::String(text.to_owned());
+        let list = Value::List;
+        assert_ne!(
+            key(list(vec![list(vec![text("a")]), text("b]")])),
+            key(list(vec![list(vec![text("a]"), text("b")])]))
+        );
+        let map = |entries: Vec<(&str, Value)>| {
+            Value::Map(
+                entries
+                    .into_iter()
+                    .map(|(key, value)| (key.to_owned(), value))
+                    .collect(),
+            )
+        };
+        assert_ne!(
+            key(map(vec![
+                ("k", map(vec![("a", text("1"))])),
+                ("l", text("2}"))
+            ])),
+            key(map(vec![(
+                "k",
+                map(vec![("a", text("1}")), ("l", text("2"))])
+            )]))
         );
     }
 
@@ -3350,9 +3789,9 @@ mod tests {
     // ------------------------------------------------------------------
 
     #[test]
-    fn semantic_fingerprint_on_zero_assertions_returns_empty_string() {
+    fn semantic_fingerprint_on_zero_assertions_is_the_first_line_only() {
         let claim = fp_claim(vec![]);
-        assert_eq!(claim.semantic_fingerprint(), "");
+        assert_eq!(claim.semantic_fingerprint(), FP_HEADER);
     }
 
     #[test]
@@ -3473,7 +3912,7 @@ mod tests {
             claim_b.semantic_fingerprint(),
             "distinct NaN bit patterns must canonicalize to the same fingerprint"
         );
-        assert!(claim_a.semantic_fingerprint().ends_with("|NaN"));
+        assert!(claim_a.semantic_fingerprint().ends_with("|float:NaN|"));
     }
 
     #[test]
@@ -5382,7 +5821,7 @@ mod tests {
     }
 
     #[test]
-    fn semantic_fingerprint_line_format_dedupes_and_value_key_projection() {
+    fn semantic_fingerprint_line_format_keeps_duplicates_and_value_key_projection() {
         let one = fp_claim(vec![assertion_with(
             "a1",
             Profile::DesignUi,
@@ -5392,11 +5831,43 @@ mod tests {
         )]);
         assert_eq!(
             one.semantic_fingerprint(),
-            "a1|design_ui|color|not_equals|red"
+            format!("{FP_HEADER}\ndesign_ui||color|not_equals|string:red|")
         );
-        // Two equal assertions give one line.
-        let twice = fp_claim(vec![one.assertions[0].clone(), one.assertions[0].clone()]);
-        assert_eq!(twice.semantic_fingerprint(), one.semantic_fingerprint());
+        // The id is not part of it, and two equal assertions give two lines.
+        let mut second = one.assertions[0].clone();
+        second.id = AssertionId::new("a2").unwrap();
+        assert_eq!(
+            fp_claim(vec![second.clone()]).semantic_fingerprint(),
+            one.semantic_fingerprint()
+        );
+        let twice = fp_claim(vec![one.assertions[0].clone(), second]);
+        assert_eq!(
+            twice.semantic_fingerprint(),
+            format!(
+                "{FP_HEADER}\n{line}\n{line}",
+                line = "design_ui||color|not_equals|string:red|"
+            )
+        );
+
+        // Every optional field filled in.
+        let mut full = one.clone();
+        full.subject = Some(
+            Subject::new("door")
+                .unwrap()
+                .with_selector("term", "shop.Door")
+                .unwrap(),
+        );
+        full.add_source_span(span());
+        full.assertions[0].condition = Some("forall d : Door && where d.a == 1".to_owned());
+        assert_eq!(
+            full.semantic_fingerprint(),
+            format!(
+                "requirement|proposed|hard|must|P1|alice@example.com|door{{term:shop.Door}}|{}:{}\n\
+                 design_ui||color|not_equals|string:red|forall d \\: Door && where d.a == 1",
+                span().artifact_id,
+                span().segment_id
+            )
+        );
 
         assert_eq!(value_key(&Value::Null), "null");
         assert_eq!(value_key(&Value::Bool(true)), "true");
