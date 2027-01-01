@@ -4,6 +4,22 @@ All notable changes to this project are recorded here.
 
 ## Unreleased
 
+- `raki drift --from A --to B` over two spec files compares what a rule says,
+  not the lines it stands on. **The number of events and the exit code
+  change for the same two files:**
+  - A changed condition (`forall`, `where`), modality (`must` to `should`),
+    owner, priority, cited source, kind, status, hardness (`soft`) or subject
+    is now one `claim_assertions_changed` event and exit 1. It was no event
+    and exit 0 when no line moved.
+  - A blank line, a comment or a rule added, removed or moved above an
+    unchanged rule gives no event for it. Each rule below was reported.
+  - Removing one of two equal assertion lines, and a number put in quotes
+    (`72` to `"72"`), are changes. With a claim name declared twice, both
+    declarations are compared.
+  - The `explanation` names the changed parts: `claim claim_x changed
+    without explicit resolution: modality, owner`. No event kind is added.
+  - Changed `term` and `enum` declarations are still not reported
+    ([what counts](docs/lineage-and-drift.md#what-counts-as-a-changed-rule)).
 - A value is read one way in a `where` guard, an `in` list and a rule
   ([ADR-0041](docs/adr/0041-a-value-is-read-one-way-in-guard-in-list-and-rule.md)).
   **Two guards that were disjoint only because one number was written in

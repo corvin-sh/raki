@@ -468,7 +468,7 @@ see [Pinned sources](#pinned-sources). A status `ok` with `sources_verified`
 | `kind` | string | `SourceContentChanged`, `ClaimAssertionsChanged`, `ClaimRemoved`, `ClaimAdded` or `OracleCoverageLost`. |
 | `sides` | array of objects | One `{"claim", "owner"}` pair per impacted claim: the owners the event routes to. |
 | `impacts` | array of objects | Each `{"kind": string, "id": string}`; `kind` is `source_artifact`, `claim`, `assertion` or `oracle`. |
-| `explanation` | string | Human-readable explanation. |
+| `explanation` | string | Human-readable explanation. For `claim_assertions_changed` it ends with the parts of the rule that changed; see [What counts as a changed rule](#what-counts-as-a-changed-rule). |
 
 `diagnostics` holds the advisories of the previous file, then of the current
 file.
@@ -563,7 +563,7 @@ raki drift --from docs/examples/checkout.reqspec --to docs/examples/checkout-nex
 ```
 
 ```json
-{"schema":"raki.spec-report.v1","command":"drift","status":"drift","summary":{"drift_events":1,"sources_verified":0,"sources_unpinned":2,"previous_spec_hash":"8212e4133fea8c36","spec_hash":"68f1855a9478d4d4"},"items":[{"id":"drift_4c116e4c41af7c16","kind":"claim_assertions_changed","sides":[{"claim":"claim_checkout_red_center_cta","owner":"alice@example.com"}],"impacts":[{"kind":"claim","id":"claim_checkout_red_center_cta"},{"kind":"assertion","id":"claim_checkout_red_center_cta::assertion_line_41"},{"kind":"assertion","id":"claim_checkout_red_center_cta::assertion_line_42"}],"explanation":"claim claim_checkout_red_center_cta assertion set changed without explicit resolution"}],"diagnostics":[]}
+{"schema":"raki.spec-report.v1","command":"drift","status":"drift","summary":{"drift_events":1,"sources_verified":0,"sources_unpinned":2,"previous_spec_hash":"8212e4133fea8c36","spec_hash":"68f1855a9478d4d4"},"items":[{"id":"drift_4c116e4c41af7c16","kind":"claim_assertions_changed","sides":[{"claim":"claim_checkout_red_center_cta","owner":"alice@example.com"}],"impacts":[{"kind":"claim","id":"claim_checkout_red_center_cta"},{"kind":"assertion","id":"claim_checkout_red_center_cta::assertion_line_41"},{"kind":"assertion","id":"claim_checkout_red_center_cta::assertion_line_42"}],"explanation":"claim claim_checkout_red_center_cta changed without explicit resolution: assertions"}],"diagnostics":[]}
 ```
 
 **`rank`**
@@ -1687,7 +1687,7 @@ raki drift --from docs/examples/checkout.reqspec --to docs/examples/checkout-nex
 ```
 
 ```json
-{"schema":"raki.spec-report.v1","command":"drift","status":"drift","summary":{"drift_events":1,"sources_verified":0,"sources_unpinned":2,"previous_spec_hash":"8212e4133fea8c36","spec_hash":"68f1855a9478d4d4"},"items":[{"id":"drift_4c116e4c41af7c16","kind":"claim_assertions_changed","sides":[{"claim":"claim_checkout_red_center_cta","owner":"alice@example.com"}],"impacts":[{"kind":"claim","id":"claim_checkout_red_center_cta"},{"kind":"assertion","id":"claim_checkout_red_center_cta::assertion_line_41"},{"kind":"assertion","id":"claim_checkout_red_center_cta::assertion_line_42"}],"explanation":"claim claim_checkout_red_center_cta assertion set changed without explicit resolution"}],"diagnostics":[]}
+{"schema":"raki.spec-report.v1","command":"drift","status":"drift","summary":{"drift_events":1,"sources_verified":0,"sources_unpinned":2,"previous_spec_hash":"8212e4133fea8c36","spec_hash":"68f1855a9478d4d4"},"items":[{"id":"drift_4c116e4c41af7c16","kind":"claim_assertions_changed","sides":[{"claim":"claim_checkout_red_center_cta","owner":"alice@example.com"}],"impacts":[{"kind":"claim","id":"claim_checkout_red_center_cta"},{"kind":"assertion","id":"claim_checkout_red_center_cta::assertion_line_41"},{"kind":"assertion","id":"claim_checkout_red_center_cta::assertion_line_42"}],"explanation":"claim claim_checkout_red_center_cta changed without explicit resolution: assertions"}],"diagnostics":[]}
 ```
 
 ### Claim and owner pairs: `sides`
@@ -2920,8 +2920,8 @@ in the envelope's `diagnostics` array even when stderr rejects the write.
 - 2, `io_error` = store IO error
 
 **`raki drift --from A --to B`**, two spec files (see [Pinned sources](#pinned-sources)):
-- 0 = no drift event; every pinned source of the current spec was read and matches its pin
-- 1 = at least one drift event (also a pinned source whose cited lines changed), or a spec that does not parse
+- 0 = no drift event; every pinned source of the current spec was read and matches its pin. Changed `term` and `enum` lines are not compared
+- 1 = at least one drift event (a changed, added or removed rule, a changed source declaration, also a pinned source whose cited lines changed), or a spec that does not parse
 - 2, `refused` = `--require-pinned` and the current spec has an unpinned markdown source
 - 2, `usage_error` = `--from` without `--to` or the reverse, a flag of another form, or `--source-root` without a value or given twice
 - 2, `missing_input` = a spec file cannot be read, a pinned source cannot be verified, or `--source-root` is not a directory
@@ -4450,7 +4450,7 @@ raki drift --from A --to B --gate [--threshold strict|relaxed] [--format json|ta
 | Form | What it does |
 |---|---|
 | `--upstream DIR --target DIR` | Compare the code of a target with the upstream it was ported from; see `docs/drift-format.md`. |
-| `--from A --to B`, two spec files | Compare two versions of a spec and read the pinned sources of `B`; see [Pinned sources](#pinned-sources). With `--format json` it prints the spec-report envelope with `command` `drift`. Text mode prints `drift_events=N`, then `sources_verified=N sources_unpinned=M` on every run, then one line per event. |
+| `--from A --to B`, two spec files | Compare two versions of a spec and read the pinned sources of `B`; see [What counts as a changed rule](#what-counts-as-a-changed-rule) and [Pinned sources](#pinned-sources). With `--format json` it prints the spec-report envelope with `command` `drift`. Text mode prints `drift_events=N`, then `sources_verified=N sources_unpinned=M` on every run, then one line per event. |
 | `--from A --to B`, two outputs of `raki ingest --format json` | Print what was added, removed and changed between the two: the table starts with the line `raki drift`, the JSON object has the keys `left`, `right`, `discovery`, `diagnostics`; see `docs/reqspec-projection.md`. |
 | `--from A --to B --gate`, two outputs of `raki ingest --format json` | The same comparison as a gate: exit 1 only on a regression. `--threshold strict` (the default) trips on a new finding of severity `error` or on a removed doc whose status in `A` was `approved` or `done`; `--threshold relaxed` only on the first. The table starts with the line `raki drift --gate`. |
 
@@ -4477,6 +4477,90 @@ stderr and empty stdout. With a valid `--format json` stdout is the
 | 0 | no drift event | no delta | no regression |
 | 1 | a drift event, or a spec that does not parse | a delta | a regression |
 | 2 | a usage error; `--require-pinned` and an unpinned markdown source (`refused`); a spec, a pinned source or the source root cannot be read (`missing_input`) | a usage error; an input is not JSON of `ingest` (`malformed_input`); an input file is missing (`missing_input`); another read error (`io_error`) | as for two `ingest` outputs |
+
+### What counts as a changed rule
+
+`drift --from A --to B` over two spec files compares the claims by their
+content. A claim that is in both files gives one `claim_assertions_changed`
+event when its condition (`forall`, `where`), modality, owner, priority, cited
+source alias, kind, status, hardness (`soft`), subject or assertions changed.
+The `explanation` ends with the names of the changed parts: `kind`, `status`,
+`hardness`, `modality`, `priority`, `owner`, `source`, `subject`, `condition`,
+`assertions`, `number of declarations` (a claim name declared more or less often).
+
+A moved line is not a change: blank lines, comments, indentation and the order
+of the claims give no event, and neither does another order of the assertion
+lines of a claim or of the tests that `and` joins on one `where` line. The
+`impacts` still name assertions by `assertion_line_N`, the line in `B` (in `A`
+for a removed claim).
+
+Changed `term` and `enum` declarations are not compared: they give no event.
+[Lineage And Drift](../lineage-and-drift.md#what-counts-as-a-changed-rule) has
+the full rules.
+
+<!-- doc-test: fresh-dir -->
+```sh
+cat > a.reqspec <<'EOF'
+module shop
+person dana {
+  email = "dana@example.com"
+}
+priority P1 = 1
+source note = markdown("note.md") lines 1..3
+
+requirement door_locked
+  owner dana
+  priority P1
+  source note
+{
+  forall a : Attempt
+  where a.who == customer and a.late == true
+  must a.door == locked
+}
+EOF
+cat > b.reqspec <<'EOF'
+module shop
+person dana {
+  email = "dana@example.com"
+}
+priority P1 = 1
+source note = markdown("note.md") lines 1..3
+
+requirement door_locked
+  owner dana
+  priority P1
+  source note
+{
+  forall a : Attempt
+  where a.who == courier and a.late == true
+  should a.door == locked
+}
+EOF
+cat > c.reqspec <<'EOF'
+module shop
+
+# A comment, a blank line, and the two tests in another order.
+person dana {
+  email = "dana@example.com"
+}
+priority P1 = 1
+source note = markdown("note.md") lines 1..3
+
+requirement door_locked
+  owner dana
+  priority P1
+  source note
+{
+  forall a : Attempt
+  where a.late == true and a.who == customer
+  must a.door == locked
+}
+EOF
+raki drift --from a.reqspec --to b.reqspec   # exit 1
+# stdout: explanation=claim claim_door_locked changed without explicit resolution: modality, condition
+raki drift --from a.reqspec --to c.reqspec   # exit 0
+# stdout: drift_events=0
+```
 
 The commands `drift` replaced are gone and have no alias: each of the three
 old names is an unknown command (exit 2). [ADR-0031](../adr/0031-public-surface-and-contract-v1.md), "Removed surface and

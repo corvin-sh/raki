@@ -4,7 +4,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use hueraki_core::{Claim, DriftEventId, OwnerRef, SourceArtifact};
+use hueraki_core::{
+    condition_key, Assertion, Claim, DriftEventId, Modality, OwnerRef, SourceArtifact,
+};
 pub use hueraki_core::{OracleCoverage, OracleId, OracleKind};
 
 /// Drift class.
@@ -215,46 +217,243 @@ fn detect_source_content_drift(
     events
 }
 
+/// The claims of a snapshot by id, each id with its declarations in the order
+/// of the snapshot: one claim name may be declared more than once.
+fn claims_by_id(claims: &[Claim]) -> BTreeMap<String, Vec<&Claim>> {
+    let mut out: BTreeMap<String, Vec<&Claim>> = BTreeMap::new();
+    for claim in claims {
+        out.entry(claim.id.to_string()).or_default().push(claim);
+    }
+    out
+}
+
 fn detect_claim_drift(previous: &DriftSnapshot, current: &DriftSnapshot) -> Vec<DriftEvent> {
-    let old_claims: BTreeMap<_, _> = previous
-        .claims
-        .iter()
-        .map(|claim| (claim.id.clone(), claim))
-        .collect();
-    let new_claims: BTreeMap<_, _> = current
-        .claims
-        .iter()
-        .map(|claim| (claim.id.clone(), claim))
-        .collect();
+    let old_claims = claims_by_id(&previous.claims);
+    let new_claims = claims_by_id(&current.claims);
     let mut events = Vec::new();
 
-    for (claim_id, old_claim) in &old_claims {
-        let Some(new_claim) = new_claims.get(claim_id) else {
-            events.push(claim_event(
-                DriftKind::ClaimRemoved,
-                old_claim,
-                format!("claim {claim_id} was removed from the current snapshot"),
-            ));
+    for (claim_id, old) in &old_claims {
+        let Some(new) = new_claims.get(claim_id) else {
+            events.extend(old.last().map(|old_claim| {
+                claim_event(
+                    DriftKind::ClaimRemoved,
+                    old_claim,
+                    format!("claim {claim_id} was removed from the current snapshot"),
+                )
+            }));
             continue;
         };
-        if old_claim.semantic_fingerprint() != new_claim.semantic_fingerprint() {
-            events.push(claim_event(
+        let (old_rest, new_rest) =
+            without_equal_pairs(old, new, |claim| claim.semantic_fingerprint());
+        if old_rest.is_empty() && new_rest.is_empty() {
+            continue;
+        }
+        let mut changed: BTreeSet<RulePart> = old_rest
+            .iter()
+            .zip(&new_rest)
+            .flat_map(|(old_claim, new_claim)| changed_rule_parts(old_claim, new_claim))
+            .collect();
+        if old_rest.len() != new_rest.len() {
+            changed.insert(RulePart::Declarations);
+        }
+        let names: Vec<&str> = changed.into_iter().map(RulePart::name).collect();
+        events.extend(new_rest.last().or(new.last()).map(|new_claim| {
+            claim_event(
                 DriftKind::ClaimAssertionsChanged,
                 new_claim,
-                format!("claim {claim_id} assertion set changed without explicit resolution"),
-            ));
-        }
+                format!(
+                    "claim {claim_id} changed without explicit resolution: {}",
+                    names.join(", ")
+                ),
+            )
+        }));
     }
-    for (claim_id, new_claim) in &new_claims {
+    for (claim_id, new) in &new_claims {
         if !old_claims.contains_key(claim_id) {
-            events.push(claim_event(
-                DriftKind::ClaimAdded,
-                new_claim,
-                format!("claim {claim_id} was added to the current snapshot"),
-            ));
+            events.extend(new.last().map(|new_claim| {
+                claim_event(
+                    DriftKind::ClaimAdded,
+                    new_claim,
+                    format!("claim {claim_id} was added to the current snapshot"),
+                )
+            }));
         }
     }
     events
+}
+
+/// What is left of `old` and `new` after each item of `old` is taken out
+/// together with one item of `new` of the same key. Both keep their order.
+fn without_equal_pairs<'a, T, K: PartialEq>(
+    old: &[&'a T],
+    new: &[&'a T],
+    key: impl Fn(&T) -> K,
+) -> (Vec<&'a T>, Vec<&'a T>) {
+    let mut new_rest: Vec<(K, &T)> = new.iter().map(|item| (key(item), *item)).collect();
+    let mut old_rest = Vec::new();
+    for item in old {
+        let wanted = key(item);
+        match new_rest.iter().position(|(known, _)| *known == wanted) {
+            Some(index) => {
+                new_rest.remove(index);
+            }
+            None => old_rest.push(*item),
+        }
+    }
+    (
+        old_rest,
+        new_rest.into_iter().map(|(_, item)| item).collect(),
+    )
+}
+
+/// A part of a rule that a drift event names, in the order it names them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum RulePart {
+    Kind,
+    Status,
+    Hardness,
+    Modality,
+    Priority,
+    Owner,
+    Source,
+    Subject,
+    Condition,
+    Assertions,
+    /// The claim name is declared another number of times.
+    Declarations,
+}
+
+impl RulePart {
+    const fn name(self) -> &'static str {
+        match self {
+            RulePart::Kind => "kind",
+            RulePart::Status => "status",
+            RulePart::Hardness => "hardness",
+            RulePart::Modality => "modality",
+            RulePart::Priority => "priority",
+            RulePart::Owner => "owner",
+            RulePart::Source => "source",
+            RulePart::Subject => "subject",
+            RulePart::Condition => "condition",
+            RulePart::Assertions => "assertions",
+            RulePart::Declarations => "number of declarations",
+        }
+    }
+}
+
+/// The parts in which two claims with different fingerprints differ. Never
+/// empty: it only explains a change that [`Claim::semantic_fingerprint`]
+/// found.
+fn changed_rule_parts(old: &Claim, new: &Claim) -> Vec<RulePart> {
+    let sources = |claim: &Claim| {
+        let mut keys: Vec<(String, String)> = claim
+            .source_spans
+            .iter()
+            .map(|span| (span.artifact_id.to_string(), span.segment_id.to_string()))
+            .collect();
+        keys.sort();
+        keys
+    };
+    let old_lines = assertion_parts(old);
+    let new_lines = assertion_parts(new);
+    let old_lines: Vec<&AssertionParts> = old_lines.iter().collect();
+    let new_lines: Vec<&AssertionParts> = new_lines.iter().collect();
+    // The assertion lines that are not the same in both claims.
+    let (old_lines, new_lines) = without_equal_pairs(&old_lines, &new_lines, Clone::clone);
+    let (old_other, new_other) =
+        without_equal_pairs(&old_lines, &new_lines, |line| line.content.clone());
+    let mut parts: Vec<RulePart> = [
+        (RulePart::Kind, old.kind != new.kind),
+        (RulePart::Status, old.status != new.status),
+        (RulePart::Hardness, old.hardness != new.hardness),
+        (
+            RulePart::Modality,
+            old.modality != new.modality
+                || part_differs(&old_lines, &new_lines, |line| line.modality.to_owned()),
+        ),
+        (RulePart::Priority, old.priority != new.priority),
+        (RulePart::Owner, old.owner.email != new.owner.email),
+        (RulePart::Source, sources(old) != sources(new)),
+        (RulePart::Subject, old.subject != new.subject),
+        (
+            RulePart::Condition,
+            part_differs(&old_lines, &new_lines, |line| line.condition.clone()),
+        ),
+        (
+            RulePart::Assertions,
+            !old_other.is_empty() || !new_other.is_empty(),
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(part, differs)| differs.then_some(part))
+    .collect();
+    if parts.is_empty() {
+        parts.push(RulePart::Assertions);
+    }
+    parts
+}
+
+/// One assertion line, taken apart for the explanation of a drift event.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct AssertionParts {
+    content: String,
+    modality: &'static str,
+    condition: String,
+}
+
+fn assertion_parts(claim: &Claim) -> Vec<AssertionParts> {
+    // The parser also writes the type of a bound subject as the first part
+    // of the condition. A change of it is a change of the subject.
+    let subject_part = hueraki_spec::bound_subject_type(claim)
+        .map(|subject_type| format!("subject : {subject_type}"));
+    let parts = |assertion: &Assertion| {
+        let (modality, scope): (Modality, Option<&str>) =
+            hueraki_spec::assertion_modality_and_scope(assertion);
+        let scope = scope.unwrap_or_default();
+        let scope = subject_part
+            .as_deref()
+            .and_then(|part| scope.strip_prefix(part))
+            .map_or(scope, |rest| rest.strip_prefix(" && ").unwrap_or(rest));
+        AssertionParts {
+            content: assertion.content_key(),
+            modality: modality.stable_name(),
+            condition: condition_key(scope),
+        }
+    };
+    claim.assertions.iter().map(parts).collect()
+}
+
+/// Whether one part (the modality or the condition) of the changed assertion
+/// lines differs. Lines of equal content are compared with each other. Of the
+/// other lines nobody can say which became which, so their parts are compared
+/// as a whole, and a line that was only added or removed changes no part.
+fn part_differs(
+    old: &[&AssertionParts],
+    new: &[&AssertionParts],
+    part: impl Fn(&AssertionParts) -> String,
+) -> bool {
+    let (old_other, new_other) = without_equal_pairs(old, new, |line| line.content.clone());
+    // What is not among the other lines has a line of equal content.
+    let paired = |lines: &[&AssertionParts], other: &[&AssertionParts]| {
+        let mut keys: Vec<(String, String)> = lines
+            .iter()
+            .filter(|line| !other.iter().any(|one| one.content == line.content))
+            .map(|line| (line.content.clone(), part(line)))
+            .collect();
+        keys.sort();
+        keys
+    };
+    let whole = |lines: &[&AssertionParts]| {
+        let mut keys: Vec<String> = lines.iter().map(|line| part(line)).collect();
+        keys.sort();
+        if old_other.len() != new_other.len() {
+            keys.dedup();
+        }
+        keys
+    };
+    let no_other = old_other.is_empty() || new_other.is_empty();
+    paired(old, &old_other) != paired(new, &new_other)
+        || (!no_other && whole(&old_other) != whole(&new_other))
 }
 
 fn detect_oracle_coverage_drift(
@@ -645,6 +844,37 @@ mod tests {
         assert!(events
             .iter()
             .any(|event| event.kind == DriftKind::ClaimAssertionsChanged));
+    }
+
+    /// The line-number id of an assertion stays in the impacts of an event
+    /// and is no reason for one; the explanation names what changed.
+    #[test]
+    fn claim_drift_ignores_assertion_ids_and_names_the_changed_parts() {
+        let drift = |old: &Claim, new: &Claim| {
+            detect_drift(
+                &DriftSnapshot::new(Vec::new(), vec![old.clone()], Vec::new()),
+                &DriftSnapshot::new(Vec::new(), vec![new.clone()], Vec::new()),
+            )
+        };
+        let old = claim("red");
+        let mut moved = old.clone();
+        moved.assertions[0].id = AssertionId::new("assertion_line_9").unwrap();
+        assert_eq!(drift(&old, &moved), Vec::new());
+
+        let mut new = moved.clone();
+        new.priority = PriorityRank::P2;
+        new.owner = OwnerRef::new("bruna@example.com").unwrap();
+        new.source_spans.clear();
+        new.assertions[0].condition = Some("modality=Should && where a.b == c".to_owned());
+        let events = drift(&old, &new);
+        assert_eq!(events.len(), 1, "{events:?}");
+        assert_eq!(
+            events[0].explanation,
+            "claim claim_cta changed without explicit resolution: \
+             modality, priority, owner, source, condition"
+        );
+        assert_eq!(events[0].impacts[1].id, "claim_cta::assertion_line_9");
+        assert_eq!(events[0].owner_routes, [new.owner.clone()]);
     }
 
     #[test]

@@ -6456,7 +6456,7 @@ policy core_claim_new_and_validate
   must c.core_claim_soft_or_not_accepted == no_provenance_scope_or_assertion_needed
 }
 
-source b1_lineagedoc_l40_54 = markdown("docs/lineage-and-drift.md") lines 42..56 hash "039b94c94c64cb2d"
+source b1_lineagedoc_l40_54 = markdown("docs/lineage-and-drift.md") lines 42..56 hash "19b50c6d3ba0a836"
 
 policy core_semantic_fingerprint_and_value_key
   owner cli_crew
@@ -6464,11 +6464,15 @@ policy core_semantic_fingerprint_and_value_key
   source b1_lineagedoc_l40_54
 {
   forall f : raki.CoreFingerprint
-  must f.core_fingerprint_line == "<id>|<profile stable_name>|<property>|<operator stable_name>|<value_key>"
-  must f.core_fingerprint_lines == sorted_deduplicated_joined_with_newline
+  must f.core_fingerprint_first_line == "<kind>|<status>|<hardness>|<modality>|<priority rank>|<owner email>|<subject>|<artifact id>:<segment id> of each cited source, sorted"
+  must f.core_fingerprint_line == "<profile stable_name>|<subject>|<property>|<operator stable_name>|<value kind>:<value_key>|<condition>"
+  must f.core_fingerprint_list_or_map_value == "list:<number of items>[<items>] or map:<number of items>{<key>:<item>}, each item with its kind"
+  must f.core_fingerprint_assertion_id == left_out
+  must f.core_fingerprint_lines == one_per_assertion_duplicates_kept_sorted_joined_with_newline
   must f.core_fingerprint_order_of_assertions == irrelevant
-  must f.core_fingerprint_no_assertion == empty_string
-  must f.core_fingerprint_escape == "backslash, newline, pipe, comma and colon of the id, the property and string values are backslash-escaped"
+  must f.core_fingerprint_order_of_bare_and_tests_on_a_where_line == irrelevant_only_when_every_test_is_a_dotted_path_or_a_path_a_comparison_and_one_plain_or_quoted_value
+  must f.core_fingerprint_no_assertion == first_line_only
+  must f.core_fingerprint_escape == "backslash, newline, pipe, comma and colon of the owner, the subject, the property, string values and the condition are backslash-escaped"
   must f.core_value_key == "null, bool, integer and float as text, NaN as NaN, list as [a,b], map as {k:v} in key order"
 }
 
@@ -7483,4 +7487,22 @@ policy value_is_read_one_way_in_guard_in_list_and_rule
   must v.bare_or_in_any_letter_case_on_where_line == word_that_is_no_path_and_no_value_of_a_test
   must_not v.guards_with_two_spellings_of_one_bare_number == disjoint
   must_not v.integer_in_list_with_fraction_exponent_infinity_or_quoted_number == accepted
+}
+
+source drift_rule_content_doc = markdown("docs/lineage-and-drift.md") lines 69..106 hash "272419b0f3a2a303"
+
+policy drift_compares_rule_content_not_lines
+  owner cli_crew
+  priority P1
+  source drift_rule_content_doc
+{
+  forall d : raki.DriftOfOneRule
+  must d.rule_drift_reported_when_changed == condition_modality_owner_priority_source_kind_status_hardness_subject_or_assertion
+  must d.rule_drift_event_kind == claim_assertions_changed
+  must d.rule_drift_events_per_changed_rule == 1
+  must d.rule_drift_exit_code == 1
+  must d.rule_drift_explanation == names_each_changed_part
+  must d.rule_drift_event_for_moved_line_blank_line_comment_indentation_or_order_of_rules == none
+  must d.rule_drift_event_for_order_of_assertions_or_of_tests_joined_by_and == none
+  must d.rule_drift_event_for_term_or_enum_declaration == none
 }
