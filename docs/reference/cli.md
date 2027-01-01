@@ -1814,8 +1814,8 @@ Details:
 - **Help.** `raki --help` and `raki -h` print the text of `raki help` on
   stdout and exit 0. `raki init --help` (and `-h`) prints the same text,
   exits 0 and creates no file or directory; any other flag of `init` is a
-  usage error. `raki intent --help`
-  and `raki source --help` (and `-h`) print the text of `raki help` and exit 0.
+  usage error. `raki source --help`
+  (and `-h`) prints the text of `raki help` and exits 0.
 
 <!-- doc-test: fresh-dir -->
 ```sh
