@@ -574,7 +574,7 @@ policy help_flag_prints_help
   source help_flag_reference
 {
   forall h : raki.HelpFlagCall
-  where h.help_flag == present and h.help_flag_command == top_level_init_intent_or_source
+  where h.help_flag == present and h.help_flag_command == top_level_init_or_source
   must h.help_exit_code == 0
   must h.help_stdout == help_text
   must h.files_created == 0
@@ -1306,7 +1306,7 @@ policy failing_claims_counted_in_claim_failures
 {
   forall j : raki.ClosureJson
   must j.failing_claims_counter == claim_failures
-  must j.failures_counts == invariant_rows_not_ok
+  must j.failures_counts == invariant_rows_not_ok_plus_hygiene_problems_under_strict_all_claims
 }
 
 source adr0004_l134_135 = markdown("docs/adr/0004-strict-closure-and-claim-coverage.md") lines 134..135 hash "7b1a52475b3f07ba"
@@ -2043,7 +2043,7 @@ policy uncommitted_or_wrongly_signed_approval_is_unattested
 {
   forall a : raki.ApprovalAttestation
   where a.approval_file_state == not_committed_or_signed_by_someone_other_than_the_approver
-  must a.approval_error_code == unattested
+  must a.approval_error_code == unverified
 }
 
 source adr0019_l132_134 = markdown("docs/adr/0019-attested-lines-and-approvals.md") lines 132..134 hash "954ccd28bfdb0b60"
@@ -2185,10 +2185,10 @@ policy approval_record_with_email_is_unattested_legacy
 {
   forall a : raki.LegacyApprovalRecord
   where a.approved_by_value contains "@"
-  must a.legacy_approval_line == "unattested (legacy)"
+  must a.legacy_approval_line == "unverified (legacy)"
   must a.legacy_approval_exit_code == 1
-  must_not a.legacy_approval_reading == attested_yes
-  must_not a.legacy_approval_counted_in == approvals_attested
+  must_not a.legacy_approval_reading == verified_yes
+  must_not a.legacy_approval_counted_in == approvals_verified
 }
 
 source supersession_without_attestation_reference = markdown("docs/reference/cli.md") lines 3768..3771 hash "dbfc0e03ebf66352"
@@ -4325,7 +4325,7 @@ policy defer_record_leaves_create_paths_and_invalid_alone
   forall s : raki.InvariantLifecycle
   must s.promote_and_add_created_status == proposed
   must_not s.invalid_invariant_transition == allowed
-  must s.older_store_resave == byte_identical
+  must s.older_store_resave == records_byte_identical_after_the_format_marker_line
 }
 
 source adr0007_l54_54 = markdown("docs/adr/0007-invariant-defer-and-attach-from-deferred.md") lines 54..54 hash "522a865f80988d72"
@@ -4456,7 +4456,7 @@ policy defer_by_is_an_optional_store_line
 {
   forall s : raki.StoreInvariantBlock
   must s.defer_by_line == optional_after_defer_trigger
-  must s.store_without_defer_by_resave == byte_identical
+  must s.store_without_defer_by_resave == byte_identical_once_the_format_marker_is_present
   must s.closure_deferred_reads == defer_trigger_only
 }
 
